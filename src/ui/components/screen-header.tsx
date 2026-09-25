@@ -13,7 +13,7 @@ export function ScreenHeader({ title, subtitle, back, trailing, style }: {
         <IconButton name="chevron-back" label="返回" onPress={back} />
         {trailing}
       </View>
-      <Text accessibilityRole="header" numberOfLines={2} style={[tokens.typography.pageTitle, { color: tokens.colors.text, marginTop: tokens.spacing.sm }]}>{title}</Text>
+      {!!title && <Text accessibilityRole="header" numberOfLines={2} style={[tokens.typography.pageTitle, { color: tokens.colors.text, marginTop: tokens.spacing.sm }]}>{title}</Text>}
     </> : <View style={{ minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: tokens.spacing.sm }}>
       <Text accessibilityRole="header" numberOfLines={2} style={[tokens.typography.pageTitle, { flex: 1, color: tokens.colors.text }]}>{title}</Text>
       {trailing}

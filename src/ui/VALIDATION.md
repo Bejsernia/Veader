@@ -67,3 +67,8 @@
 
 - Only the tap-opened reader menu returns to its compact horizontal toolbar: the back button stays at the 16dp left inset, and the book title plus author/direction are centered beside it. Reader error state and ordinary back-enabled pages keep their separate-row headers.
 - TypeScript and 30 Jest suites / 89 tests passed. Android release rebuilt and installed; emulator UI bounds show the title/author block centered vertically with the back button, and the screenshot confirms horizontal centering.
+
+## Veader information page (2026-09-25)
+
+- Settings now has a single Veader entry instead of an About section; its page starts with a back-only header, a horizontally aligned book icon and Veader name, followed by version, author and the supplied GitHub URL. The former product description was removed.
+- TypeScript and 30 Jest suites / 91 tests passed. Android release rebuilt and installed; emulator screenshot confirmed icon/title alignment and link text. Pressing GitHub opened Chrome, then Android back returned to the information page.

@@ -1,7 +1,8 @@
 jest.mock('../../ui/components/bottom-sheet', () => ({ BottomSheet: ({ visible, children }: any) => visible ? children : null }));
 import React from 'react';
+import { Linking } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { CacheSettings, Me } from './SettingsScreens';
+import { CacheSettings, Me, SettingsPage } from './SettingsScreens';
 import { ReaderSettingsFields } from '../reader/ReaderSettingsFields';
 import { cacheManager } from '../../data/cache-manager';
 let mockThemeMode: 'system' | 'light' | 'dark' = 'system';
@@ -28,6 +29,22 @@ it('cycles the settings header through system, light, and dark appearance', () =
   mockThemeMode = 'dark'; screen.rerender(<Me navigate={jest.fn()} />);
   fireEvent.press(screen.getByLabelText('当前深色外观，切换为跟随系统'));
   expect(mockSetThemeMode).toHaveBeenLastCalledWith('system');
+});
+
+it('shows the Veader entry and the author GitHub link without about copy', () => {
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  const settings = render(<Me navigate={jest.fn()} />);
+  expect(settings.getByLabelText('Veader')).toBeTruthy();
+  expect(settings.queryByText('关于')).toBeNull();
+  settings.unmount();
+  const about = render(<SettingsPage screen="about" back={jest.fn()} />);
+  expect(about.queryByText('关于 Veader')).toBeNull();
+  expect(about.getByText('Veader')).toBeTruthy();
+  expect(about.getByText('Bejsernia')).toBeTruthy();
+  expect(about.getByText('https://github.com/Bejsernia')).toBeTruthy();
+  fireEvent.press(about.getByLabelText('GitHub'));
+  expect(open).toHaveBeenCalledWith('https://github.com/Bejsernia');
+  open.mockRestore();
 });
 
 it('keeps cache edits as drafts, rejects invalid limits and saves only on explicit action', async () => {

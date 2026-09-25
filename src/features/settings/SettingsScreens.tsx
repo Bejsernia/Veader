@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import React,{ useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,AppState,Platform,Text,View } from 'react-native';
+import { ActivityIndicator,Alert,AppState,Linking,Platform,Text,View } from 'react-native';
 import type { AppScreen } from '../../app/navigation';
 import { formatCacheSize } from '../../cache';
 import { CacheBreakdown,CacheKind,cacheManager } from '../../data/cache-manager';
@@ -29,8 +29,7 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
     <SettingsGroup><SettingsRow title="漫画源" description="本地文件夹与远程目录" onPress={() => navigate('sources')} /><SettingsRow title="缓存" onPress={() => navigate('cache')} /></SettingsGroup>
     <SectionHeader compact title="阅读" />
     <SettingsGroup><SettingsRow title="阅读设置" description="翻页、页面显示与操作方式" onPress={() => navigate('readerSettings')} /></SettingsGroup>
-    <SectionHeader compact title="关于" />
-    <SettingsGroup><SettingsRow title="关于 Veader" onPress={() => navigate('about')} /></SettingsGroup>
+    <View style={{ marginTop: 24 }}><SettingsGroup><SettingsRow title="Veader" onPress={() => navigate('about')} /></SettingsGroup></View>
   </Screen>;
 }
 
@@ -106,10 +105,16 @@ export function CacheSettings({ back }: { back: () => void }) {
 
 export function SettingsPage({ back }: { screen: AppScreen; back: () => void }) {
   const { tokens } = useTheme();
-  return <Screen scroll><ScreenHeader title="关于 Veader" back={back} /><View style={{ paddingVertical: 16 }}>
-    <Ionicons name="book-outline" size={40} color={tokens.colors.primary} />
-    <Text style={[tokens.typography.pageTitle, { color: tokens.colors.text, marginTop: 16 }]}>Veader</Text>
-    <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginVertical: 12 }]}>版本 {Constants.expoConfig?.version ?? '—'} · {Platform.OS === 'ios' ? 'iOS' : 'Android'}</Text>
-    <Text style={[tokens.typography.body, { color: tokens.colors.text }]}>本地优先的漫画与电子书阅读器。支持 EPUB、MOBI、PDF 导入及本机阅读记录。</Text>
-  </View></Screen>;
+  const githubUrl = 'https://github.com/Bejsernia';
+  return <Screen scroll><ScreenHeader title="" back={back} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: tokens.spacing.md, marginBottom: tokens.spacing.sm }}>
+      <Ionicons name="book-outline" size={40} color={tokens.colors.primary} />
+      <Text accessibilityRole="header" style={[tokens.typography.pageTitle, { color: tokens.colors.text }]}>Veader</Text>
+    </View>
+    <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginBottom: tokens.spacing.xl }]}>版本 {Constants.expoConfig?.version ?? '—'} · {Platform.OS === 'ios' ? 'iOS' : 'Android'}</Text>
+    <SettingsGroup>
+      <SettingsRow title="作者" value="Bejsernia" />
+      <SettingsRow title="GitHub" description={githubUrl} onPress={() => { void Linking.openURL(githubUrl).catch(() => Alert.alert('无法打开 GitHub 链接', githubUrl)); }} />
+    </SettingsGroup>
+  </Screen>;
 }

@@ -13,3 +13,10 @@ it('places the page title on a separate line below the back action', () => {
   expect(root.children[1].children).toContain('全局阅读设置');
   expect(root.children[2].children).toContain('默认设置');
 });
+
+it('supports a back-only header without leaving an empty title row', () => {
+  const screen = render(<ScreenHeader title="" back={jest.fn()} />);
+  const root = screen.toJSON() as any;
+  expect(screen.getByLabelText('返回')).toBeTruthy();
+  expect(root.children).toHaveLength(1);
+});
