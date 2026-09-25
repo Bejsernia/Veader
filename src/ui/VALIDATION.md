@@ -62,3 +62,8 @@
 
 - Back-enabled ScreenHeader pages use a dedicated 48dp action row, then the page title and optional subtitle below. The selected-category edit action remains opposite the back control. Detail and reader keep their own content compositions but use the same 16dp left inset for the return action; reader title and metadata now appear below it.
 - TypeScript and 30 Jest suites / 89 tests passed. The Android release was rebuilt and installed. Emulator UI bounds for cache, sources, global reader settings, about, statistics, selected category, detail, and the reading overlay all placed the back action at the same phone position; titles were beneath the action row. Reader error state and iOS were not manually exercised.
+
+## Centered reader menu heading (2026-09-25)
+
+- Only the tap-opened reader menu returns to its compact horizontal toolbar: the back button stays at the 16dp left inset, and the book title plus author/direction are centered beside it. Reader error state and ordinary back-enabled pages keep their separate-row headers.
+- TypeScript and 30 Jest suites / 89 tests passed. Android release rebuilt and installed; emulator UI bounds show the title/author block centered vertically with the back button, and the screenshot confirms horizontal centering.

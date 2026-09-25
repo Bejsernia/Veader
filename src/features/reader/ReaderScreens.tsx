@@ -709,8 +709,9 @@ function ComicEpubReader({ book, back: navigateBack, onProgress, onSetCover, cha
         {...edgePanResponder.panHandlers}
       />}
       {menu && <>
-        <View style={[styles.readerTop, styles.readerMenuSurface, styles.readerOverlay, { paddingTop: notch ? Math.max(16, Math.min(insets.top, 24)) : 16, height: (notch ? 128 : 120) * Math.max(1, fontScale), backgroundColor: menuBackground }]}>
-          <ReaderBackHeader title={comic.title} subtitle={[comic.author, readingDirection === 'rtl' ? '从右到左' : readingDirection === 'vertical' ? '从上到下' : '从左到右'].filter(Boolean).join(' · ')} back={back} color={menuPrimary} mutedColor={menuMuted} />
+        <View style={[styles.readerTop, styles.readerMenuSurface, styles.readerOverlay, { paddingTop: notch ? Math.min(insets.top, 12) : 0, height: (notch ? 76 : 66) * Math.max(1, fontScale), backgroundColor: menuBackground }]}>
+          <IconButton name="chevron-back" label="返回作品" onPress={back} color={menuPrimary} />
+          <View style={styles.readerTopTitle}><Text numberOfLines={1} style={[styles.readerBook, { color: menuPrimary }]}>{comic.title}</Text><Text numberOfLines={1} style={[styles.readerChapter, { color: menuMuted }]}>{[comic.author, readingDirection === 'rtl' ? '从右到左' : readingDirection === 'vertical' ? '从上到下' : '从左到右'].filter(Boolean).join(' · ')}</Text></View>
         </View>
         <View style={[styles.epubBottom, styles.readerMenuSurface, styles.readerOverlay, { backgroundColor: menuBackground }]}>
           <Text numberOfLines={1} style={[styles.chapterLabel, { color: menuMuted }]}>阅读进度</Text>
