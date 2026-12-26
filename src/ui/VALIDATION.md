@@ -72,3 +72,12 @@
 
 - Settings now has a single Veader entry instead of an About section; its page starts with a back-only header, a horizontally aligned book icon and Veader name, followed by version, author and the supplied GitHub URL. The former product description was removed.
 - TypeScript and 30 Jest suites / 91 tests passed. Android release rebuilt and installed; emulator screenshot confirmed icon/title alignment and link text. Pressing GitHub opened Chrome, then Android back returned to the information page.
+
+## Reader and component review (2026-12-27)
+
+- Expo 51 Android release on Veader_API_34, 1080 × 2400. Checked shelf, categories, recent, settings, detail, dark cache and dark statistics. Restored system appearance after the check.
+- Regression cases include restoring progress on rotation, rapid preference writes, stale scroll events, single and double page boundaries, rollback recovery and tap turns with missing Android animation callbacks. TypeScript with unused checks and 35 Jest suites (128 tests) passed.
+- To reproduce the layout regression, switch RTL to vertical with the menu visible, dismiss settings, swipe up and select double pages. There should be a single viewport. Tap the lower third and check that the displayed spread and the menu advance together. Reset book preferences, then verify that the requested page survives the change.
+
+- Sample from Android gfxinfo after resetting counters and tapping the left third six times at 520 ms intervals on a cached RTL EPUB, chapter 3 pages 1–7. Final release recorded 87 frames, median 12 ms, P95 29 ms and 9 janky frames. This sample measures frame production only. Device input latency, cold decoding and network performance require separate measurements.
+- Confirmed a backward swipe from chapter 3 page 1 opened chapter 2 page 199. Seeking to page 66 and reopening restored page 66. The test session contributed to the emulator's reading statistics.

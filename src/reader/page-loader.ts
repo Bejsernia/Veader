@@ -15,6 +15,7 @@ export type PageLoaderOptions = {
   prefetchDistance?: number;
   concurrency?: number;
   loadPage: (index: number) => Promise<PageResult>;
+  retainWindow?: (center: number, radius: number) => void;
   retryPage?: (index: number) => Promise<PageResult>;
 };
 
@@ -27,6 +28,7 @@ export class PageLoader {
   private readonly concurrency: number;
   private readonly loadPageFn: (index: number) => Promise<PageResult>;
   private readonly retryPageFn: (index: number) => Promise<PageResult>;
+  private readonly retainWindow: PageLoaderOptions['retainWindow'];
   private readonly retries = new Set<number>();
   private readonly states = new Map<number, PageState>();
   private readonly pending = new Map<number, Pending[]>();
@@ -42,6 +44,7 @@ export class PageLoader {
     this.pageCount = Math.max(0, Math.floor(options.pageCount));
     this.prefetchDistance = Math.max(0, Math.floor(options.prefetchDistance ?? 4));
     this.concurrency = Math.max(1, Math.floor(options.concurrency ?? 2));
+    this.retainWindow = options.retainWindow;
     this.loadPageFn = options.loadPage;
     this.retryPageFn = options.retryPage ?? options.loadPage;
   }
@@ -79,6 +82,18 @@ export class PageLoader {
 
   prefetchAround(index: number) {
     if (this.disposed) return;
+    // Forget ready paths when the session lets eviction reclaim those files.
+    // Mounted images keep separate leases until their views unmount.
+    const radius = Math.max(6, this.prefetchDistance);
+    if (this.retainWindow) {
+      for (const [page, state] of this.states) {
+        if (Math.abs(page - index) > radius && state.status === 'ready') this.states.delete(page);
+      }
+      this.retainWindow(index, radius);
+    }
+    for (const [page, priority] of this.queue) {
+      if (priority > 0 && Math.abs(page - index) > this.prefetchDistance) this.cancel(page);
+    }
     // Keep both directions warm. The reader can reveal either neighbor while
     // the user drags, and nearest pages should enter the queue first.
     for (let distance = 1; distance <= this.prefetchDistance; distance += 1) {

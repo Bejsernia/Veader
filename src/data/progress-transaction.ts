@@ -1,3 +1,4 @@
+import { runTransaction } from './transaction-queue';
 export type ProgressTransactionDb = {
   withTransactionAsync(task: () => Promise<void>): Promise<void>;
   runAsync(sql: string, ...params: unknown[]): Promise<unknown>;
@@ -19,7 +20,7 @@ export function clampProgress(value: number) {
 export async function saveProgressTransaction(db: ProgressTransactionDb, input: ProgressTransactionInput) {
   const progress = clampProgress(input.progress);
   const now = input.now ?? Date.now();
-  await db.withTransactionAsync(async () => {
+  await runTransaction(db, async () => {
     await db.runAsync(
       'UPDATE chapters SET progress = ?, current_location = ?, last_opened_at = ?, updated_at = ? WHERE id = ?',
       progress,

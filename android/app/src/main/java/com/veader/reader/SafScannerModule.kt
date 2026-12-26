@@ -35,9 +35,19 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   @ReactMethod
+  fun epubVersion(uri: String, promise: Promise) {
+    val version = runCatching {
+      val doc = DocumentFile.fromSingleUri(reactApplicationContext, Uri.parse(uri))
+      val modified = doc?.lastModified() ?: 0L
+      if (modified > 0L) "$modified:${doc?.length()}" else null
+    }.getOrNull()
+    promise.resolve(version)
+  }
+
+  @ReactMethod
   fun scanEpub(uri: String, promise: Promise) {
     try {
-      val scan = scanEpubStream(uri)
+      val scan = scanEpubArchive(uri)
       val result = Arguments.createMap()
       result.putString("title", scan.title)
       result.putString("author", scan.author)
@@ -82,16 +92,18 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
       val directory = File(Uri.parse(targetDirUri).path ?: throw Exception("无效的缓存目录"))
       if (!directory.exists() && !directory.mkdirs()) throw Exception("无法创建页面缓存目录")
       val written = Arguments.createArray()
-      openInput(uri).use { input ->
-        ZipInputStream(input).use { zip ->
-          while (true) {
+      val archive = directZip(uri)
+      if (archive != null) {
+        archive.use { extractPages(it, wanted, directory, written) }
+      } else {
+        ZipInputStream(openInput(uri).buffered()).use { zip ->
+          while (wanted.isNotEmpty()) {
             val entry = zip.nextEntry ?: break
-            val fileName = if (!entry.isDirectory) wanted[normalizePath(entry.name)] else null
+            val fileName = if (!entry.isDirectory) wanted.remove(normalizePath(entry.name)) else null
             if (fileName != null) {
-              File(directory, fileName).outputStream().use { output -> zip.copyTo(output) }
+              writePage(directory, fileName, zip)
               written.pushString(fileName)
             }
-            zip.closeEntry()
           }
         }
       }
@@ -99,19 +111,61 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
     } catch (error: Exception) { promise.reject("EPUB_ENTRIES_FAILED", error.message, error) }
   }
 
-  /** Stage one active EPUB as a bounded, session-scoped archive so random page
-   * seeks use ZipFile's central directory instead of rescanning the ZIP from byte 0. */
+  // Keep one random-access handle per active archive. Some SAF providers
+  // expose a pipe, or disallow reopening the descriptor through procfs.
+  private val archives = mutableMapOf<String, ZipFile>()
+
+  private fun directZip(uri: String): ZipFile? = try {
+    val parsed = Uri.parse(uri)
+    if (parsed.scheme == "file") ZipFile(requireNotNull(parsed.path))
+    else reactApplicationContext.contentResolver.openFileDescriptor(parsed, "r")?.use {
+      if (it.statSize > 0L) ZipFile("/proc/self/fd/${it.fd}") else null
+    }
+  } catch (_: Exception) { null }
+
   @ReactMethod
   fun prepareEpubSession(uri: String, sessionId: String, promise: Promise) {
     try {
-      val directory = File(reactApplicationContext.cacheDir, "epub-archives")
-      if (!directory.exists()) directory.mkdirs()
-      val target = File(directory, "${safeSession(sessionId)}.epub")
-      if (!target.exists() || target.length() == 0L) {
-        openInput(uri).use { input -> FileOutputStream(target).use { output -> input.copyTo(output, 256 * 1024) } }
+      val key = safeSession(sessionId)
+      archives.getOrPut(key) {
+        directZip(uri) ?: run {
+          val directory = File(reactApplicationContext.cacheDir, "epub-archives")
+          directory.mkdirs()
+          val target = File(directory, "$key.epub")
+          try {
+            openInput(uri).use { input -> FileOutputStream(target).use { input.copyTo(it, 256 * 1024) } }
+            ZipFile(target)
+          } catch (error: Exception) {
+            target.delete()
+            throw error
+          }
+        }
       }
-      promise.resolve(target.toURI().toString())
+      promise.resolve(key)
     } catch (error: Exception) { promise.reject("EPUB_SESSION_FAILED", error.message, error) }
+  }
+
+  override fun invalidate() {
+    archives.values.forEach { runCatching { it.close() } }
+    archives.clear()
+    super.invalidate()
+  }
+
+  private fun extractPages(zip: ZipFile, wanted: Map<String, String>, directory: File, written: WritableArray) {
+    wanted.forEach { (entryName, fileName) ->
+      val entry = zip.getEntry(entryName) ?: throw Exception("EPUB 页面不存在")
+      zip.getInputStream(entry).use { writePage(directory, fileName, it) }
+      written.pushString(fileName)
+    }
+  }
+
+  private fun writePage(directory: File, fileName: String, input: InputStream) {
+    require(File(fileName).name == fileName)
+    val temp = File.createTempFile("page-", ".part", directory)
+    try {
+      temp.outputStream().use { input.copyTo(it, 256 * 1024) }
+      check(temp.length() > 0 && temp.renameTo(File(directory, fileName))) { "无法保存 EPUB 页面" }
+    } finally { temp.delete() }
   }
 
   @ReactMethod
@@ -126,15 +180,9 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
       }
       val directory = File(Uri.parse(targetDirUri).path ?: throw Exception("无效的缓存目录"))
       if (!directory.exists() && !directory.mkdirs()) throw Exception("无法创建页面缓存目录")
-      val archivePath = Uri.parse(archiveUri).path ?: throw Exception("无效的 EPUB 会话")
+      val archive = archives[archiveUri] ?: throw Exception("无效的 EPUB 会话")
       val written = Arguments.createArray()
-      ZipFile(archivePath).use { zip ->
-        wanted.forEach { (entryName, fileName) ->
-          val entry = zip.getEntry(entryName) ?: throw Exception("EPUB 页面不存在")
-          zip.getInputStream(entry).use { input -> File(directory, fileName).outputStream().use { output -> input.copyTo(output, 256 * 1024) } }
-          written.pushString(fileName)
-        }
-      }
+      extractPages(archive, wanted, directory, written)
       promise.resolve(written)
     } catch (error: Exception) { promise.reject("EPUB_SESSION_ENTRY_FAILED", error.message, error) }
   }
@@ -142,6 +190,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   @ReactMethod
   fun releaseEpubSession(sessionId: String, promise: Promise) {
     try {
+      archives.remove(safeSession(sessionId))?.close()
       val target = File(File(reactApplicationContext.cacheDir, "epub-archives"), "${safeSession(sessionId)}.epub")
       if (target.exists()) target.delete()
       promise.resolve(null)
@@ -150,20 +199,26 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
 
   private data class EpubScan(val title: String, val author: String, val direction: String, val pages: List<String>)
 
-  private fun scanEpubStream(uri: String): EpubScan {
+  private val markupExtensions = setOf("xml", "opf", "xhtml", "html", "htm")
+
+  private fun scanEpubArchive(uri: String): EpubScan {
     val names = mutableSetOf<String>()
     val xmlEntries = mutableMapOf<String, ByteArray>()
-    openInput(uri).use { input ->
-      ZipInputStream(input).use { zip ->
-        while (true) {
-          val entry = zip.nextEntry ?: break
-          val name = normalizePath(entry.name)
-          names.add(name)
-          val lower = name.lowercase()
-          if (!entry.isDirectory && (lower.endsWith(".xml") || lower.endsWith(".opf") || lower.endsWith(".xhtml") || lower.endsWith(".html") || lower.endsWith(".htm"))) {
-            xmlEntries[name] = zip.readBytes()
-          }
-        }
+    fun collect(entry: java.util.zip.ZipEntry, read: () -> ByteArray) {
+      val name = normalizePath(entry.name)
+      names.add(name)
+      if (!entry.isDirectory && name.substringAfterLast('.').lowercase() in markupExtensions) {
+        xmlEntries[name] = read()
+      }
+    }
+    val archive = directZip(uri)
+    if (archive != null) {
+      archive.use { zip ->
+        for (entry in zip.entries()) collect(entry) { zip.getInputStream(entry).use { it.readBytes() } }
+      }
+    } else {
+      ZipInputStream(openInput(uri).buffered()).use { zip ->
+        while (true) collect(zip.nextEntry ?: break) { zip.readBytes() }
       }
     }
     val container = xmlEntries["META-INF/container.xml"] ?: throw Exception("EPUB 缺少 container.xml")
@@ -175,12 +230,12 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
     val spine = elements(opf, "itemref").map { it.getAttribute("idref") }
     val basePath = opfPath.substringBeforeLast('/', "")
     val pages = mutableListOf<String>()
+    val imageRegex = Regex("""<(?:img|image)[^>]+(?:src|href)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     spine.forEach { idref ->
       val href = manifest[idref] ?: return@forEach
       val chapterPath = resolvePath(basePath, href)
       val chapter = xmlEntries[chapterPath]?.toString(Charsets.UTF_8) ?: return@forEach
       val chapterDir = chapterPath.substringBeforeLast('/', "")
-      val imageRegex = Regex("""<(?:img|image)[^>]+(?:src|href)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
       imageRegex.findAll(chapter).forEach { match ->
         val source = match.groupValues.getOrNull(1) ?: return@forEach
         val imagePath = resolvePath(chapterDir, source.substringBefore('#').substringBefore('?'))

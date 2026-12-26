@@ -1,51 +1,56 @@
-import React,{ useState } from 'react';
-import { Pressable,PressableProps,StyleProp,StyleSheet,View,ViewStyle } from 'react-native';
-import Animated,{ useAnimatedStyle,useSharedValue,withSpring } from 'react-native-reanimated';
-import { motionSpring } from '../motion';
+import React from 'react';
+import { Pressable, PressableProps, StyleProp, ViewStyle } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { motionEasing } from '../motion';
 import { useTheme } from '../theme';
 
-export type HapticKind = 'none' | 'light' | 'medium' | 'selection';
-
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 type Props = Omit<PressableProps, 'style' | 'children'> & {
+  style?: StyleProp<ViewStyle>;
   children?: React.ReactNode;
-  style?: StyleProp<ViewStyle> | ((state: { pressed: boolean }) => StyleProp<ViewStyle>);
-  haptic?: HapticKind;
   scale?: number;
 };
 
-export function PressableScale({ haptic: _haptic = 'none', scale = 0.97, onPressIn, onPressOut, style, disabled, children, ...props }: Props) {
-  const { reducedMotion } = useTheme();
-  // Keep the prop for source compatibility, but button interactions are intentionally silent.
-  void _haptic;
+// A single native target owns both the accessible content and its visual bounds.
+export function PressableScale({
+  scale = 0.975,
+  onPressIn,
+  onPressOut,
+  style,
+  disabled,
+  children,
+  ...props
+}: Props) {
+  const { tokens, reducedMotion } = useTheme();
   const progress = useSharedValue(0);
-  const [pressed, setPressed] = useState(false);
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: disabled ? 0.48 : 1,
+  const feedback = useAnimatedStyle(() => ({
+    opacity: disabled ? 0.48 : 1 - progress.value * 0.14,
     transform: [{ scale: reducedMotion ? 1 : 1 - progress.value * (1 - scale) }],
-  }), [disabled, reducedMotion, scale]);
-
-  const resolvedStyle = typeof style === 'function' ? style({ pressed }) : style;
-  const flattenedStyle = StyleSheet.flatten(resolvedStyle) as ViewStyle | undefined;
-  const interactionStyle = [{
-    width: typeof flattenedStyle?.width === 'number' ? flattenedStyle.width : undefined,
-    height: typeof flattenedStyle?.height === 'number' ? flattenedStyle.height : undefined,
-    borderRadius: flattenedStyle?.borderRadius,
-  }];
-  const contentStyle: ViewStyle = {
-    flexDirection: flattenedStyle?.flexDirection ?? 'column',
-    alignItems: flattenedStyle?.alignItems,
-    justifyContent: flattenedStyle?.justifyContent,
-    gap: flattenedStyle?.gap,
-    flexWrap: flattenedStyle?.flexWrap,
+  }));
+  const animate = (down: boolean) => {
+    const value = down ? 1 : 0;
+    progress.value = reducedMotion
+      ? value
+      : withTiming(value, {
+          duration: down ? tokens.motion.press : tokens.motion.fast,
+          easing: motionEasing,
+        });
   };
-  return <Animated.View style={[resolvedStyle, animatedStyle]}>
-    <Pressable
+  return (
+    <AnimatedPressable
       {...props}
       disabled={disabled}
-      onPressIn={event => { setPressed(true); progress.value = withSpring(1, motionSpring); onPressIn?.(event); }}
-      onPressOut={event => { setPressed(false); progress.value = withSpring(0, motionSpring); onPressOut?.(event); }}
-      style={[interactionStyle, StyleSheet.absoluteFill, { backgroundColor: 'transparent' }]}
-    />
-    <View pointerEvents="none" style={contentStyle}>{children}</View>
-  </Animated.View>;
+      style={[style, feedback]}
+      onPressIn={(event) => {
+        animate(true);
+        onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        animate(false);
+        onPressOut?.(event);
+      }}
+    >
+      {children}
+    </AnimatedPressable>
+  );
 }

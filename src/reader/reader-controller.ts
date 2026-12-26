@@ -37,7 +37,7 @@ export class ReaderController {
     return this.state;
   }
 
-  async open(book: StoredBook, initialPage = 0): Promise<ReaderControllerState> {
+  async open(book: StoredBook, initialPage: number | ((pageCount: number) => number) = 0): Promise<ReaderControllerState> {
     const generation = ++this.generation;
     await this.closeCurrent();
     const sessionId = 'reader-' + book.id + '-' + Date.now();
@@ -52,9 +52,10 @@ export class ReaderController {
       prefetchDistance: this.options.prefetchDistance ?? 4,
       concurrency: this.options.concurrency ?? 2,
       loadPage: index => session.getPage(index, { targetWidth: this.options.targetWidth }),
+      retainWindow: session.retainWindow,
       retryPage: index => session.retry(index, { targetWidth: this.options.targetWidth }),
     });
-    const currentPage = Math.max(0, Math.min(Math.max(0, pageCount - 1), Math.round(initialPage)));
+    const currentPage = Math.max(0, Math.min(Math.max(0, pageCount - 1), Math.round(typeof initialPage === 'function' ? initialPage(pageCount) : initialPage)));
     this.session = session;
     this.state = { chapterId: book.id, sessionId, pageCount, currentPage, contentSession: session, pageLoader };
     if (pageCount > 0) {
@@ -62,7 +63,6 @@ export class ReaderController {
       // visible loading state while the first bitmap is decoded in parallel;
       // keeping this await here made every cold open block the whole reader.
       void pageLoader.load(currentPage).catch(() => undefined);
-      pageLoader.prefetchAround(currentPage);
     }
     return this.state;
   }

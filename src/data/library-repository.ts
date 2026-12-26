@@ -3,6 +3,7 @@ import {
   configureLibraryRoot,
   acquireChapterLocal,
   initializeLibrary,
+  getChapter,
   listChapters,
   listSeries,
   listSources,
@@ -11,7 +12,7 @@ import {
   setSeriesCover,
 } from '../library';
 import type { LibraryRepository } from '../domain/repositories';
-import type { LibraryQuery, RefreshResult } from '../domain/models';
+import type { RefreshResult } from '../domain/models';
 import { progressRepository } from './progress-repository';
 import { sourceRepository } from './source-repository';
 
@@ -32,6 +33,7 @@ export const libraryRepository: LibraryRepository = {
     if (!search) return filtered;
     return filtered.filter(row => `${row.title} ${row.author} ${row.tags.map(tag => tag.name).join(' ')} ${row.chapterSearchText}`.toLocaleLowerCase().includes(search));
   },
+  getChapter,
   async listChapters(seriesId) {
     return listChapters(seriesId);
   },

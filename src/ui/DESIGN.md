@@ -2,7 +2,7 @@
 
 The primary tasks are finding a book and resuming reading. Keep the existing purple identity in actions and selections, with neutral surfaces. The reader canvas remains independent of the app theme. Reference composition: Android content structure / Material 3; reading workflows: Mihon and Kobo. The original baseline is design-preview.html (six static light/dark views; example progress is not user data).
 
-- System type: page 24/32 600; section 18/26 600; body 15/22; book title 14/20 600; caption 12/18. Support system font scaling.
+- System type: page 24/32 600; section 18/26 600; body 15/22; book title 14/20 600; supporting 13/18, caption 12/18. Support system font scaling.
 - Spacing: 4/8/12/16/24/32. Cover radius 6; ordinary containers 12; sheets 20. Home shelf covers use fixed 2:3 frames, preserving image proportions while cropping overflow to fill the frame; missing/failed covers use a title fallback. Compact entries and detail thumbnails retain their existing contain frames.
 - Library grid: 2 columns below 600dp; wider layouts derive columns from minimum 120dp covers, maximum 6 and 1100dp content. Retain two phone columns through 1.3 font scale; reduce columns for larger text. Forms cap at 640dp.
 - Compact continue-reading row; cards show cover, two-line title and a reading-position summary. Never present chapter position as completion or duplicate chapter/page progress bars. Detail may show one current-chapter progress bar.
@@ -19,3 +19,10 @@ The primary tasks are finding a book and resuming reading. Keep the existing pur
 - These refinements supersede the original three-column/detail composition in design-preview.html; runtime screenshots are the current visual reference.
 
 - Statistics rankings show the series title and chapter title separately, keyed by chapter ID so identical chapter names remain distinct.
+
+## Reading and interaction
+
+- Use PressableScale for actions, IconButton for compact controls and SettingsRow for preference lists. Use shared typography, semantic colors and motion tokens.
+- Press feedback starts with a 75 ms ease-out. Release and menu reveal use 160 ms. Longer transitions use 200–240 ms. Respect reduced motion and keep drag and pinch tracking tied to the finger.
+- Measure the pager viewport independently of the overlay. Keep slider previews local to ReaderMenu. Commit only a settled spread or an explicit seek. Respect the reading direction when selecting the next chapter or the previous chapter's last page.
+- ComicPage owns image leases and retries. ZoomablePage owns gestures in viewport coordinates. Keep decoding and persistence outside gesture updates.

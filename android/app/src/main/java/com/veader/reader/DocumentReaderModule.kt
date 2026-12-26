@@ -90,7 +90,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       val safeWidth = targetWidth.coerceIn(480, 2048)
       val output = File(cacheDir, "${digest("pdf-v2|${sourceVersion(uri)}|$pageIndex|$safeWidth")}.png")
       if (output.exists() && output.length() > 0) {
-        promise.resolve(output.toURI().toString())
+        promise.resolve(Uri.fromFile(output).toString())
         return
       }
       openPdf(uri).use { descriptor ->
@@ -108,7 +108,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
           }
         }
       }
-      promise.resolve(output.toURI().toString())
+      promise.resolve(Uri.fromFile(output).toString())
     } catch (error: Exception) { promise.reject("PDF_RENDER_FAILED", error.message, error) }
   }
 
@@ -141,7 +141,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       // Check the disk cache before opening SAF, parsing the record table, and
       // decoding a bitmap. A cache hit should not repeat those expensive steps.
       if (output.exists() && output.length() > 0L) {
-        promise.resolve(output.toURI().toString())
+        promise.resolve(Uri.fromFile(output).toString())
         return
       }
       withChannel(uri) { channel ->
@@ -161,7 +161,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
           publishBitmap(output, bitmap, Bitmap.CompressFormat.JPEG)
         }
         bitmap.recycle()
-        promise.resolve(output.toURI().toString())
+        promise.resolve(Uri.fromFile(output).toString())
       }
     } catch (error: Exception) { promise.reject("MOBI_RENDER_FAILED", error.message, error) }
   }
@@ -173,7 +173,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       if (!cacheDir.exists()) cacheDir.mkdirs()
       val output = File(cacheDir, "${digest("crop-v2|${sourceVersion(uri)}")}.png")
       if (output.exists() && output.length() > 0) {
-        promise.resolve(output.toURI().toString())
+        promise.resolve(Uri.fromFile(output).toString())
         return
       }
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -188,7 +188,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
         publishBitmap(output, cropped, Bitmap.CompressFormat.PNG)
         cropped.recycle()
         bitmap.recycle()
-        promise.resolve(output.toURI().toString())
+        promise.resolve(Uri.fromFile(output).toString())
       } else {
         bitmap.recycle()
         promise.resolve(uri)

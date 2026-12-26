@@ -1,6 +1,7 @@
+import { runTransaction } from './transaction-queue';
 import { getLibraryDatabase } from './database';
 import { listSeries } from '../library';
-import type { Category, LibraryTag } from '../domain/models';
+import type { Category } from '../domain/models';
 import type { CategoryRepository } from '../domain/repositories';
 import { mapCategoryTagRows } from './category-utils';
 
@@ -25,7 +26,7 @@ async function saveCategory(id: number | undefined, name: string, tagIds: number
   if (!clean) throw new Error('分类名称不能为空');
   const db = await getLibraryDatabase();
   let categoryId = id;
-  await db.withTransactionAsync(async () => {
+  await runTransaction(db, async () => {
     const now = Date.now();
     if (categoryId === undefined) {
       const result = await db.runAsync('INSERT INTO categories(name, created_at, updated_at) VALUES(?, ?, ?)', clean, now, now);

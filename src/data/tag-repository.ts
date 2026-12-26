@@ -1,3 +1,4 @@
+import { runTransaction } from './transaction-queue';
 import type * as SQLite from 'expo-sqlite';
 import { getLibraryDatabase } from './database';
 import type { LibraryTag, TagKind, TagRelationSource } from '../domain/models';
@@ -54,7 +55,7 @@ export async function listTagsWithSources() {
 
 export async function syncAuthorTag(seriesId: number, author: string) {
   const db = await getLibraryDatabase();
-  await db.withTransactionAsync(async () => {
+  await runTransaction(db, async () => {
     await db.runAsync("DELETE FROM series_tags WHERE series_id = ? AND source = 'metadata'", seriesId);
     if (isUnknownAuthor(author)) return;
     const tag = await ensureTag(db, author, 'author');
@@ -66,7 +67,7 @@ export async function syncAuthorTag(seriesId: number, author: string) {
 async function addSeriesTag(seriesId: number, name: string, kind: TagKind = 'general') {
   const db = await getLibraryDatabase();
   let result: LibraryTag | undefined;
-  await db.withTransactionAsync(async () => {
+  await runTransaction(db, async () => {
     const tag = await ensureTag(db, name, kind);
     await db.runAsync("INSERT OR IGNORE INTO series_tags(series_id, tag_id, source, created_at) VALUES(?, ?, 'manual', ?)", seriesId, tag.id, Date.now());
     if (kind === 'author') {
@@ -81,7 +82,7 @@ async function addSeriesTag(seriesId: number, name: string, kind: TagKind = 'gen
 async function removeSeriesTag(seriesId: number, tagId: number, source: 'manual' | 'metadata' = 'manual') {
   if (source === 'metadata') throw new Error('元数据作者标签不能手动删除');
   const db = await getLibraryDatabase();
-  await db.withTransactionAsync(async () => {
+  await runTransaction(db, async () => {
     const tag = await db.getFirstAsync<any>('SELECT id, name, kind FROM tags WHERE id = ?', tagId);
     const series = await db.getFirstAsync<any>('SELECT author, author_source FROM series WHERE id = ?', seriesId);
     await db.runAsync('DELETE FROM series_tags WHERE series_id = ? AND tag_id = ? AND source = ?', seriesId, tagId, source);

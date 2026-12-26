@@ -32,6 +32,7 @@ export type DocumentReaderModule = {
 
 export type SafScannerModule = {
   scan?: (uri: string) => Promise<Array<{ name: string; uri: string; chapters: Array<{ name: string; uri: string }> }>>;
+  epubVersion?: (uri: string) => Promise<string | null>;
   scanEpub?: (uri: string) => Promise<{ title?: string; author?: string; direction?: string; pages: string[] }>;
   extractEpubEntries?: (uri: string, entries: string[], targetDirUri: string, fileNames: string[]) => Promise<string[]>;
   extractEpubEntry?: (uri: string, entry: string) => Promise<string>;

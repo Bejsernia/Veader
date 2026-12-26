@@ -1,3 +1,4 @@
+import { runTransaction } from './transaction-queue';
 import { getLibraryDatabase } from './database';
 import type { PageViewedEvent, ReadingStatsRange, ReadingStatsSummary, StartReadingSession } from '../domain/models';
 import type { StatsRepository } from '../domain/repositories';
@@ -34,12 +35,12 @@ async function startSession(input: StartReadingSession) {
 async function recordPageViewed(input: PageViewedEvent) {
   const db = await getLibraryDatabase();
   const now = input.now ?? Date.now();
-  const latest = await db.getFirstAsync<any>('SELECT page_index FROM reading_page_events WHERE session_id = ? ORDER BY id DESC LIMIT 1', input.sessionId);
-  if (latest && Number(latest.page_index) === Math.round(input.pageIndex)) {
-    await db.runAsync('UPDATE reading_sessions SET last_active_at = ? WHERE id = ? AND ended_at IS NULL', now, input.sessionId);
-    return;
-  }
-  await db.withTransactionAsync(async () => {
+  await runTransaction(db, async () => {
+    const latest = await db.getFirstAsync<any>('SELECT page_index FROM reading_page_events WHERE session_id = ? ORDER BY id DESC LIMIT 1', input.sessionId);
+    if (latest && Number(latest.page_index) === Math.round(input.pageIndex)) {
+      await db.runAsync('UPDATE reading_sessions SET last_active_at = ? WHERE id = ? AND ended_at IS NULL', now, input.sessionId);
+      return;
+    }
     await db.runAsync('INSERT INTO reading_page_events(session_id, book_id, page_index, occurred_at) VALUES(?, ?, ?, ?)', input.sessionId, input.bookId, Math.max(0, Math.round(input.pageIndex)), now);
     await db.runAsync('UPDATE reading_sessions SET pages_viewed = pages_viewed + 1, last_active_at = ? WHERE id = ? AND ended_at IS NULL', now, input.sessionId);
   });
@@ -61,7 +62,6 @@ async function finishSession(sessionId: number, now = Date.now()) {
 }
 
 async function getSummary(range: ReadingStatsRange): Promise<ReadingStatsSummary> {
-  await recoverOpenSessions();
   const db = await getLibraryDatabase();
   const start = rangeStart(range);
   const where = start > 0 ? 'WHERE started_at >= ?' : '';

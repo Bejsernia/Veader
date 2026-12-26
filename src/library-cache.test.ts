@@ -32,3 +32,17 @@ it('returns a readable oversized download and evicts it only after the caller re
   await trimSourceCacheToLimit();
   expect(mockFiles.has(acquired.chapter.localUri)).toBe(false);
 });
+
+it('reopens a verified remote cache hit without updating the chapter or blocking on eviction', async () => {
+  const chapter = { id: 2, sourceId: 1, remotePath: '/cached.epub', remoteSize: 3 * 1024 ** 3, format: 'epub', contentFingerprint: 'cached-v1' } as StoredChapter;
+  const first = await acquireChapterLocal(chapter);
+  jest.clearAllMocks();
+  const second = await acquireChapterLocal(first.chapter);
+  try {
+    expect(second.chapter).toBe(first.chapter);
+    expect(mockRun).not.toHaveBeenCalled();
+    expect(FileSystem.readDirectoryAsync).not.toHaveBeenCalled();
+    expect(FileSystem.getInfoAsync).toHaveBeenCalledTimes(1);
+  } finally { first.release(); second.release(); }
+  await trimSourceCacheToLimit();
+});

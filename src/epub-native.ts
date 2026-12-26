@@ -2,10 +2,11 @@ import * as FileSystem from 'expo-file-system';
 import { XMLParser } from 'fast-xml-parser';
 import JSZip from 'jszip';
 import { Platform } from 'react-native';
-import { trimCacheToLimit, withPageCacheWrite } from './cache';
+import { withPageCacheWrite } from './cache';
 import { getSafScanner } from './platform/nativeContracts';
 
 export type ScannedEpub = {
+  fingerprint?: string;
   title: string;
   author: string;
   direction: 'ltr' | 'rtl';
@@ -17,11 +18,11 @@ const scanCache = new Map<string, ScanCacheEntry>();
 const fingerprintCache = new Map<string, { value: string; checkedAt: number }>();
 const MAX_SCAN_CACHE_ENTRIES = 32;
 const ENTRY_PREFIX = 'epub-entry://';
-type PendingPage = { queueKey: string; sourceUri: string; entry: string; sessionId: string; targetUri: string; fileName: string; resolve: (value: string) => void; reject: (reason: unknown) => void };
+type PendingPage = { fingerprint: string; queueKey: string; sourceUri: string; entry: string; sessionId: string; targetUri: string; fileName: string; resolve: (value: string) => void; reject: (reason: unknown) => void };
 const pendingPages = new Map<string, PendingPage>();
 const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const activePages = new Map<string, Promise<string>>();
-const sessionPageUris = new Map<string, Map<string, string>>();
+
 const archiveSessions = new Map<string, Promise<string>>();
 const sessionArchiveKeys = new Map<string, string>();
 const archiveRefs = new Map<string, number>();
@@ -29,19 +30,20 @@ const cancelledSessions = new Set<string>();
 const runningBatches = new Map<string, Set<Promise<void>>>();
 
 export function clearEpubMetadataCache() {
+  jsArchive = undefined;
   scanCache.clear();
   fingerprintCache.clear();
 }
 
 export async function scanEpub(sourceUri: string): Promise<ScannedEpub> {
-  const fingerprint = await sourceFingerprint(sourceUri);
+  const fingerprint = await sourceFingerprint(sourceUri, true);
   const cached = scanCache.get(sourceUri);
   if (cached?.fingerprint === fingerprint) {
     scanCache.delete(sourceUri);
     scanCache.set(sourceUri, cached);
     return cached.value;
   }
-  const value = scanEpubSource(sourceUri);
+  const value = scanEpubSource(sourceUri, fingerprint).then(scan => ({ ...scan, fingerprint }));
   scanCache.set(sourceUri, { fingerprint, value });
   while (scanCache.size > MAX_SCAN_CACHE_ENTRIES) scanCache.delete(scanCache.keys().next().value as string);
   try {
@@ -53,46 +55,43 @@ export async function scanEpub(sourceUri: string): Promise<ScannedEpub> {
   }
 }
 
-async function sourceFingerprint(sourceUri: string) {
+async function sourceFingerprint(sourceUri: string, refresh = false) {
   const cached = fingerprintCache.get(sourceUri);
-  if (cached && Date.now() - cached.checkedAt < 2000) return cached.value;
-  let value = 'unknown';
+  if (!refresh && cached && Date.now() - cached.checkedAt < 2000) return cached.value;
+  // An unversioned provider must not reuse pages from an earlier open.
+  const unknown = 'volatile-' + Date.now() + '-' + Math.random();
+  let value = unknown;
   try {
-    const info = await FileSystem.getInfoAsync(sourceUri, { size: true });
-    value = !info.exists ? 'missing' : `${(info as any).modificationTime ?? 0}:${(info as any).size ?? 0}`;
-  } catch {
-    value = 'unknown';
-  }
+    const scanner = getSafScanner();
+    if (sourceUri.startsWith('content://') && scanner?.epubVersion) {
+      value = await scanner.epubVersion(sourceUri) || unknown;
+    } else {
+      const info = await FileSystem.getInfoAsync(sourceUri, { size: true });
+      if (info.exists && info.modificationTime) value = info.modificationTime + ':' + info.size;
+    }
+  } catch { /* The scanner can still read providers without stat support. */ }
   fingerprintCache.set(sourceUri, { value, checkedAt: Date.now() });
   while (fingerprintCache.size > MAX_SCAN_CACHE_ENTRIES) fingerprintCache.delete(fingerprintCache.keys().next().value as string);
   return value;
 }
 
-async function extractEpubPageInternal(sourceUri: string, entry: string, sessionId: string) {
+async function extractEpubPageInternal(sourceUri: string, entry: string, sessionId: string, version?: string) {
   if (cancelledSessions.has(sessionId)) return Promise.reject(new Error('Reader session closed'));
   const cacheRoot = FileSystem.cacheDirectory;
   if (!cacheRoot) throw new Error('应用缓存目录不可用');
-  const fingerprint = await sourceFingerprint(sourceUri);
+  const fingerprint = version ?? await sourceFingerprint(sourceUri);
   if (cancelledSessions.has(sessionId)) throw new Error('Reader session closed');
   const targetUri = pageTargetUri(cacheRoot, sourceUri, entry, sessionId, fingerprint);
-  const sessionPages = sessionPageUris.get(sessionId) ?? new Map<string, string>();
-  sessionPageUris.set(sessionId, sessionPages);
-  const mappedUri = sessionPages.get(entry);
-  if (mappedUri === targetUri) {
-    const mappedInfo = await FileSystem.getInfoAsync(mappedUri);
-    if (mappedInfo.exists) return mappedUri;
-    sessionPages.delete(entry);
-  } else if (mappedUri) sessionPages.delete(entry);
   const active = activePages.get(targetUri);
   if (active) {
     try { return await active; } catch (error) {
       if (cancelledSessions.has(sessionId) || !(error instanceof Error) || error.message !== 'Reader session closed') throw error;
-      return extractEpubPage(sourceUri, entry, sessionId);
+      return extractEpubPage(sourceUri, entry, sessionId, fingerprint);
     }
   }
-  const queueKey = sourceUri + '\n' + sessionId;
+  const queueKey = fingerprint + '\n' + sourceUri + '\n' + sessionId;
   const promise = new Promise<string>((resolve, reject) => {
-    pendingPages.set(targetUri, { queueKey, sourceUri, entry, sessionId, targetUri, fileName: targetUri.split('/').pop()!, resolve, reject });
+    pendingPages.set(targetUri, { fingerprint, queueKey, sourceUri, entry, sessionId, targetUri, fileName: targetUri.split('/').pop()!, resolve, reject });
     if (!pendingTimers.has(queueKey)) {
       pendingTimers.set(queueKey, setTimeout(() => {
         pendingTimers.delete(queueKey);
@@ -108,7 +107,6 @@ async function extractEpubPageInternal(sourceUri: string, entry: string, session
   });
   const task = promise.finally(() => { if (activePages.get(targetUri) === task) activePages.delete(targetUri); });
   activePages.set(targetUri, task);
-  sessionPages.set(entry, targetUri);
   return task;
 }
 
@@ -135,16 +133,18 @@ async function flushPageQueue(queueKey: string) {
     const firstTarget = requests[0]!.targetUri;
     const targetDir = firstTarget.slice(0, firstTarget.lastIndexOf('/') + 1);
     const missing: PendingPage[] = [];
-    for (const request of requests) {
-      const info = await FileSystem.getInfoAsync(request.targetUri);
-      if (!info.exists) missing.push(request);
-    }
+    await Promise.all(requests.map(async request => {
+      const info = await FileSystem.getInfoAsync(request.targetUri, { size: true });
+      if (cancelledSessions.has(sessionId)) throw new Error('Reader session closed');
+      if (info.exists && info.size > 0) request.resolve(request.targetUri);
+      else missing.push(request);
+    }));
     if (missing.length) {
       if (cancelledSessions.has(sessionId)) throw new Error('Reader session closed');
       await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
       const scanner = getSafScanner();
       if (Platform.OS === 'android' && scanner?.prepareEpubSession && scanner?.extractEpubEntriesFromSession && (sessionId.startsWith('reader-') || sessionId.startsWith('prefetch-'))) {
-        const archiveKey = 'archive-' + stableKey(missing[0]!.sourceUri + '\n' + await sourceFingerprint(missing[0]!.sourceUri));
+        const archiveKey = 'archive-' + stableKey(missing[0]!.sourceUri + '\n' + missing[0]!.fingerprint);
         let archive = archiveSessions.get(archiveKey);
         if (!archive) {
           const pendingArchive = Promise.resolve(scanner.prepareEpubSession(missing[0]!.sourceUri, archiveKey));
@@ -153,7 +153,6 @@ async function flushPageQueue(queueKey: string) {
             throw error;
           });
           archiveSessions.set(archiveKey, archive);
-          while (archiveSessions.size > 32) archiveSessions.delete(archiveSessions.keys().next().value as string);
         }
         if (!sessionArchiveKeys.has(sessionId)) {
           sessionArchiveKeys.set(sessionId, archiveKey);
@@ -168,16 +167,15 @@ async function flushPageQueue(queueKey: string) {
           await FileSystem.writeAsStringAsync(item.targetUri, base64, { encoding: FileSystem.EncodingType.Base64 });
         }
       } else {
-        await extractEpubEntriesWithJsZip(missing[0]!.sourceUri, missing.map(item => item.entry), missing.map(item => item.targetUri));
+        await extractEpubEntriesWithJsZip(missing[0]!.sourceUri, missing[0]!.fingerprint, missing.map(item => item.entry), missing.map(item => item.targetUri));
       }
     }
     if (cancelledSessions.has(sessionId)) {
       throw new Error('Reader session closed');
     }
-    await trimCacheToLimit();
-    for (const request of requests) {
-      const info = await FileSystem.getInfoAsync(request.targetUri);
-      if (!info.exists) throw new Error('EPUB page extraction failed');
+    for (const request of missing) {
+      const info = await FileSystem.getInfoAsync(request.targetUri, { size: true });
+      if (!info.exists || !info.size) throw new Error('EPUB page extraction failed');
       request.resolve(request.targetUri);
     }
   } catch (error) {
@@ -186,7 +184,9 @@ async function flushPageQueue(queueKey: string) {
 }
 export async function clearEpubSession(sessionId: string) {
   cancelledSessions.add(sessionId);
-  sessionPageUris.delete(sessionId);
+  // Closed IDs only guard late callers. Active batches are drained below.
+  if (cancelledSessions.size > 256) cancelledSessions.delete(cancelledSessions.values().next().value as string);
+
   const sessionError = new Error('Reader session closed');
   for (const [queueKey, timer] of pendingTimers) {
     if (!queueKey.endsWith('\n' + sessionId)) continue;
@@ -211,10 +211,6 @@ export async function clearEpubSession(sessionId: string) {
       if (Platform.OS === 'android' && scanner?.releaseEpubSession) await scanner.releaseEpubSession(archiveKey).catch(() => undefined);
     } else archiveRefs.set(archiveKey, nextRefs);
   }
-  // Extracted pages are fingerprint-scoped persistent cache entries. The
-  // staged archive itself is reference-counted and is released once no
-  // current/adjacent reader session needs it.
-
 }
 
 export function isEpubEntryUri(value: string) {
@@ -225,7 +221,7 @@ export function epubEntryFromUri(value: string) {
   return decodeURIComponent(value.slice(ENTRY_PREFIX.length));
 }
 
-async function scanEpubSource(sourceUri: string): Promise<ScannedEpub> {
+async function scanEpubSource(sourceUri: string, fingerprint: string): Promise<ScannedEpub> {
   const scanner = getSafScanner();
   if (Platform.OS === 'android' && scanner?.scanEpub) {
     const result = await scanner.scanEpub(sourceUri);
@@ -237,12 +233,23 @@ async function scanEpubSource(sourceUri: string): Promise<ScannedEpub> {
       pages: pages.map((entry: string, index: number) => ({ index, imageUri: ENTRY_PREFIX + encodeURIComponent(entry) })),
     };
   }
-  return scanEpubWithJsZip(sourceUri);
+  return scanEpubWithJsZip(sourceUri, fingerprint);
 }
 
-async function scanEpubWithJsZip(sourceUri: string): Promise<ScannedEpub> {
-  const base64 = await FileSystem.readAsStringAsync(sourceUri, { encoding: FileSystem.EncodingType.Base64 });
-  const zip = await JSZip.loadAsync(base64, { base64: true });
+// JSZip retains the source bytes. Share just the latest archive, never all
+// books in the metadata cache, and drop failed reads so retries can recover.
+let jsArchive: { uri: string; version: string; zip: Promise<JSZip> } | undefined;
+function openJsArchive(uri: string, version: string) {
+  if (jsArchive?.uri === uri && jsArchive.version === version) return jsArchive.zip;
+  const zip = FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 })
+    .then(data => JSZip.loadAsync(data, { base64: true }));
+  jsArchive = { uri, version, zip };
+  void zip.catch(() => { if (jsArchive?.zip === zip) jsArchive = undefined; });
+  return zip;
+}
+
+async function scanEpubWithJsZip(sourceUri: string, fingerprint: string): Promise<ScannedEpub> {
+  const zip = await openJsArchive(sourceUri, fingerprint);
   const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true });
   const containerText = await zip.file('META-INF/container.xml')?.async('text');
   if (!containerText) throw new Error('EPUB 缺少 container.xml');
@@ -274,22 +281,13 @@ async function scanEpubWithJsZip(sourceUri: string): Promise<ScannedEpub> {
   return { title: textValue(metadata.title), author: [...new Set(creators)].join('、'), direction: writingMode.endsWith('-rl') ? 'rtl' : 'ltr', pages };
 }
 
-async function extractEpubEntriesWithJsZip(sourceUri: string, entries: string[], targetUris: string[]) {
-  const base64 = await FileSystem.readAsStringAsync(sourceUri, { encoding: FileSystem.EncodingType.Base64 });
-  const zip = await JSZip.loadAsync(base64, { base64: true });
+async function extractEpubEntriesWithJsZip(sourceUri: string, fingerprint: string, entries: string[], targetUris: string[]) {
+  const zip = await openJsArchive(sourceUri, fingerprint);
   for (let index = 0; index < entries.length; index++) {
     const page = zip.file(entries[index]!);
     if (!page) throw new Error('EPUB page missing');
     await FileSystem.writeAsStringAsync(targetUris[index]!, await page.async('base64'), { encoding: FileSystem.EncodingType.Base64 });
   }
-}
-
-async function extractEpubEntryWithJsZip(sourceUri: string, entry: string, targetUri: string) {
-  const base64 = await FileSystem.readAsStringAsync(sourceUri, { encoding: FileSystem.EncodingType.Base64 });
-  const zip = await JSZip.loadAsync(base64, { base64: true });
-  const page = zip.file(entry);
-  if (!page) throw new Error('EPUB 页面不存在');
-  await FileSystem.writeAsStringAsync(targetUri, await page.async('base64'), { encoding: FileSystem.EncodingType.Base64 });
 }
 
 function asArray<T>(value: T | T[] | undefined): T[] { return value === undefined ? [] : Array.isArray(value) ? value : [value]; }
@@ -318,6 +316,6 @@ export function normalizePath(path: string) {
   return parts.join('/');
 }
 
-export function extractEpubPage(sourceUri: string, entry: string, sessionId: string): Promise<string> {
-  return withPageCacheWrite(() => extractEpubPageInternal(sourceUri, entry, sessionId));
+export function extractEpubPage(sourceUri: string, entry: string, sessionId: string, version?: string): Promise<string> {
+  return withPageCacheWrite(() => extractEpubPageInternal(sourceUri, entry, sessionId, version));
 }

@@ -1,8 +1,8 @@
+import { runTransaction } from './data/transaction-queue';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import * as SQLite from 'expo-sqlite';
 import { Platform } from 'react-native';
-import { XMLParser } from 'fast-xml-parser';
 import { epubEntryFromUri, extractEpubPage, scanEpub } from './epub-native';
 import { getDocumentReader, getFolderPicker, getSafScanner } from './platform/nativeContracts';
 import { createRemoteSourceAdapter } from './protocols';
@@ -13,7 +13,7 @@ import { downloadRemoteFile } from './data/remote-download';
 import { buildRemoteCatalog } from './data/remote-catalog';
 import { saveProgressTransaction } from './data/progress-transaction';
 import { listSeriesTagsForIds, syncAuthorTag } from './data/tag-repository';
-import type { BookFormat, LibrarySeries, StoredBook, StoredChapter, StoredSource } from './domain/models';
+import type { BookFormat, LibrarySeries, StoredChapter, StoredSource } from './domain/models';
 export type { BookFormat, LibrarySeries, StoredBook, StoredChapter, StoredSource } from './domain/models';
 
 type SeriesMetadata = { title: string; author: string };
@@ -76,13 +76,23 @@ async function scanSeriesMetadata(uri: string, filename: string, format: BookFor
 export async function listChapters(seriesId: number): Promise<StoredChapter[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<any>('SELECT * FROM chapters WHERE series_id = ? ORDER BY chapter_number, original_name', seriesId);
-  return rows.map(row => ({ id: row.id, seriesId: row.series_id, chapterNumber: row.chapter_number, chapterTitle: row.chapter_title,
+  return rows.map(chapterFromRow);
+}
+
+export async function getChapter(seriesId: number, chapterId: number): Promise<StoredChapter | undefined> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync('SELECT * FROM chapters WHERE id = ? AND series_id = ?', chapterId, seriesId);
+  return row ? chapterFromRow(row) : undefined;
+}
+
+function chapterFromRow(row: any): StoredChapter {
+  return { id: row.id, seriesId: row.series_id, chapterNumber: row.chapter_number, chapterTitle: row.chapter_title,
     title: row.chapter_title, author: '', format: row.format, localUri: row.local_uri, originalName: row.original_name, fileSize: row.file_size,
     coverUri: null, progress: row.progress, currentLocation: row.current_location, addedAt: row.added_at, updatedAt: row.updated_at,
     sourceId: row.remote_path ? Number(row.source_id ?? 0) || undefined : undefined, remotePath: row.remote_path ?? undefined,
     remoteLocator: row.remote_locator ?? undefined, remoteSize: row.remote_size ?? undefined, remoteModifiedAt: row.remote_modified_at ?? undefined,
     contentFingerprint: row.content_fingerprint ?? undefined, pageCount: row.page_count ?? undefined,
-    scanStatus: row.scan_status ?? undefined, lastOpenedAt: row.last_opened_at ?? undefined }));
+    scanStatus: row.scan_status ?? undefined, lastOpenedAt: row.last_opened_at ?? undefined };
 }
 
 export async function updateChapterProgress(chapter: StoredChapter, progress: number, location: string) {
@@ -92,7 +102,7 @@ export async function updateChapterProgress(chapter: StoredChapter, progress: nu
 
 export async function clearSeriesHistory(seriesId: number) {
   const db = await getDatabase(); const now = Date.now();
-  await db.withTransactionAsync(async () => {
+  await runTransaction(db, async () => {
     await db.runAsync('UPDATE chapters SET progress = 0, current_location = NULL, last_opened_at = NULL, updated_at = ? WHERE series_id = ?', now, seriesId);
     await db.runAsync('UPDATE series SET progress = 0, current_chapter_id = NULL, updated_at = ? WHERE id = ?', now, seriesId);
   });
@@ -391,11 +401,11 @@ export async function acquireChapterLocal(chapter: StoredChapter): Promise<{ cha
       targetUri: target,
       expectedSize: chapter.remoteSize,
     });
-    await trimSourceCacheToLimit();
   }
-  const localInfo = await FileSystem.getInfoAsync(target, { size: true });
+  const localInfo = validCache ? info : await FileSystem.getInfoAsync(target, { size: true });
   if (!localInfo.exists || Number((localInfo as any).size ?? 0) <= 0) throw new Error('下载文件已失效，请重试');
   const fileSize = Number((localInfo as any).size ?? chapter.remoteSize ?? 0);
+  if (validCache && chapter.localUri === target && chapter.fileSize === fileSize && chapter.contentFingerprint === fingerprint && chapter.scanStatus === 'cached') return { chapter, release };
   await db.runAsync("UPDATE chapters SET local_uri = ?, file_size = ?, content_fingerprint = ?, scan_status = 'cached', updated_at = ? WHERE id = ?", target, fileSize, fingerprint, Date.now(), chapter.id);
   return { chapter: { ...chapter, localUri: target, fileSize, contentFingerprint: fingerprint, scanStatus: 'cached' }, release };
   } catch (error) { release(); throw error; }
@@ -439,7 +449,7 @@ function isWithinSource(value: string, endpoint: string) {
 async function epubFirstPageUri(uri: string, seriesId: number): Promise<string | null> {
   try {
     const scanned = await scanEpub(uri); const page = scanned.pages[0]; if (!page) return null;
-    return extractEpubPage(uri, epubEntryFromUri(page.imageUri), `cover-${seriesId}`);
+    return extractEpubPage(uri, epubEntryFromUri(page.imageUri), `cover-${seriesId}`, scanned.fingerprint);
   } catch { return null; }
 }
 
@@ -547,13 +557,6 @@ async function extractMetadata(uri: string, filename: string, format: BookFormat
 async function readEpubMetadata(uri: string, fallback: { title: string; author: string }) {
   const scanned = await scanEpub(uri);
   return { title: scanned.title || fallback.title, author: scanned.author || fallback.author };
-}
-
-function textValue(value: unknown): string {
-  const first = Array.isArray(value) ? value[0] : value;
-  if (typeof first === 'string') return first.trim();
-  if (first && typeof first === 'object' && '#text' in first) return String((first as any)['#text']).trim();
-  return '';
 }
 
 function readMobiMetadata(bytes: Uint8Array, fallback: { title: string; author: string }) {

@@ -1,15 +1,16 @@
 import { PageLoader } from './page-loader';
 
 describe('PageLoader', () => {
-  it('invalidates a ready URI after image failure and coalesces retries', async () => {
-    const retryPage = jest.fn(async index => ({ index, uri: 'file:///recreated.jpg' }));
-    const loader = new PageLoader({ pageCount: 1, loadPage: async index => ({ index, uri: 'file:///missing.jpg' }), retryPage });
-    await loader.load(0);
-    const first = loader.retry(0); const second = loader.retry(0);
-    await expect(Promise.all([first, second])).resolves.toEqual([
-      { index: 0, uri: 'file:///recreated.jpg' }, { index: 0, uri: 'file:///recreated.jpg' },
-    ]);
-    expect(retryPage).toHaveBeenCalledTimes(1);
+  it('forgets distant ready files when releasing their leases', async () => {
+    const loadPage = jest.fn(async (index: number) => ({ index, uri: 'page-' + index }));
+    const retainWindow = jest.fn();
+    const loader = new PageLoader({ pageCount: 100, prefetchDistance: 0, loadPage, retainWindow });
+    await loader.load(1);
+    loader.prefetchAround(50);
+    expect(retainWindow).toHaveBeenCalledWith(50, 6);
+    expect(loader.getState(1).uri).toBeUndefined();
+    await loader.load(1);
+    expect(loadPage).toHaveBeenCalledTimes(2);
     loader.dispose();
   });
   it('invalidates a ready URI after image failure and coalesces retries', async () => {
@@ -95,7 +96,7 @@ describe('PageLoader', () => {
     let release!: (result: { index: number; uri: string }) => void;
     const loader = new PageLoader({
       pageCount: 1,
-      loadPage: async index => {
+      loadPage: async () => {
         calls += 1;
         return new Promise(resolve => { release = resolve; });
       },

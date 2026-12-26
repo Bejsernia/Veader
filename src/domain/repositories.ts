@@ -3,6 +3,7 @@ import type { Category, LibraryQuery, LibrarySeries, LibraryTag, PageViewedEvent
 export interface LibraryRepository {
   initialize(): Promise<void>;
   listSeries(query?: LibraryQuery): Promise<LibrarySeries[]>;
+  getChapter(seriesId: number, chapterId: number): Promise<StoredChapter | undefined>;
   listChapters(seriesId: number): Promise<StoredChapter[]>;
   configureRoot(): Promise<LibrarySeries[]>;
   refreshAll(): Promise<LibrarySeries[]>;
@@ -16,6 +17,7 @@ export interface LibraryRepository {
 export interface ProgressRepository {
   saveProgress(input: ProgressUpdate): Promise<void>;
   clearHistory(seriesId: number): Promise<void>;
+  flush(): Promise<void>;
 }
 
 export interface SourceRepository {

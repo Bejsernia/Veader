@@ -70,3 +70,33 @@ it('session cleanup preserves persistent extracted pages and cached covers', asy
   expect(mockFiles.size).toBe(2);
   expect([...mockFiles.keys()].every(key => key.includes('epub-pages'))).toBe(true);
 });
+
+it('updates recency without rescanning the page tree on every hit', async () => {
+  const hot = 'file:///cache/pdf-pages/hot.png';
+  const cold = 'file:///cache/pdf-pages/cold.png';
+  mockFiles.set(hot, 300 * 1024 ** 2);
+  mockFiles.set(cold, 300 * 1024 ** 2);
+  await trimCacheToLimit(1024);
+  jest.clearAllMocks();
+  await withPageCacheWrite(async () => hot);
+  await jest.runAllTimersAsync();
+  expect(FileSystem.readDirectoryAsync).not.toHaveBeenCalled();
+  expect([...mockFiles.keys()]).toEqual([hot]);
+  const next = 'file:///cache/pdf-pages/next.png';
+  mockFiles.set(next, 300 * 1024 ** 2);
+  await withPageCacheWrite(async () => next);
+  await jest.runAllTimersAsync();
+  expect([...mockFiles.keys()]).toEqual([next]);
+  expect(FileSystem.readDirectoryAsync).not.toHaveBeenCalled();
+});
+
+it('refuses a busy clear before removing any unrelated files', async () => {
+  const busy = 'file:///cache/pdf-pages/busy.png';
+  mockFiles.set('file:///cache/pdf-pages/free.png', 5);
+  mockFiles.set(busy, 7);
+  const release = acquireCacheLease(busy);
+  try {
+    await expect(clearPageCache()).rejects.toThrow('仍在使用');
+    expect(mockFiles.size).toBe(2);
+  } finally { release(); }
+});

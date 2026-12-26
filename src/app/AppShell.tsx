@@ -110,8 +110,8 @@ export function AppShell({ features }: { features: FeatureComponents }) {
           setSeries(fastSeries);
           setLibraryReady(true);
         }
-        const hydratedSeries = await libraryRepository.listSeries({ refreshMetadata: true });
-        if (active) setSeries(hydratedSeries);
+        // Import and explicit library refresh hydrate metadata. Reopening each
+        // series here can read entire PDFs while the first chapter is opening.
         if (active) await refreshStats();
       } catch (reason) {
         console.warn(reason);
@@ -143,6 +143,9 @@ export function AppShell({ features }: { features: FeatureComponents }) {
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      // The reader owns Back so it can finish saving before navigation.
+      // Shell listeners may be registered last and run first on Android.
+      if (screen === 'document') return false;
       if (screen === 'main') return false;
       goBack();
       return true;
@@ -170,7 +173,14 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     const generation = ++openingGeneration.current;
     setImporting(true);
     try {
-      const acquired = await libraryRepository.acquireChapterLocal(chapter);
+      await progressRepository.flush();
+      // Chapter rows held by the detail/directory screen can predate the last
+      // reading session. Always restore from the persisted row on open.
+      if (generation !== openingGeneration.current) return;
+      const latest = await libraryRepository.getChapter(chapter.seriesId, chapter.id);
+      if (generation !== openingGeneration.current) return;
+      if (!latest) throw new Error('章节已不存在，请刷新作品');
+      const acquired = await libraryRepository.acquireChapterLocal(latest);
       if (generation !== openingGeneration.current) { acquired.release(); return; }
       sourceRelease.current?.();
       sourceRelease.current = acquired.release;
@@ -179,7 +189,9 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       setSelectedStored({ ...localChapter, author: owner?.author || localChapter.author || '' });
       setScreen('document');
     } catch (reason) {
-      if (generation === openingGeneration.current) Alert.alert('无法打开章节', reason instanceof Error ? reason.message : String(reason));
+      if (generation !== openingGeneration.current) return;
+      if (screen === 'document') throw reason;
+      Alert.alert('无法打开章节', reason instanceof Error ? reason.message : String(reason));
     } finally {
       setImporting(false);
     }

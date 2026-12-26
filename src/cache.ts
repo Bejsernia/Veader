@@ -9,6 +9,10 @@ const DEFAULT_SOURCE_LIMIT_MB = 2048;
 type CacheSettings = { pageCacheLimitMb?: number; sourceCacheLimitMb?: number };
 type CacheFile = { uri: string; size: number; modified: number };
 const PAGE_CACHE_ROOTS = ['epub-pages', 'pdf-pages', 'mobi-pages', 'mobi-pages-native', 'cropped-pages'];
+// Disk remains authoritative. Rebuild on the first trim and explicit maintenance.
+// While reading, reconcile only the returned page URIs, including cache hits.
+let pageIndex: Map<string, CacheFile> | undefined;
+const touchedPages = new Map<string, number>();
 let pageWriters = 0;
 let pageTrimTimer: ReturnType<typeof setTimeout> | undefined;
 let maintenance: Promise<unknown> = Promise.resolve();
@@ -23,22 +27,37 @@ export function schedulePageCacheTrim() {
   if (pageTrimTimer) clearTimeout(pageTrimTimer);
   pageTrimTimer = setTimeout(() => {
     pageTrimTimer = undefined;
-    void trimCacheToLimit().catch(console.warn);
-  }, 100);
+    void trimPages(false).catch(console.warn);
+  }, 1000);
 }
 
 /** Defer eviction until writers return their URI and the session can retain it. */
 export async function withPageCacheWrite<T>(work: () => Promise<T>): Promise<T> {
   pageWriters += 1;
-  try { return await work(); }
+  try {
+    const result = await work();
+    if (typeof result === 'string' && isPageUri(result) && !result.includes('/cover-')) {
+      touchedPages.set(result, Date.now() / 1000);
+    }
+    return result;
+  } catch (error) {
+    pageIndex = undefined;
+    throw error;
+  }
   finally { pageWriters -= 1; if (!pageWriters) schedulePageCacheTrim(); }
+}
+
+function isPageUri(uri: string) {
+  const root = FileSystem.cacheDirectory;
+  return !!root && PAGE_CACHE_ROOTS.some(name => uri.startsWith(root + name + '/'));
 }
 
 /** Only disposable page artifacts may be invalidated; never a source document. */
 export async function invalidatePageCacheUri(uri: string) {
-  const root = FileSystem.cacheDirectory;
-  if (!root || !PAGE_CACHE_ROOTS.some(name => uri.startsWith(`${root}${name}/`))) return;
+  if (!isPageUri(uri)) return;
   await withPageCacheWrite(() => FileSystem.deleteAsync(uri, { idempotent: true }));
+  pageIndex?.delete(uri);
+  touchedPages.delete(uri);
 }
 
 async function readSettings(): Promise<CacheSettings> {
@@ -55,17 +74,32 @@ async function writeSettings(settings: CacheSettings) {
   await FileSystem.writeAsStringAsync(settingsUri(), JSON.stringify(settings));
 }
 
+async function inspectFile(uri: string): Promise<CacheFile | 'directory' | undefined> {
+  const info = await FileSystem.getInfoAsync(uri, { size: true });
+  if (!info.exists) return undefined;
+  if (info.isDirectory) return 'directory';
+  return { uri, size: info.size, modified: info.modificationTime };
+}
+
+// Bound native bridge traffic even for directories with thousands of images.
 async function listFiles(uri: string): Promise<CacheFile[]> {
-  let children: string[];
-  try { children = await FileSystem.readDirectoryAsync(uri); } catch { return []; }
-  const entries = await Promise.all(children.map(async child => {
-    const childUri = child.startsWith('file://') || child.startsWith('content://') ? child : `${uri.endsWith('/') ? uri : `${uri}/`}${child}`;
-    const info = await FileSystem.getInfoAsync(childUri, { size: true });
-    if (!info.exists) return [] as CacheFile[];
-    if ((info as any).isDirectory) return listFiles(childUri);
-    return [{ uri: childUri, size: (info as any).size ?? 0, modified: (info as any).modificationTime ?? 0 }];
-  }));
-  return entries.flat();
+  const files: CacheFile[] = [];
+  const directories = [uri];
+  while (directories.length) {
+    const directory = directories.pop()!;
+    const root = directory.endsWith('/') ? directory : directory + '/';
+    let children: string[];
+    try { children = await FileSystem.readDirectoryAsync(root); } catch { continue; }
+    for (let i = 0; i < children.length; i += 8) {
+      await Promise.all(children.slice(i, i + 8).map(async child => {
+        const path = child.startsWith('file://') || child.startsWith('content://') ? child : root + child;
+        const file = await inspectFile(path);
+        if (file === 'directory') directories.push(path);
+        else if (file) files.push(file);
+      }));
+    }
+  }
+  return files;
 }
 
 export function formatCacheSize(bytes: number) {
@@ -153,16 +187,37 @@ export async function setPageCacheLimitMb(value: number) {
   return pageCacheLimitMb;
 }
 
-export async function trimCacheToLimit(limitMb?: number) {
+export function trimCacheToLimit(limitMb?: number) {
+  return trimPages(true, limitMb);
+}
+
+function trimPages(rebuild: boolean, limitMb?: number) {
   return maintain(async () => {
-    if (pageWriters) return;
-    if (!FileSystem.cacheDirectory) return;
+    if (pageWriters || !FileSystem.cacheDirectory) return;
     const limit = (limitMb ?? await getPageCacheLimitMb()) * 1024 ** 2;
-    const files = await listPageCacheFiles();
-    for (const file of selectLruFilesToTrim(files.map(file => ({ ...file, protected: isCacheLeased(file.uri) })), limit)) {
+    const changes = [...touchedPages];
+    if (rebuild || !pageIndex) {
+      const files = await listPageCacheFiles();
+      for (const file of files) {
+        file.modified = Math.max(file.modified, pageIndex?.get(file.uri)?.modified ?? 0);
+      }
+      pageIndex = new Map(files.map(file => [file.uri, file]));
+    }
+    const index = pageIndex;
+    for (const [uri, time] of changes) {
+      const file = await inspectFile(uri);
+      if (file && file !== 'directory') index.set(uri, { ...file, modified: time });
+      else index.delete(uri);
+      if (touchedPages.get(uri) === time) touchedPages.delete(uri);
+    }
+    const files = [...index.values()].map(file => ({ ...file, protected: isCacheLeased(file.uri) }));
+    for (const file of selectLruFilesToTrim(files, limit)) {
       if (pageWriters) return;
-      if (isCacheLeased(file.uri)) continue;
-      try { await FileSystem.deleteAsync(file.uri, { idempotent: true }); } catch { /* Ignore a file that is currently in use. */ }
+      if (isCacheLeased(file.uri) || touchedPages.has(file.uri)) continue;
+      try {
+        await FileSystem.deleteAsync(file.uri, { idempotent: true });
+        index.delete(file.uri);
+      } catch { /* Retry on the next maintenance pass. */ }
     }
   });
 }
@@ -171,6 +226,9 @@ export async function clearPageCache() {
   return maintain(async () => {
     if (!FileSystem.cacheDirectory) return;
     const files = await listPageCacheFiles();
+    if (pageWriters || files.some(file => isCacheLeased(file.uri))) throw new Error('页面仍在使用，请退出阅读后再清理');
+    pageIndex = undefined;
+    touchedPages.clear();
     for (const file of files) {
       if (pageWriters || isCacheLeased(file.uri)) throw new Error('页面仍在使用，请退出阅读后再清理');
       await FileSystem.deleteAsync(file.uri, { idempotent: true });
@@ -182,6 +240,7 @@ export async function clearSourceCache() {
   return maintain(async () => {
     if (!FileSystem.cacheDirectory) return;
     const files = await listFiles(`${FileSystem.cacheDirectory}remote-books/`);
+    if (files.some(file => isCacheLeased(file.uri))) throw new Error('源文件仍在使用，请退出阅读或等待下载结束后再清理');
     for (const file of files) {
       if (isCacheLeased(file.uri)) throw new Error('源文件仍在使用，请退出阅读或等待下载结束后再清理');
       await FileSystem.deleteAsync(file.uri, { idempotent: true });
@@ -218,6 +277,7 @@ export async function clearAppCache() {
 
 async function listPageCacheFiles() {
   if (!FileSystem.cacheDirectory) return [] as CacheFile[];
-  const files = (await Promise.all(PAGE_CACHE_ROOTS.map(root => listFiles(`${FileSystem.cacheDirectory}${root}/`)))).flat();
+  const files: CacheFile[] = [];
+  for (const root of PAGE_CACHE_ROOTS) files.push(...await listFiles(FileSystem.cacheDirectory + root + '/'));
   return files.filter(file => !file.uri.includes('/cover-'));
 }

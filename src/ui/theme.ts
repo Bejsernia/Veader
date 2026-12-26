@@ -1,6 +1,6 @@
-import React,{ createContext,useContext,useEffect,useMemo,useState } from 'react';
-import { AccessibilityInfo,TextStyle,useColorScheme } from 'react-native';
-import { ThemeMode,loadThemeMode,saveThemeMode } from '../preferences';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { AccessibilityInfo, TextStyle, useColorScheme } from 'react-native';
+import { ThemeMode, loadThemeMode, saveThemeMode } from '../preferences';
 
 export type ThemeTokens = {
   colors: {
@@ -20,10 +20,14 @@ export type ThemeTokens = {
     onSelectedContainer: string;
     dangerContainer: string;
   };
-  typography: Record<'pageTitle' | 'sectionTitle' | 'body' | 'label' | 'caption' | 'bookTitle', TextStyle>;
+  typography: Record<
+    'pageTitle' | 'sectionTitle' | 'body' | 'label' | 'caption' | 'supporting' | 'bookTitle',
+    TextStyle
+  >;
   spacing: Record<'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'xxl', number>;
   radius: Record<'sm' | 'md' | 'lg' | 'xl' | 'pill', number>;
   motion: {
+    press: number;
     fast: number;
     normal: number;
     emphasis: number;
@@ -33,7 +37,7 @@ export type ThemeTokens = {
 
 const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 const radius = { sm: 6, md: 12, lg: 12, xl: 20, pill: 999 } as const;
-const motion = { fast: 160, normal: 220, emphasis: 360, stagger: 48 } as const;
+const motion = { press: 75, fast: 160, normal: 200, emphasis: 240, stagger: 20 } as const;
 
 export const typography: ThemeTokens['typography'] = {
   pageTitle: { fontSize: 24, lineHeight: 32, fontWeight: '600' },
@@ -41,6 +45,7 @@ export const typography: ThemeTokens['typography'] = {
   body: { fontSize: 15, lineHeight: 22, fontWeight: '400' },
   label: { fontSize: 15, lineHeight: 21, fontWeight: '600' },
   bookTitle: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  supporting: { fontSize: 13, lineHeight: 18, fontWeight: '400' },
   caption: { fontSize: 12, lineHeight: 18, fontWeight: '400' },
 };
 export const darkTokens: ThemeTokens = {
@@ -57,7 +62,9 @@ export const darkTokens: ThemeTokens = {
     danger: '#FF7185',
     onPrimary: '#181225',
     scrim: 'rgba(0,0,0,0.58)',
-    selectedContainer: '#30264A', onSelectedContainer: '#D8C9FF', dangerContainer: '#3A2229',
+    selectedContainer: '#30264A',
+    onSelectedContainer: '#D8C9FF',
+    dangerContainer: '#3A2229',
   },
   spacing,
   radius,
@@ -79,7 +86,9 @@ export const lightTokens: ThemeTokens = {
     danger: '#C63F58',
     onPrimary: '#FFFFFF',
     scrim: 'rgba(0,0,0,0.52)',
-    selectedContainer: '#EBE4FF', onSelectedContainer: '#5935B5', dangerContainer: '#FBE7EC',
+    selectedContainer: '#EBE4FF',
+    onSelectedContainer: '#5935B5',
+    dangerContainer: '#FBE7EC',
   },
   spacing,
   radius,
@@ -105,7 +114,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const isDark = mode === 'dark' || (mode === 'system' && systemScheme === 'dark');
 
   useEffect(() => {
-    loadThemeMode().then(value => { setModeState(value); setReady(true); }).catch(() => setReady(true));
+    loadThemeMode()
+      .then((value) => {
+        setModeState(value);
+        setReady(true);
+      })
+      .catch(() => setReady(true));
   }, []);
 
   useEffect(() => {
@@ -114,20 +128,28 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
-    const update = (value: boolean) => { if (mounted) setReducedMotion(value); };
+    const update = (value: boolean) => {
+      if (mounted) setReducedMotion(value);
+    };
     const initial = AccessibilityInfo.isReduceMotionEnabled?.();
     initial?.then(update).catch(() => undefined);
     const subscription = AccessibilityInfo.addEventListener?.('reduceMotionChanged', update);
-    return () => { mounted = false; subscription?.remove?.(); };
+    return () => {
+      mounted = false;
+      subscription?.remove?.();
+    };
   }, []);
 
-  const value = useMemo<ThemeContextValue>(() => ({
-    mode,
-    isDark,
-    tokens: isDark ? darkTokens : lightTokens,
-    reducedMotion,
-    setMode: setModeState,
-  }), [isDark, mode, reducedMotion]);
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      mode,
+      isDark,
+      tokens: isDark ? darkTokens : lightTokens,
+      reducedMotion,
+      setMode: setModeState,
+    }),
+    [isDark, mode, reducedMotion],
+  );
 
   return React.createElement(ThemeContext.Provider, { value }, children);
 }
@@ -138,8 +160,22 @@ export function useTheme() {
   return value;
 }
 
-// Reading controls follow the canvas preference; sheets follow the app theme.
+// The canvas is independent. Reader menus and sheets follow the app theme.
 export const readerAppearance = {
-  dark: { canvas: '#09090B', overlay: 'rgba(8,8,10,0.94)', text: '#FFFFFF', muted: '#A6A6AF', track: '#55515B', accent: '#A78BFA' },
-  light: { canvas: '#FFFFFF', overlay: 'rgba(248,247,250,0.96)', text: '#232326', muted: '#68686F', track: '#D0CBD8', accent: '#7052E8' },
+  dark: {
+    canvas: '#09090B',
+    overlay: 'rgba(8,8,10,0.94)',
+    text: '#FFFFFF',
+    muted: '#A6A6AF',
+    track: '#55515B',
+    accent: '#A78BFA',
+  },
+  light: {
+    canvas: '#FFFFFF',
+    overlay: 'rgba(248,247,250,0.96)',
+    text: '#232326',
+    muted: '#68686F',
+    track: '#D0CBD8',
+    accent: '#7052E8',
+  },
 } as const;

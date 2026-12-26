@@ -25,6 +25,7 @@ export type ContentSession = {
   comic: EpubComic;
   info: ContentInfo;
   getPage(index: number, options: PageOptions): Promise<PageResult>;
+  retainWindow?(center: number, radius: number): void;
   prefetch(indexes: number[], options: PageOptions): Promise<void>;
   retry(index: number, options: PageOptions): Promise<PageResult>;
   close(): Promise<void>;
@@ -141,6 +142,17 @@ export const contentLoader: ContentLoader = {
       comic,
       info,
       getPage,
+      retainWindow(center, radius) {
+        for (const index of pageUris.keys()) {
+          if (Math.abs(index - center) > radius) pageUris.delete(index);
+        }
+        const keep = new Set(pageUris.values());
+        for (const [uri, release] of retained) {
+          if (keep.has(uri)) continue;
+          release();
+          retained.delete(uri);
+        }
+      },
       async prefetch(indexes, pageOptions) {
         await Promise.allSettled(indexes.map(index => getPage(index, pageOptions)));
       },
@@ -158,7 +170,7 @@ export const contentLoader: ContentLoader = {
             finally {
               retained.forEach(release => release()); retained.clear(); releaseSource();
               schedulePageCacheTrim();
-              void trimSourceCacheToLimit().catch(console.warn);
+              if (book.remotePath) void trimSourceCacheToLimit().catch(console.warn);
             }
           }
         })();

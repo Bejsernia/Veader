@@ -40,6 +40,16 @@ describe('content loader boundary', () => {
     }
   });
 
+  it('releases distant pages while keeping the open source protected', async () => {
+    const session = await contentLoader.open(locator('epub'), { sessionId: 'reader-window' });
+    const page = await session.getPage(0, { targetWidth: 900 });
+    expect(isCacheLeased(page.uri)).toBe(true);
+    session.retainWindow?.(20, 6);
+    expect(isCacheLeased(page.uri)).toBe(false);
+    expect(isCacheLeased(locator('epub').uri)).toBe(true);
+    await session.close();
+  });
+
   it('opens a session, renders pages through the format adapter and closes it', async () => {
     const session = await contentLoader.open(locator('mobi'), { sessionId: 'reader-1', targetWidth: 1440 });
     expect(isCacheLeased(locator('mobi').uri)).toBe(true);
