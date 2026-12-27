@@ -32,7 +32,6 @@ function axisLabel(value: number) {
 
 function shouldShowDateLabel(index: number, count: number, range: ReadingStatsRange) {
   if (count <= 7 || range === '7d') return true;
-  if (range === '30d') return index === 0 || index === count - 1 || index % 5 === 0;
   const stride = Math.max(1, Math.ceil(count / 6));
   return index === 0 || index === count - 1 || index % stride === 0;
 }
@@ -55,11 +54,13 @@ export function DailyBars({
   const [containerWidth, setContainerWidth] = useState(initialWidth);
   const { fontScale } = useWindowDimensions();
   const rows = compact ? currentWeekRows(summary.daily) : normalizeDailyRows(summary);
-  const plotHeight = compact ? 80 : Math.max(DAILY_PLOT_HEIGHT, 90 * fontScale);
+  const plotHeight = compact ? 58 : Math.max(DAILY_PLOT_HEIGHT, 90 * fontScale);
   const scale = axisScale(rows);
   const axisWidth = compact ? 0 : Math.max(34, 34 * fontScale);
   const plotViewportWidth = Math.max(1, containerWidth - axisWidth - 8);
-  const minimumSlot = summary.range === '7d' ? (compact ? 28 : 34) * fontScale : 24;
+  const today = localDayKey(new Date());
+  const month = !compact && summary.range === '30d';
+  const minimumSlot = compact ? 0 : month ? 6 * fontScale : 36 * fontScale;
   const plotWidth = Math.max(plotViewportWidth, rows.length * minimumSlot);
   const slotWidth = plotWidth / Math.max(1, rows.length);
   const barWidth =
@@ -69,6 +70,12 @@ export function DailyBars({
         ? Math.min(7, Math.max(4, slotWidth * 0.65))
         : Math.min(16, Math.max(6, slotWidth * 0.55));
   const scrollable = plotWidth > plotViewportWidth;
+  const chart = React.useRef<ScrollView>(null);
+  React.useEffect(() => {
+    if (!scrollable) return;
+    const frame = requestAnimationFrame(() => chart.current?.scrollToEnd({ animated: false }));
+    return () => cancelAnimationFrame(frame);
+  }, [plotWidth, plotViewportWidth, scrollable]);
 
   if (!rows.length)
     return (
@@ -78,7 +85,10 @@ export function DailyBars({
     );
 
   return (
-    <View onLayout={(event) => setContainerWidth(event.nativeEvent.layout.width)} style={{ marginTop: 16 }}>
+    <View
+      onLayout={(event) => setContainerWidth(event.nativeEvent.layout.width)}
+      style={{ marginTop: compact ? 0 : 6 }}
+    >
       {!compact && (
         <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginBottom: 8 }]}>
           单位：分钟
@@ -102,7 +112,8 @@ export function DailyBars({
           </View>
         )}
         <ScrollView
-          horizontal={scrollable}
+          ref={chart}
+          horizontal
           scrollEnabled={scrollable}
           showsHorizontalScrollIndicator={false}
           style={{ width: plotViewportWidth }}
@@ -115,12 +126,13 @@ export function DailyBars({
             ]}
           >
             <View style={[statsChartStyles.dailyPlotArea, { height: plotHeight }]}>
-              {scale.ticks.map((_, index) => (
-                <View
-                  key={`grid-${index}`}
-                  style={[statsChartStyles.dailyGridLine, { top: `${index * 25}%` }]}
-                />
-              ))}
+              {!compact &&
+                scale.ticks.map((_, index) => (
+                  <View
+                    key={`grid-${index}`}
+                    style={[statsChartStyles.dailyGridLine, { top: `${index * 25}%` }]}
+                  />
+                ))}
               <View style={[statsChartStyles.dailyBarsRow, { height: plotHeight }]}>
                 {rows.map((row) => {
                   const ratio = Math.min(1, row.durationMs / Math.max(1, scale.maxMs));
@@ -136,9 +148,9 @@ export function DailyBars({
                           statsChartStyles.dailyBar,
                           {
                             width: barWidth,
-                            backgroundColor: tokens.colors.primary,
-                            opacity: compact && row.key !== localDayKey(new Date()) ? 0.35 : 1,
-                            height: row.durationMs ? Math.max(4, ratio * plotHeight) : 0,
+                            backgroundColor: row.key === today ? tokens.colors.accent : tokens.colors.primary,
+                            opacity: compact && !row.durationMs ? 0.2 : 1,
+                            height: row.durationMs ? Math.max(4, ratio * plotHeight) : compact ? 3 : 0,
                           },
                         ]}
                       />
@@ -148,19 +160,33 @@ export function DailyBars({
               </View>
             </View>
             <View style={[statsChartStyles.dailyXAxis, { height: DAILY_X_AXIS_HEIGHT * fontScale }]}>
-              {rows.map((row, index) => (
-                <Text
-                  key={row.key}
-                  numberOfLines={1}
-                  style={[statsChartStyles.dailyXAxisLabel, { width: slotWidth }]}
-                >
-                  {compact
-                    ? row.label
-                    : shouldShowDateLabel(index, rows.length, summary.range)
-                      ? displayDateLabel(row.label, summary.range)
-                      : ''}
-                </Text>
-              ))}
+              {month ? (
+                <View style={{ flexDirection: 'row', width: plotWidth, justifyContent: 'space-between' }}>
+                  {[0, 7, 14, 21, 29].map((i) => (
+                    <Text key={i} style={statsChartStyles.dailyXAxisLabel}>
+                      {displayDateLabel(rows[i]!.label, summary.range)}
+                    </Text>
+                  ))}
+                </View>
+              ) : (
+                <>
+                  {rows.map((row, index) => (
+                    <Text
+                      key={row.key}
+                      numberOfLines={1}
+                      style={[statsChartStyles.dailyXAxisLabel, { width: slotWidth }]}
+                    >
+                      {compact
+                        ? slotWidth < 28 * fontScale
+                          ? row.label.slice(-1)
+                          : row.label
+                        : shouldShowDateLabel(index, rows.length, summary.range)
+                          ? displayDateLabel(row.label, summary.range)
+                          : ''}
+                    </Text>
+                  ))}
+                </>
+              )}
             </View>
           </View>
         </ScrollView>

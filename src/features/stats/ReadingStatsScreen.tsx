@@ -22,25 +22,36 @@ function BarList({
   formatValue?: (value: number) => string;
 }) {
   const { styles } = useScreenStyles();
+  const { tokens } = useTheme();
   const max = Math.max(1, ...rows.map((row) => row.value));
   return (
     <View style={{ gap: 13 }}>
       {rows.length ? (
-        rows.map((row) => (
-          <View key={row.id ?? row.name}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-              <Text numberOfLines={2} style={[styles.rowTitle, { flex: 1 }]}>
-                {row.name}
-              </Text>
-              <Text style={styles.meta}>{formatValue(row.value)}</Text>
+        rows.map((row, idx) => (
+          <View key={row.id ?? row.name} style={{ flexDirection: 'row', gap: 14, paddingVertical: 6 }}>
+            <Text
+              style={[
+                tokens.typography.caption,
+                { color: tokens.colors.mutedText, marginTop: 2, minWidth: 18 },
+              ]}
+            >
+              {String(idx + 1).padStart(2, '0')}
+            </Text>
+            <View style={{ flex: 1, gap: 4 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+                <Text numberOfLines={2} style={[styles.rowTitle, { flex: 1 }]}>
+                  {row.name}
+                </Text>
+                <Text style={styles.meta}>{formatValue(row.value)}</Text>
+              </View>
+              {!!row.subtitle && (
+                <Text numberOfLines={2} style={styles.meta}>
+                  {row.subtitle}
+                </Text>
+              )}
+              <ProgressBar value={row.value / max} height={4} />
+              <Text style={[styles.meta]}>{row.detail}</Text>
             </View>
-            {!!row.subtitle && (
-              <Text numberOfLines={2} style={styles.meta}>
-                {row.subtitle}
-              </Text>
-            )}
-            <ProgressBar value={row.value / max} height={7} />
-            <Text style={[styles.meta]}>{row.detail}</Text>
           </View>
         ))
       ) : (
@@ -53,7 +64,7 @@ function BarList({
 export function ReadingStatsScreen({ back }: { back: () => void }) {
   const { styles, uiStyles } = useScreenStyles();
   const { tokens } = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const [range, setRange] = useState<ReadingStatsRange>('7d');
   const [summary, setSummary] = useState<ReadingStatsSummary>();
   const [loading, setLoading] = useState(true);
@@ -108,7 +119,10 @@ export function ReadingStatsScreen({ back }: { back: () => void }) {
               flexDirection: 'row',
               flexWrap: 'wrap',
               justifyContent: 'space-between',
-              marginVertical: 16,
+              marginTop: 4,
+              backgroundColor: tokens.colors.surface,
+              borderRadius: tokens.radius.group,
+              paddingVertical: 10,
             }}
           >
             {[
@@ -125,19 +139,24 @@ export function ReadingStatsScreen({ back }: { back: () => void }) {
             ].map(([label, value, unit]) => (
               <View
                 key={label}
-                style={{ width: fontScale > 1.3 ? '50%' : '25%', paddingVertical: 8, alignItems: 'center' }}
+                style={{
+                  width: fontScale > 1.15 || width < 380 ? '50%' : '25%',
+                  paddingVertical: 8,
+                  alignItems: 'center',
+                }}
               >
-                <Text style={[tokens.typography.sectionTitle, { color: tokens.colors.text }]}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  style={[
+                    tokens.typography.figure,
+                    { color: label === '时长' ? tokens.colors.primary : tokens.colors.text },
+                  ]}
+                >
                   {value}
-                  {unit && (
-                    <Text style={{ ...tokens.typography.caption, color: tokens.colors.mutedText }}>
-                      {' '}
-                      {unit}
-                    </Text>
-                  )}
                 </Text>
                 <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginTop: 4 }]}>
-                  {label}
+                  {unit ? label + ' · ' + unit : label}
                 </Text>
               </View>
             ))}

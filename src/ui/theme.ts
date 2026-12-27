@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, TextStyle, useColorScheme } from 'react-native';
-import { ThemeMode, loadThemeMode, saveThemeMode } from '../preferences';
+import { defaultPalette, Palette, palettes } from '../palettes';
+import { ThemeMode, loadAppearance, savePalette, saveThemeMode } from '../preferences';
 
 export type ThemeTokens = {
   colors: {
@@ -10,10 +11,12 @@ export type ThemeTokens = {
     text: string;
     mutedText: string;
     primary: string;
-    secondary: string;
+    accentText: string;
+    accentSurface: string;
     accent: string;
     divider: string;
     danger: string;
+    success: string;
     onPrimary: string;
     scrim: string;
     selectedContainer: string;
@@ -21,45 +24,73 @@ export type ThemeTokens = {
     dangerContainer: string;
   };
   typography: Record<
-    'pageTitle' | 'sectionTitle' | 'body' | 'label' | 'caption' | 'supporting' | 'bookTitle',
+    | 'display'
+    | 'workTitle'
+    | 'row'
+    | 'figure'
+    | 'pageTitle'
+    | 'sectionTitle'
+    | 'body'
+    | 'label'
+    | 'caption'
+    | 'supporting'
+    | 'bookTitle',
     TextStyle
   >;
   spacing: Record<'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'xxl', number>;
-  radius: Record<'sm' | 'md' | 'lg' | 'xl' | 'pill', number>;
+  radius: Record<'sm' | 'md' | 'lg' | 'group' | 'xl' | 'pill', number>;
   motion: {
     press: number;
     fast: number;
     normal: number;
     emphasis: number;
-    stagger: number;
+    release: number;
+    reveal: number;
+    navigation: number;
+    cover: number;
   };
 };
 
 const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
-const radius = { sm: 6, md: 12, lg: 12, xl: 20, pill: 999 } as const;
-const motion = { press: 75, fast: 160, normal: 200, emphasis: 240, stagger: 20 } as const;
+const radius = { sm: 6, md: 12, lg: 16, group: 20, xl: 24, pill: 999 } as const;
+const motion = {
+  press: 65,
+  cover: 85,
+  release: 140,
+  reveal: 150,
+  fast: 160,
+  normal: 180,
+  navigation: 220,
+  emphasis: 240,
+} as const;
 
 export const typography: ThemeTokens['typography'] = {
-  pageTitle: { fontSize: 24, lineHeight: 32, fontWeight: '600' },
+  display: { fontSize: 30, lineHeight: 40, fontWeight: '500' },
+  workTitle: { fontSize: 22, lineHeight: 30, fontWeight: '600' },
+  row: { fontSize: 16, lineHeight: 23, fontWeight: '400' },
+  figure: { fontSize: 24, lineHeight: 32, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  pageTitle: { fontSize: 28, lineHeight: 36, fontWeight: '400' },
   sectionTitle: { fontSize: 18, lineHeight: 26, fontWeight: '600' },
-  body: { fontSize: 15, lineHeight: 22, fontWeight: '400' },
-  label: { fontSize: 15, lineHeight: 21, fontWeight: '600' },
+  body: { fontSize: 16, lineHeight: 24, fontWeight: '400' },
+  label: { fontSize: 15, lineHeight: 22, fontWeight: '600' },
   bookTitle: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
-  supporting: { fontSize: 13, lineHeight: 18, fontWeight: '400' },
-  caption: { fontSize: 12, lineHeight: 18, fontWeight: '400' },
+  supporting: { fontSize: 13, lineHeight: 19, fontWeight: '400' },
+  caption: { fontVariant: ['tabular-nums'], fontSize: 12, lineHeight: 18, fontWeight: '400' },
 };
 export const darkTokens: ThemeTokens = {
   colors: {
-    background: '#111113',
-    surface: '#1C1C20',
-    elevated: '#252529',
-    text: '#F1F1F3',
-    mutedText: '#A6A6AF',
-    primary: '#A78BFA',
-    secondary: '#55D6C2',
-    accent: '#FFB86B',
-    divider: '#303036',
-    danger: '#FF7185',
+    background: '#000000',
+    surface: '#232325',
+    elevated: '#353538',
+    text: '#F3F1F5',
+    mutedText: '#A9A6AE',
+    primary: '#B39AFF',
+    accentText: '#FFAC62',
+    accentSurface: '#442B1B',
+    accent: '#FFAC62',
+    divider: '#35343A',
+    danger: '#FF8496',
+    success: '#81DAB5',
     onPrimary: '#181225',
     scrim: 'rgba(0,0,0,0.58)',
     selectedContainer: '#30264A',
@@ -74,16 +105,18 @@ export const darkTokens: ThemeTokens = {
 
 export const lightTokens: ThemeTokens = {
   colors: {
-    background: '#F7F7F8',
+    background: '#FAF9F6',
     surface: '#FFFFFF',
-    elevated: '#EFEFF2',
-    text: '#232326',
-    mutedText: '#68686F',
-    primary: '#7052E8',
-    secondary: '#0F8F83',
-    accent: '#C56B1C',
-    divider: '#E4E4E8',
-    danger: '#C63F58',
+    elevated: '#F1F0ED',
+    text: '#242329',
+    mutedText: '#66636D',
+    primary: '#6747D8',
+    accentText: '#A44B0B',
+    accentSurface: '#FFEBD9',
+    accent: '#C65F10',
+    divider: '#E7E5E1',
+    danger: '#B12E49',
+    success: '#216747',
     onPrimary: '#FFFFFF',
     scrim: 'rgba(0,0,0,0.52)',
     selectedContainer: '#EBE4FF',
@@ -96,7 +129,43 @@ export const lightTokens: ThemeTokens = {
   typography,
 };
 
+// Each entry pairs the light and dark values for one semantic role.
+const primaries = {
+  violet: ['#6747D8', '#B39AFF', '#EBE4FF', '#30264A', '#5935B5', '#D8C9FF'],
+  blue: ['#2363CF', '#87B5FF', '#DFEBFF', '#182F50', '#174DAB', '#C0D8FF'],
+  slate: ['#505C6D', '#B3BFCE', '#E5EAF0', '#2B323B', '#3F4B5D', '#DDE5ED'],
+  forest: ['#16734E', '#82D6A7', '#DDF3E6', '#19382C', '#155D42', '#BAEACF'],
+  rose: ['#B33C62', '#FF97B5', '#FCE4EC', '#482431', '#992D50', '#FFC6D7'],
+};
+const accents = {
+  green: ['#087362', '#68D6B2', '#D9F4EA', '#163A33', '#087362', '#68D6B2'],
+  orange: ['#C65F10', '#FFAC62', '#FFEBD9', '#442B1B', '#A44B0B', '#FFAC62'],
+  gold: ['#AC7200', '#F7C762', '#FFF0CC', '#403115', '#885900', '#F7C762'],
+  aqua: ['#137C99', '#6FD3ED', '#DBF3FB', '#183840', '#10647D', '#6FD3ED'],
+};
+export function themeFor(dark: boolean, palette: Palette): ThemeTokens {
+  const base = dark ? darkTokens : lightTokens;
+  const pair = palettes[palette];
+  const main = primaries[pair.primary];
+  const accent = accents[pair.accent];
+  const index = dark ? 1 : 0;
+  return {
+    ...base,
+    colors: {
+      ...base.colors,
+      primary: main[index]!,
+      selectedContainer: main[index + 2]!,
+      onSelectedContainer: main[index + 4]!,
+      accent: accent[index]!,
+      accentSurface: accent[index + 2]!,
+      accentText: accent[index + 4]!,
+    },
+  };
+}
+
 export type ThemeContextValue = {
+  palette: Palette;
+  setPalette: (palette: Palette) => void;
   mode: ThemeMode;
   isDark: boolean;
   tokens: ThemeTokens;
@@ -109,22 +178,24 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [mode, setModeState] = useState<ThemeMode>('dark');
-  const [ready, setReady] = useState(false);
+  const [palette, setPaletteState] = useState<Palette>(defaultPalette);
+  const edited = React.useRef({ mode: false, palette: false });
   const [reducedMotion, setReducedMotion] = useState(false);
   const isDark = mode === 'dark' || (mode === 'system' && systemScheme === 'dark');
 
   useEffect(() => {
-    loadThemeMode()
+    let active = true;
+    loadAppearance()
       .then((value) => {
-        setModeState(value);
-        setReady(true);
+        if (!active) return;
+        if (!edited.current.mode) setModeState(value.mode);
+        if (!edited.current.palette) setPaletteState(value.palette);
       })
-      .catch(() => setReady(true));
+      .catch(console.warn);
+    return () => {
+      active = false;
+    };
   }, []);
-
-  useEffect(() => {
-    if (ready) void saveThemeMode(mode).catch(console.warn);
-  }, [mode, ready]);
 
   useEffect(() => {
     let mounted = true;
@@ -144,11 +215,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     () => ({
       mode,
       isDark,
-      tokens: isDark ? darkTokens : lightTokens,
+      tokens: themeFor(isDark, palette),
+      palette,
       reducedMotion,
-      setMode: setModeState,
+      setMode: (next) => {
+        edited.current.mode = true;
+        setModeState(next);
+        void saveThemeMode(next).catch(console.warn);
+      },
+      setPalette: (next) => {
+        edited.current.palette = true;
+        setPaletteState(next);
+        void savePalette(next).catch(console.warn);
+      },
     }),
-    [isDark, mode, reducedMotion],
+    [isDark, mode, palette, reducedMotion],
   );
 
   return React.createElement(ThemeContext.Provider, { value }, children);
@@ -166,16 +247,16 @@ export const readerAppearance = {
     canvas: '#09090B',
     overlay: 'rgba(8,8,10,0.94)',
     text: '#FFFFFF',
-    muted: '#A6A6AF',
+    muted: '#A9A6AE',
     track: '#55515B',
-    accent: '#A78BFA',
+    accent: '#B39AFF',
   },
   light: {
     canvas: '#FFFFFF',
-    overlay: 'rgba(248,247,250,0.96)',
-    text: '#232326',
-    muted: '#68686F',
+    overlay: 'rgba(250,249,246,0.96)',
+    text: '#242329',
+    muted: '#66636D',
     track: '#D0CBD8',
-    accent: '#7052E8',
+    accent: '#6747D8',
   },
 } as const;

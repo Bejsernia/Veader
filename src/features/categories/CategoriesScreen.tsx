@@ -1,11 +1,15 @@
+import { useTabLayout } from '../../ui/tab-layout';
+import { FeaturedCover, CoverBackdrop } from '../../ui/components/featured-cover';
+import { PageTransition } from '../../ui/components/motion-views';
+import { ActionMenu } from '../../ui/components/action-menu';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, BackHandler, FlatList, ScrollView, Text, View } from 'react-native';
 import { categoryRepository } from '../../data/category-repository';
 import { tagRepository } from '../../data/tag-repository';
 import type { Category, LibrarySeries, LibraryTag } from '../../domain/models';
 import { BookCover } from '../../ui/components/book-cover';
-import { BottomSheet } from '../../ui/components/bottom-sheet';
+import { FloatingPanel, PanelHeader } from '../../ui/components/floating-panel';
 import { Button } from '../../ui/components/button';
 import { EmptyState } from '../../ui/components/empty-state';
 import { PressableScale } from '../../ui/components/pressable-scale';
@@ -34,14 +38,14 @@ function CategoryCovers({ category, series }: { category: DisplayCategory; serie
     .filter((item) => category.tags.some((tag) => item.tags.some((t) => t.id === tag.id)))
     .slice(0, 3);
   return (
-    <View style={{ flexDirection: 'row', width: 76, height: 66, alignItems: 'center' }}>
+    <View style={{ flexDirection: 'row', width: 52, height: 64, alignItems: 'center' }}>
       {matches.length ? (
         matches.map((item, index) => (
           <BookCover
             key={item.id}
             uri={item.coverUri}
             title={item.title}
-            style={{ width: 40, marginLeft: index ? -22 : 0 }}
+            style={{ width: 40, marginLeft: index ? -34 : 0 }}
           />
         ))
       ) : (
@@ -50,49 +54,93 @@ function CategoryCovers({ category, series }: { category: DisplayCategory; serie
     </View>
   );
 }
-function AutomaticCategoryTile({
+function CollectionTile({
   category,
   series,
   onPress,
+  cardWidth,
 }: {
   category: DisplayCategory;
   series: LibrarySeries[];
   onPress: () => void;
+  cardWidth: number;
 }) {
   const { tokens } = useTheme();
+  const books = series
+    .filter((item) => category.tags.some((tag) => item.tags.some((t) => t.id === tag.id)))
+    .slice(0, 3);
+  const tileHeight = Math.min(136, cardWidth * 0.73);
+  const coverWidth = tileHeight * 0.54;
   return (
     <PressableScale
-      onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={'打开分类' + category.name}
-      style={{
-        flexDirection: 'row',
-        gap: 12,
-        alignItems: 'center',
-        paddingVertical: 12,
-        borderBottomWidth: 0.5,
-        borderBottomColor: tokens.colors.divider,
-      }}
+      onPress={onPress}
+      style={{ width: cardWidth, minWidth: 0 }}
     >
-      <CategoryCovers category={category} series={series} />
-      <View style={{ flex: 1 }}>
-        <Text style={[tokens.typography.label, { color: tokens.colors.text }]}>{category.name}</Text>
-        <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginTop: 4 }]}>
-          {category.bookCount} 部作品
-        </Text>
+      <View
+        style={{
+          height: tileHeight,
+          borderRadius: tokens.radius.md,
+          alignItems: 'center',
+          justifyContent: 'center',
+          overflow: 'hidden',
+        }}
+      >
+        <CoverBackdrop uri={books[0]?.coverUri} radius={tokens.radius.md} />
+        {books.length ? (
+          books
+            .slice()
+            .reverse()
+            .map((book, i) => {
+              const offset = books.length - 1 - i;
+              return (
+                <View
+                  key={book.id}
+                  style={{
+                    position: 'absolute',
+                    transform: [{ translateX: (offset - (books.length - 1) / 2) * coverWidth * 0.38 }],
+                  }}
+                >
+                  <FeaturedCover title={book.title} uri={book.coverUri} width={coverWidth} />
+                </View>
+              );
+            })
+        ) : (
+          <Ionicons name="albums-outline" size={24} color={tokens.colors.primary} />
+        )}
       </View>
-      <Ionicons name="chevron-forward" size={18} color={tokens.colors.mutedText} />
+      <Text
+        numberOfLines={2}
+        style={[tokens.typography.bookTitle, { marginTop: 9, color: tokens.colors.text }]}
+      >
+        {category.name}
+      </Text>
+      <Text style={[tokens.typography.caption, { marginTop: 2, color: tokens.colors.mutedText }]}>
+        {category.bookCount} 部作品
+      </Text>
     </PressableScale>
   );
 }
-
 export function CategoriesScreen({ series, openSeries }: Props) {
   const { styles, categoryStyles, pageLayoutStyles, categoryUiStyles } = useScreenStyles();
-  const { width, fontScale } = useWindowDimensions();
+  const { width, fontScale } = useTabLayout();
   const grid = getGridLayout(width, fontScale);
+  const { tokens } = useTheme();
+  const contentWidth = width - 2 * grid.pageInset;
+  const columns = Math.max(1, Math.min(6, Math.floor((contentWidth + 12) / (116 * Math.max(1, fontScale)))));
+  const tileWidth = Math.floor((contentWidth - 12 * (columns - 1)) / columns);
   const [categories, setCategories] = useState<Category[]>([]);
   const [tags, setTags] = useState<LibraryTag[]>([]);
   const [selected, setSelected] = useState<DisplayCategory>();
+  useEffect(() => {
+    if (!selected) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelected(undefined);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selected]);
   const [editor, setEditor] = useState<Category | null | undefined>(undefined);
   const [name, setName] = useState('');
   const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
@@ -194,16 +242,13 @@ export function CategoriesScreen({ series, openSeries }: Props) {
             <Text style={styles.meta}>{category.bookCount} 部作品</Text>
           </View>
         </PressableScale>
-        <IconButton
-          name="ellipsis-horizontal"
+        <ActionMenu
+          title={category.name}
           label={'管理分类' + category.name}
-          onPress={() =>
-            Alert.alert(category.name, undefined, [
-              { text: '编辑分类', onPress: () => openEditor(category) },
-              { text: '删除分类', style: 'destructive', onPress: () => remove(category) },
-              { text: '取消', style: 'cancel' },
-            ])
-          }
+          actions={[
+            { title: '编辑分类', icon: 'create-outline', run: () => openEditor(category) },
+            { title: '删除分类', icon: 'trash-outline', danger: true, run: () => remove(category) },
+          ]}
         />
       </View>
       <View style={styles.tagList}>
@@ -256,62 +301,87 @@ export function CategoriesScreen({ series, openSeries }: Props) {
   return (
     <Screen safeArea={false}>
       {selected ? (
-        selectedContent
+        <PageTransition kind="enter">{selectedContent}</PageTransition>
       ) : (
         <ScrollView contentContainerStyle={[styles.page, { paddingHorizontal: grid.pageInset }]}>
-          <ScreenHeader title="分类" />
+          <ScreenHeader
+            primary
+            title="分类"
+            style={{ marginBottom: 0 }}
+            trailing={<IconButton name="add" label="添加分类" onPress={() => openEditor()} />}
+          />
 
           {categories.length > 0 && <SectionHeader title="自定义分类" />}
           {categories.map(renderCustomCategory)}
 
-          {automaticAuthors.length > 0 && <SectionHeader title="作者" />}
-          {automaticAuthors.length > 0 && (
-            <View style={{ gap: 0 }}>
-              {automaticAuthors.map((category) => (
-                <AutomaticCategoryTile
-                  key={category.id}
-                  category={category}
-                  series={series}
-                  onPress={() => setSelected(category)}
-                />
-              ))}
-            </View>
+          {!!automaticAuthors.length && (
+            <>
+              <SectionHeader
+                title="作者"
+                trailing={<Text style={styles.meta}>{automaticAuthors.length} 位</Text>}
+              />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 18 }}>
+                {automaticAuthors.map((category) => (
+                  <CollectionTile
+                    key={category.id}
+                    cardWidth={tileWidth}
+                    category={category}
+                    series={series}
+                    onPress={() => setSelected(category)}
+                  />
+                ))}
+              </View>
+            </>
           )}
-          {automaticTags.length > 0 && <SectionHeader title="标签" />}
-          {automaticTags.length > 0 && (
-            <View style={{ gap: 0 }}>
-              {automaticTags.map((category) => (
-                <AutomaticCategoryTile
-                  key={category.id}
-                  category={category}
-                  series={series}
-                  onPress={() => setSelected(category)}
-                />
-              ))}
-            </View>
+          {!!automaticTags.length && (
+            <>
+              <SectionHeader title="标签" />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                {automaticTags.map((category) => (
+                  <PressableScale
+                    key={category.id}
+                    accessibilityLabel={'打开分类' + category.name}
+                    accessibilityRole="button"
+                    onPress={() => setSelected(category)}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 9,
+                      borderRadius: tokens.radius.pill,
+                      backgroundColor: tokens.colors.surface,
+                      minHeight: 48,
+                      paddingHorizontal: 15,
+                      maxWidth: '100%',
+                    }}
+                  >
+                    <Text style={[tokens.typography.label, { color: tokens.colors.primary }]}>#</Text>
+                    <Text
+                      numberOfLines={2}
+                      style={[tokens.typography.row, { color: tokens.colors.text, flexShrink: 1 }]}
+                    >
+                      {category.name}
+                    </Text>
+                    <Text style={styles.meta}>{category.bookCount}</Text>
+                  </PressableScale>
+                ))}
+              </View>
+            </>
           )}
-
           {!hasAnyCategory && (
             <EmptyState
               icon="albums-outline"
               title="还没有分类"
+              actionLabel="新建分类"
+              onAction={() => openEditor()}
               description="创建分类，或先给作品添加作者和标签。"
             />
           )}
-
-          <Button
-            label="添加分类"
-            variant="secondary"
-            icon="add-circle-outline"
-            onPress={() => openEditor()}
-            style={{ marginTop: 16 }}
-          />
         </ScrollView>
       )}
 
-      <BottomSheet visible={editor !== undefined} onClose={() => setEditor(undefined)} maxHeight="82%">
+      <FloatingPanel visible={editor !== undefined} onClose={() => setEditor(undefined)} maxHeight="82%">
         <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
-          <ScreenHeader
+          <PanelHeader
             title={editor?.id ? '编辑分类' : '新建分类'}
             trailing={<IconButton name="close" label="关闭分类编辑" onPress={() => setEditor(undefined)} />}
           />
@@ -340,7 +410,7 @@ export function CategoriesScreen({ series, openSeries }: Props) {
             style={{ marginTop: 16 }}
           />
         </ScrollView>
-      </BottomSheet>
+      </FloatingPanel>
     </Screen>
   );
 }

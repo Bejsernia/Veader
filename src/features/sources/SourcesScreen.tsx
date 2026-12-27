@@ -1,7 +1,16 @@
+import { Notice } from '../../ui/components/notice';
 import { Toggle } from '../../ui/components/toggle';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, ScrollView, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  useWindowDimensions,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { libraryRepository } from '../../data/library-repository';
@@ -13,7 +22,7 @@ import { useScreenStyles } from '../../ui/screen-styles';
 import { useTheme } from '../../ui/theme';
 import { IconButton } from '../../ui/components/icon-button';
 
-import { BottomSheet } from '../../ui/components/bottom-sheet';
+import { FloatingPanel, PanelHeader } from '../../ui/components/floating-panel';
 import { Button } from '../../ui/components/button';
 import { EmptyState } from '../../ui/components/empty-state';
 import { Screen } from '../../ui/components/screen';
@@ -24,6 +33,20 @@ import { TextField } from '../../ui/components/text-field';
 type SourceKind = '本地文件夹' | 'SMB' | 'FTP';
 import { motionSpring } from '../../ui/motion';
 const SOURCE_DELETE_WIDTH = 60;
+
+export function sourceLocation({ type, endpoint }: Pick<StoredSource, 'type' | 'endpoint'>) {
+  if (type !== 'local') return endpoint.replace(/^(?:ftp|smb):\/\//i, '').replace(/^[^/]*@/, '');
+  const tree = endpoint.match(/\/tree\/([^/?#]+)/)?.[1];
+  if (!tree) return endpoint.startsWith('content:') ? '已授权文件夹' : endpoint.replace(/^file:\/\//, '');
+  try {
+    const path = decodeURIComponent(tree)
+      .replace(/^primary:/, '')
+      .replace(/^([^:]+):/, '$1 / ');
+    return path || '内部存储';
+  } catch {
+    return '已授权文件夹';
+  }
+}
 
 export function SwipeableSourceRow({
   source,
@@ -74,9 +97,15 @@ export function SwipeableSourceRow({
             onLongPress={onRename}
             style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 14 }}
           >
-            <View style={[styles.sourceIcon, { backgroundColor: tokens.colors.elevated }]}>
+            <View style={[styles.sourceIcon, { backgroundColor: tokens.colors.selectedContainer }]}>
               <Ionicons
-                name={source.type === 'local' ? 'folder' : 'server'}
+                name={
+                  source.type === 'local'
+                    ? 'folder-open-outline'
+                    : source.type === 'ftp'
+                      ? 'globe-outline'
+                      : 'server-outline'
+                }
                 size={23}
                 color={tokens.colors.onSelectedContainer}
               />
@@ -85,10 +114,14 @@ export function SwipeableSourceRow({
               <Text numberOfLines={2} ellipsizeMode="tail" style={styles.rowTitle}>
                 {source.name}
               </Text>
-              <Text numberOfLines={1} ellipsizeMode="tail" style={styles.meta}>
-                {source.type.toUpperCase()} · {source.endpoint}
+              <Text numberOfLines={1} ellipsizeMode="middle" style={styles.meta}>
+                {source.type === 'local' ? '本地' : source.type.toUpperCase()} · {sourceLocation(source)}
               </Text>
-              <Text numberOfLines={1} ellipsizeMode="tail" style={styles.sourceStatus}>
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                style={[styles.sourceStatus, !source.enabled && { color: tokens.colors.mutedText }]}
+              >
                 {source.bookCount} 部作品 · {source.enabled ? '已启用' : '已停用'}
               </Text>
             </View>
@@ -105,6 +138,7 @@ export function SwipeableSourceRow({
 }
 
 function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: () => void }) {
+  const { width } = useWindowDimensions();
   const [showAdd, setShowAdd] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -197,7 +231,12 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
   const renderSource = ({ item: source }: { item: StoredSource }) => (
     <SwipeableSourceRow
       source={source}
-      onRemove={() => remove(source)}
+      onRemove={() =>
+        Alert.alert('移除漫画源', `从书架移除“${source.name}”及其索引？原始文件会保留。`, [
+          { text: '取消', style: 'cancel' },
+          { text: '移除', style: 'destructive', onPress: () => void remove(source) },
+        ])
+      }
       onToggle={(enabled) => toggle(source, enabled)}
       onRename={() => startRename(source)}
     />
@@ -215,11 +254,7 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
         }
       />
       {loading && <ActivityIndicator color={tokens.colors.primary} />}
-      {!!error && !showAdd && !editing && (
-        <Text accessibilityLiveRegion="polite" style={{ color: tokens.colors.danger, marginBottom: 16 }}>
-          {error}
-        </Text>
-      )}
+      {!!error && !showAdd && !editing && <Notice message={error} error />}
     </View>
   );
   return (
@@ -227,7 +262,13 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
       <FlatList
         data={sources}
         keyExtractor={(source) => String(source.id)}
-        contentContainerStyle={{ padding: 16, width: '100%', maxWidth: 640, alignSelf: 'center' }}
+        contentContainerStyle={{
+          padding: 16,
+          paddingHorizontal: width < 360 ? 16 : width < 600 ? 20 : 24,
+          width: '100%',
+          maxWidth: 640,
+          alignSelf: 'center',
+        }}
         ListHeaderComponent={header}
         renderItem={renderSource}
         ListFooterComponent={
@@ -249,9 +290,9 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
           />
         }
       />
-      <BottomSheet visible={showAdd} onClose={() => setShowAdd(false)}>
+      <FloatingPanel visible={showAdd} onClose={() => setShowAdd(false)}>
         <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
-          <ScreenHeader
+          <PanelHeader
             title="添加漫画源"
             trailing={<IconButton name="close" label="关闭添加漫画源" onPress={() => setShowAdd(false)} />}
           />
@@ -308,27 +349,20 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
               />
             </>
           )}
-          {!!error && (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[tokens.typography.body, { color: tokens.colors.danger, marginTop: 12 }]}
-            >
-              {error}
-            </Text>
-          )}
+          {!!error && <Notice message={error} error />}
         </ScrollView>
-      </BottomSheet>
-      <BottomSheet visible={editing !== null} onClose={() => setEditing(null)}>
+      </FloatingPanel>
+      <FloatingPanel visible={editing !== null} onClose={() => setEditing(null)}>
         <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
-          <ScreenHeader
+          <PanelHeader
             title="重命名漫画源"
             trailing={<IconButton name="close" label="关闭重命名" onPress={() => setEditing(null)} />}
           />
           <TextField label="漫画源名称" value={editName} onChangeText={setEditName} autoFocus />
           <Button label="保存名称" onPress={commitRename} disabled={!editName.trim()} />
-          {!!error && <Text style={{ color: tokens.colors.danger }}>{error}</Text>}
+          {!!error && <Notice message={error} error />}
         </ScrollView>
-      </BottomSheet>
+      </FloatingPanel>
     </Screen>
   );
 }

@@ -1,3 +1,4 @@
+import { SelectionTrack } from './motion-views';
 import React from 'react';
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme';
@@ -26,6 +27,7 @@ export function SegmentedControl<T extends string>({
           backgroundColor: tokens.colors.elevated,
         }}
       >
+        <SelectionTrack index={options.findIndex((o) => o.value === value)} count={options.length} />
         {options.map((option) => (
           <PressableScale
             key={option.value}
@@ -40,7 +42,6 @@ export function SegmentedControl<T extends string>({
               alignItems: 'center',
               justifyContent: 'center',
               borderRadius: tokens.radius.sm,
-              backgroundColor: value === option.value ? tokens.colors.selectedContainer : 'transparent',
             }}
           >
             <Text

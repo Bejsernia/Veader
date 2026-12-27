@@ -33,7 +33,7 @@ export function Button({
       : variant === 'danger'
         ? tokens.colors.dangerContainer
         : variant === 'secondary'
-          ? tokens.colors.elevated
+          ? tokens.colors.selectedContainer
           : 'transparent';
   const foreground =
     variant === 'primary'
@@ -48,14 +48,13 @@ export function Button({
       accessibilityState={{ disabled: isDisabled, busy: loading }}
       disabled={isDisabled}
       onPress={onPress}
-      android_ripple={{ color: `${foreground}35` }}
       style={[
         {
           minHeight: 48,
           minWidth: 48,
           paddingHorizontal: tokens.spacing.lg,
           paddingVertical: tokens.spacing.md,
-          borderRadius: tokens.radius.md,
+          borderRadius: tokens.radius.pill,
           backgroundColor,
           alignItems: 'center',
           justifyContent: 'center',

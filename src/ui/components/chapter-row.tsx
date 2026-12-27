@@ -5,6 +5,7 @@ import { PressableScale } from './pressable-scale';
 import { ProgressBar } from './progress-bar';
 
 type Props = {
+  rowHeight?: number;
   number: string | number;
   title: string;
   meta?: string;
@@ -13,9 +14,9 @@ type Props = {
   onPress?: () => void;
 };
 
-export function ChapterRow({ number, title, meta, progress, current = false, onPress }: Props) {
+export function ChapterRow({ rowHeight, number, title, meta, progress, current = false, onPress }: Props) {
   const { tokens } = useTheme();
-  const accent = current ? tokens.colors.primary : tokens.colors.mutedText;
+  const accent = current ? tokens.colors.accentText : tokens.colors.mutedText;
   return (
     <PressableScale
       accessibilityRole="button"
@@ -25,32 +26,32 @@ export function ChapterRow({ number, title, meta, progress, current = false, onP
       disabled={!onPress}
       style={{
         minHeight: 68,
+        height: rowHeight,
         flexDirection: 'row',
         alignItems: 'center',
         gap: tokens.spacing.md,
         paddingVertical: tokens.spacing.sm,
-        borderBottomWidth: 0.5,
-        borderBottomColor: tokens.colors.divider,
       }}
     >
       <View
         style={{
-          width: 40,
-          height: 40,
+          minWidth: 40,
+          paddingHorizontal: 4,
+          minHeight: 40,
           borderRadius: tokens.radius.md,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: current ? tokens.colors.primary : tokens.colors.elevated,
+          backgroundColor: current ? tokens.colors.accentSurface : 'transparent',
         }}
       >
         <Text
           style={{
-            color: current ? tokens.colors.onPrimary : tokens.colors.text,
+            color: current ? tokens.colors.accentText : tokens.colors.mutedText,
             ...tokens.typography.caption,
             fontWeight: '600',
           }}
         >
-          {number}
+          {String(number).padStart(2, '0')}
         </Text>
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -58,7 +59,7 @@ export function ChapterRow({ number, title, meta, progress, current = false, onP
           numberOfLines={2}
           ellipsizeMode="tail"
           style={{
-            color: current ? tokens.colors.primary : tokens.colors.text,
+            color: current ? tokens.colors.accentText : tokens.colors.text,
             ...tokens.typography.label,
             fontWeight: current ? '700' : '600',
           }}
@@ -76,7 +77,11 @@ export function ChapterRow({ number, title, meta, progress, current = false, onP
           <Text style={{ color: tokens.colors.mutedText, ...tokens.typography.caption, textAlign: 'right' }}>
             {Math.round(progress * 100)}%
           </Text>
-          <ProgressBar value={progress} color={tokens.colors.primary} height={4} />
+          <ProgressBar
+            value={progress}
+            color={current ? tokens.colors.accent : tokens.colors.mutedText}
+            height={4}
+          />
         </View>
       ) : null}
     </PressableScale>

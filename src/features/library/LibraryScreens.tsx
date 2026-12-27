@@ -1,3 +1,7 @@
+import { useTabLayout } from '../../ui/tab-layout';
+import { FeaturedCover, CoverBackdrop } from '../../ui/components/featured-cover';
+import { Ionicons } from '@expo/vector-icons';
+import { ActionMenu } from '../../ui/components/action-menu';
 import { FlashList } from '@shopify/flash-list';
 import { DailyBars } from '../stats/daily-bars';
 import { currentWeekRows } from '../stats/chart-utils';
@@ -15,7 +19,7 @@ import {
 import { tagRepository } from '../../data/tag-repository';
 import type { LibrarySeries, LibraryTag, ReadingStatsSummary, StoredChapter } from '../../domain/models';
 import { BookCover } from '../../ui/components/book-cover';
-import { BottomSheet } from '../../ui/components/bottom-sheet';
+import { FloatingPanel, PanelHeader } from '../../ui/components/floating-panel';
 import { Button } from '../../ui/components/button';
 import { ChapterRow } from '../../ui/components/chapter-row';
 import { EmptyState } from '../../ui/components/empty-state';
@@ -53,8 +57,9 @@ function SeriesLibrary({
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const { tokens } = useTheme();
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, height, fontScale, rail } = useTabLayout();
   const grid = getGridLayout(width, fontScale);
+  const compactSearch = searching && rail;
   const visible = series.filter((item) =>
     [item.title, item.author, item.tags.map((tag) => tag.name).join(' '), item.chapterSearchText]
       .join(' ')
@@ -76,94 +81,136 @@ function SeriesLibrary({
     return () => sub.remove();
   }, [searching]);
   return (
-    <FlashList
-      key={grid.columns}
-      estimatedListSize={{ width, height }}
-      estimatedItemSize={grid.cardWidth * 1.5 + 80 * fontScale}
-      extraData={`${width}:${fontScale}`}
-      data={visible}
-      numColumns={grid.columns}
-      keyExtractor={(item) => String(item.id)}
-      showsVerticalScrollIndicator={false}
-      contentContainerStyle={{ padding: 16, paddingHorizontal: grid.pageInset }}
-      ListHeaderComponent={
-        <View>
-          <ScreenHeader
-            title="书架"
-            trailing={
-              <View style={{ flexDirection: 'row' }}>
+    <>
+      <FlashList
+        key={grid.columns}
+        estimatedListSize={{ width, height }}
+        estimatedItemSize={grid.cardWidth * 1.5 + 80 * fontScale}
+        extraData={`${width}:${fontScale}`}
+        data={visible}
+        numColumns={grid.columns}
+        keyExtractor={(item) => String(item.id)}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ padding: compactSearch ? 4 : 16, paddingHorizontal: grid.pageInset }}
+        ListHeaderComponent={
+          <View>
+            {compactSearch ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <TextField
+                    hideLabel
+                    label="搜索作品"
+                    value={query}
+                    onChangeText={setQuery}
+                    autoFocus
+                    placeholder="作品名、作者或标签"
+                  />
+                </View>
                 <IconButton
-                  name={searching ? 'close' : 'search'}
-                  label={searching ? '关闭搜索' : '搜索作品'}
+                  name="close"
+                  label="关闭搜索"
                   onPress={() => {
-                    setSearching(!searching);
+                    setSearching(false);
                     setQuery('');
                   }}
                 />
-                <IconButton
-                  name="ellipsis-horizontal"
-                  label="书架管理"
-                  onPress={() =>
-                    Alert.alert('书架管理', undefined, [
-                      { text: '刷新漫画源', onPress: importing ? undefined : refreshLibraries },
-                      { text: '管理漫画源', onPress: openSources },
-                      { text: '取消', style: 'cancel' },
-                    ])
+              </View>
+            ) : (
+              <>
+                <ScreenHeader
+                  primary
+                  title="书架"
+                  trailing={
+                    <View style={{ flexDirection: 'row' }}>
+                      <IconButton
+                        name={searching ? 'close' : 'search'}
+                        label={searching ? '关闭搜索' : '搜索作品'}
+                        onPress={() => {
+                          setSearching(!searching);
+                          setQuery('');
+                        }}
+                      />
+                      <ActionMenu
+                        title="书架管理"
+                        actions={[
+                          {
+                            title: importing ? '正在刷新漫画源…' : '刷新漫画源',
+                            icon: 'refresh-outline',
+                            run: importing ? undefined : refreshLibraries,
+                          },
+                          { title: '管理漫画源', icon: 'folder-open-outline', run: openSources },
+                        ]}
+                      />
+                    </View>
                   }
                 />
-              </View>
-            }
-          />
-          {searching && (
-            <TextField
-              label="搜索作品"
-              value={query}
-              onChangeText={setQuery}
-              autoFocus
-              placeholder="作品名、作者或标签"
+                {searching && (
+                  <TextField
+                    label="搜索作品"
+                    value={query}
+                    onChangeText={setQuery}
+                    autoFocus
+                    placeholder="作品名、作者或标签"
+                  />
+                )}
+              </>
+            )}
+            {!searching && featured && (
+              <ContinueReading series={featured} onPress={() => continueSeries(featured)} />
+            )}
+            <SectionHeader
+              title={searching ? '搜索结果' : '全部作品'}
+              trailing={
+                <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
+                  {visible.length} 部
+                </Text>
+              }
             />
-          )}
-          {!searching && featured && (
-            <ContinueReading series={featured} onPress={() => continueSeries(featured)} />
-          )}
-          <SectionHeader
-            title={searching ? '搜索结果' : '全部作品'}
-            trailing={
-              <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
-                {visible.length} 部
-              </Text>
-            }
-          />
-        </View>
-      }
-      ListEmptyComponent={
-        series.length === 0 ? (
-          <EmptyState
-            title="尚未设置漫画库"
-            description="选择漫画源，每个一级子文件夹会作为一本作品，其中的文件按章节整理。"
-            actionLabel="添加漫画源"
-            onAction={openSources}
-          />
-        ) : (
-          <EmptyState
-            icon="search-outline"
-            title="没有匹配的作品"
-            description="试试其他作品名、作者或标签。"
-          />
-        )
-      }
-      renderItem={({ item, index }) => (
-        <View
-          style={{
-            paddingLeft: (grid.gutter * (index % grid.columns)) / grid.columns,
-            paddingRight: (grid.gutter * (grid.columns - 1 - (index % grid.columns))) / grid.columns,
-          }}
-        >
-          <SeriesCard coverFit="cover" series={item} index={index} onPress={() => openSeries(item)} />
-        </View>
-      )}
-    />
+          </View>
+        }
+        ListEmptyComponent={
+          series.length === 0 ? (
+            <EmptyState
+              title="尚未设置漫画库"
+              description="选择漫画源，每个一级子文件夹会作为一本作品，其中的文件按章节整理。"
+              actionLabel="添加漫画源"
+              onAction={openSources}
+            />
+          ) : (
+            <EmptyState
+              icon="search-outline"
+              title="没有匹配的作品"
+              description="试试其他作品名、作者或标签。"
+            />
+          )
+        }
+        renderItem={({ item, index }) => (
+          <View
+            style={{
+              paddingLeft: (grid.gutter * (index % grid.columns)) / grid.columns,
+              paddingRight: (grid.gutter * (grid.columns - 1 - (index % grid.columns))) / grid.columns,
+            }}
+          >
+            <SeriesCard coverFit="cover" series={item} index={index} onPress={() => openSeries(item)} />
+          </View>
+        )}
+      />
+    </>
   );
+}
+
+// Preserve virtualization while joining adjacent rows into a single surface.
+function groupRow(index: number, count: number, tokens: ReturnType<typeof useTheme>['tokens']) {
+  const top = index === 0 ? tokens.radius.group : 0;
+  const bottom = index === count - 1 ? tokens.radius.group : 0;
+  return {
+    backgroundColor: tokens.colors.surface,
+    paddingHorizontal: 14,
+    borderTopLeftRadius: top,
+    borderTopRightRadius: top,
+    borderBottomLeftRadius: bottom,
+    borderBottomRightRadius: bottom,
+  };
 }
 
 function SeriesDetail({
@@ -191,8 +238,10 @@ function SeriesDetail({
   const [tagName, setTagName] = useState('');
   const [tagSaving, setTagSaving] = useState(false);
   const tags = series.tags ?? [];
-  const { fontScale } = useWindowDimensions();
-  const stackedAction = fontScale > 1.3;
+  const { width, height, fontScale } = useWindowDimensions();
+  const wide = width > height && width >= 640;
+  const compact = width / fontScale < 335;
+  const coverWidth = Math.min(wide ? 104 : 150, Math.round(width * (compact ? 0.26 : 0.3)));
   const chapter = seriesChapters.find((item) => item.id === series.currentChapterId);
   const location = chapter?.currentLocation?.match(/^(?:epub|mobi|pdf):(\d+)$/);
   const page = location ? Number(location[1]) + 1 : undefined;
@@ -245,68 +294,107 @@ function SeriesDetail({
         <IconButton name="chevron-back" label="返回作品" onPress={back} />
         <IconButton name="settings-outline" label="作品设置" onPress={() => setSeriesActions(true)} />
       </View>
-      <View style={[styles.hero, { gap: 16, alignItems: 'flex-start' }]}>
-        <BookCover uri={series.coverUri} title={series.title} style={{ width: 108 }} />
-        <View style={{ flex: 1, minWidth: 0, minHeight: 162, gap: 8 }}>
-          <Text style={[tokens.typography.pageTitle, { color: tokens.colors.text }]}>{series.title}</Text>
-          {!!series.author && (
-            <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
-              {series.author}
+      <View style={{ marginTop: 8, padding: 16, gap: 16 }}>
+        <CoverBackdrop uri={series.coverUri} radius={tokens.radius.group} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+          <FeaturedCover uri={series.coverUri} title={series.title} width={coverWidth} />
+          <View style={{ flex: 1, gap: 6 }}>
+            <Text style={[tokens.typography.workTitle, { color: tokens.colors.text }]}>{series.title}</Text>
+            {!!series.author && (
+              <Text style={[tokens.typography.row, { color: tokens.colors.onSelectedContainer }]}>
+                {series.author}
+              </Text>
+            )}
+            <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
+              {[formats, '共 ' + seriesChapters.length + ' 章'].filter(Boolean).join('   ·   ')}
             </Text>
-          )}
-          <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
-            {[formats, '共 ' + seriesChapters.length + ' 章'].filter(Boolean).join(' · ')}
-          </Text>
-          {!stackedAction && <View style={{ marginTop: 'auto', paddingTop: 4 }}>{readButton}</View>}
-        </View>
-      </View>
-      {stackedAction && <View style={{ marginTop: 16 }}>{readButton}</View>}
-      {hasHistory && (
-        <View style={{ marginTop: 20, gap: 8 }}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 4 }}>
-            <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
-              当前读到 · 第 {series.currentChapterNumber || 1} 章
-            </Text>
-            <Text style={[tokens.typography.caption, { color: tokens.colors.text }]}>{position}</Text>
+            {!compact && <View style={{ marginTop: 10 }}>{readButton}</View>}
           </View>
-          <ProgressBar value={series.progress} color={tokens.colors.primary} height={4} />
         </View>
-      )}
+        {compact && readButton}
+        {hasHistory && (
+          <View style={{ gap: 8 }}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 4,
+              }}
+            >
+              <Text style={[tokens.typography.supporting, { color: tokens.colors.text }]}>
+                {chapter?.chapterTitle || '第 ' + (series.currentChapterNumber || 1) + ' 章'}
+              </Text>
+              <Text
+                style={[
+                  tokens.typography.supporting,
+                  { color: tokens.colors.mutedText, fontVariant: ['tabular-nums'] },
+                ]}
+              >
+                {position}
+              </Text>
+            </View>
+            <ProgressBar value={series.progress} color={tokens.colors.accent} height={6} />
+          </View>
+        )}
+      </View>
       {tags.some((tag) => tag.kind === 'general') && (
         <View style={[styles.tagList, { marginTop: 16 }]}>
           {tags.filter((tag) => tag.kind === 'general').map(renderTag)}
         </View>
       )}
-      <SectionHeader
-        title="目录"
-        trailing={<Text style={{ color: tokens.colors.mutedText }}>共 {seriesChapters.length} 章</Text>}
-      />
     </View>
   );
 
   return (
     <Screen>
-      <FlatList
-        data={seriesChapters}
-        keyExtractor={(chapter) => String(chapter.id)}
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={[styles.detailPage, { width: '100%', maxWidth: 900, alignSelf: 'center' }]}
-        ListHeaderComponent={header}
-        ListEmptyComponent={<EmptyState title="尚未找到章节" />}
-        renderItem={({ item: chapter }) => (
-          <ChapterRow
-            number={chapter.chapterNumber}
-            title={chapter.chapterTitle}
-            meta={chapter.format.toUpperCase()}
-            progress={chapter.progress}
-            current={chapter.id === series.currentChapterId}
-            onPress={() => openChapter(chapter)}
-          />
+      <View
+        style={{
+          flex: 1,
+          flexDirection: wide ? 'row' : 'column',
+          width: '100%',
+          maxWidth: 1000,
+          alignSelf: 'center',
+          paddingHorizontal: getGridLayout(Math.min(900, width)).pageInset,
+          gap: wide ? 24 : 0,
+        }}
+      >
+        {wide && (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 12 }}>
+            {header}
+          </ScrollView>
         )}
-      />
-      <BottomSheet visible={seriesActions} onClose={() => setSeriesActions(false)} maxHeight="80%">
+        <FlatList
+          style={{ flex: 1 }}
+          data={seriesChapters}
+          keyExtractor={(chapter) => String(chapter.id)}
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={{ paddingVertical: wide ? 4 : 16 }}
+          ListHeaderComponent={
+            <>
+              {!wide && header}
+              <SectionHeader title="目录" />
+            </>
+          }
+          ListEmptyComponent={<EmptyState title="尚未找到章节" />}
+          renderItem={({ item: chapter, index }) => (
+            <View style={groupRow(index, seriesChapters.length, tokens)}>
+              <ChapterRow
+                number={chapter.chapterNumber}
+                title={chapter.chapterTitle}
+                meta={chapter.format.toUpperCase()}
+                progress={chapter.progress}
+                current={chapter.id === series.currentChapterId}
+                onPress={() => openChapter(chapter)}
+              />
+            </View>
+          )}
+        />
+      </View>
+      <FloatingPanel visible={seriesActions} onClose={() => setSeriesActions(false)} maxHeight="80%">
         <ScrollView style={{ flexShrink: 1 }}>
-          <ScreenHeader
+          <PanelHeader
             title="作品设置"
             trailing={
               <IconButton name="close" label="关闭作品设置" onPress={() => setSeriesActions(false)} />
@@ -352,9 +440,9 @@ function SeriesDetail({
             />
           </SettingsGroup>
         </ScrollView>
-      </BottomSheet>
-      <BottomSheet visible={tagSheet !== undefined} onClose={() => setTagSheet(undefined)}>
-        <ScreenHeader
+      </FloatingPanel>
+      <FloatingPanel visible={tagSheet !== undefined} onClose={() => setTagSheet(undefined)}>
+        <PanelHeader
           title={tagSheet === 'author' ? '添加作者标签' : '添加普通标签'}
           trailing={<IconButton name="close" label="关闭标签编辑" onPress={() => setTagSheet(undefined)} />}
         />
@@ -365,7 +453,7 @@ function SeriesDetail({
           onChangeText={setTagName}
         />
         <Button label="保存标签" loading={tagSaving} disabled={!tagName.trim()} onPress={saveTag} />
-      </BottomSheet>
+      </FloatingPanel>
     </Screen>
   );
 }
@@ -383,26 +471,54 @@ function StatsSummaryCard({
 }) {
   const { tokens } = useTheme();
   const total = currentWeekRows(summary.daily).reduce((sum, row) => sum + row.durationMs, 0);
+  const { fontScale } = useWindowDimensions();
+  const compact = fontScale > 1.3 || width < 360;
   return (
-    <View style={{ backgroundColor: tokens.colors.surface, borderRadius: 12, padding: 16 }}>
+    <PressableScale
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={'阅读统计，本周阅读' + formatMinutes(total)}
+      scale={0.99}
+      style={{
+        padding: 18,
+        gap: 16,
+        borderRadius: tokens.radius.xl,
+        backgroundColor: tokens.colors.selectedContainer,
+      }}
+    >
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Text style={[tokens.typography.row, { color: tokens.colors.onSelectedContainer }]}>本周阅读</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          {width > 152 * fontScale + 64 && (
+            <Text style={[tokens.typography.supporting, { color: tokens.colors.onSelectedContainer }]}>
+              阅读统计
+            </Text>
+          )}
+          <Ionicons name="arrow-forward" color={tokens.colors.onSelectedContainer} size={18} />
+        </View>
+      </View>
       <View
         style={{
-          flexDirection: 'row',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
+          flexDirection: compact ? 'column' : 'row',
+          gap: 14,
+          alignItems: compact ? 'stretch' : 'center',
         }}
       >
-        <View>
-          <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>本周阅读</Text>
-          <Text style={[tokens.typography.sectionTitle, { color: tokens.colors.text, marginTop: 4 }]}>
-            {formatMinutes(total)}
+        <View style={{ maxWidth: compact ? '100%' : '40%' }}>
+          <Text
+            style={[tokens.typography.figure, { fontSize: 36, lineHeight: 44, color: tokens.colors.text }]}
+          >
+            {Math.round(total / 60000)}
+          </Text>
+          <Text style={[tokens.typography.supporting, { color: tokens.colors.onSelectedContainer }]}>
+            分钟
           </Text>
         </View>
-        <Button label="阅读统计 ›" variant="ghost" onPress={onPress} style={{ paddingHorizontal: 8 }} />
+        <View style={{ flex: compact ? undefined : 1 }}>
+          <DailyBars summary={summary} compact />
+        </View>
       </View>
-      <DailyBars summary={summary} compact initialWidth={width - 2 * getGridLayout(width).pageInset - 32} />
-    </View>
+    </PressableScale>
   );
 }
 
@@ -420,7 +536,7 @@ function Recent({
   openStats: () => void;
 }) {
   const { tokens } = useTheme();
-  const { width } = useWindowDimensions();
+  const { width } = useTabLayout();
   const readSeries = series.filter((item) => item.currentChapterId !== null);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -442,20 +558,34 @@ function Recent({
       contentContainerStyle={{ padding: 16, paddingHorizontal: getGridLayout(width).pageInset }}
       ListHeaderComponent={
         <View>
-          <ScreenHeader title="最近阅读" />
+          <ScreenHeader primary title="最近阅读" />
           {statsSummary && <StatsSummaryCard summary={statsSummary} onPress={openStats} width={width} />}
         </View>
       }
-      renderSectionHeader={({ section }) => <SectionHeader title={section.title} />}
-      renderItem={({ item }) => (
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
+      renderSectionHeader={({ section }) => (
+        <SectionHeader
+          title={section.title}
+          trailing={
+            <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
+              {section.data.length} 部
+            </Text>
+          }
+        />
+      )}
+      renderItem={({ item, index, section }) => (
+        <View
+          style={[
+            groupRow(index, section.data.length, tokens),
+            { flexDirection: 'row', alignItems: 'center', paddingVertical: 12 },
+          ]}
+        >
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel={'打开 ' + item.title}
             onPress={() => openSeries(item)}
             style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 }}
           >
-            <BookCover uri={item.coverUri} title={item.title} style={{ width: 48 }} />
+            <BookCover uri={item.coverUri} title={item.title} style={{ width: 50 }} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={2} style={[tokens.typography.label, { color: tokens.colors.text }]}>
                 {item.title}
@@ -468,21 +598,42 @@ function Recent({
                   {compactAuthor(item.author)}
                 </Text>
               )}
-              <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginTop: 8 }]}>
-                阅读至 {item.currentChapterTitle || '章节'} · {Math.round(item.progress * 100)}%
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                <Text
+                  numberOfLines={1}
+                  style={[tokens.typography.caption, { color: tokens.colors.mutedText, flex: 1 }]}
+                >
+                  {item.currentChapterTitle || '章节'}
+                </Text>
+                <Text
+                  style={[tokens.typography.caption, { color: tokens.colors.accentText, textAlign: 'right' }]}
+                >
+                  {Math.round(item.progress * 100)}%
+                </Text>
+              </View>
+              <View style={{ marginTop: 6 }}>
+                <ProgressBar value={item.progress} height={3} color={tokens.colors.accent} />
+              </View>
             </View>
           </PressableScale>
-          <IconButton
-            name="ellipsis-horizontal"
-            label={'管理 ' + item.title + ' 的阅读记录'}
-            onPress={() =>
-              Alert.alert(item.title, '阅读记录', [
-                { text: '删除阅读记录', style: 'destructive', onPress: () => clearHistory(item.id) },
-                { text: '取消', style: 'cancel' },
-              ])
-            }
-          />
+          <View style={{ marginRight: -12 }}>
+            <ActionMenu
+              title={item.title}
+              label={'管理 ' + item.title + ' 的阅读记录'}
+              actions={[
+                {
+                  title: '删除阅读记录',
+                  icon: 'trash-outline',
+                  danger: true,
+                  run: () =>
+                    Alert.alert('删除阅读记录', item.title, [
+                      { text: '取消', style: 'cancel' },
+                      { text: '删除', style: 'destructive', onPress: () => clearHistory(item.id) },
+                    ]),
+                },
+              ]}
+            />
+          </View>
         </View>
       )}
       ListEmptyComponent={

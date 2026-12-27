@@ -11,6 +11,7 @@ export function IconButton({
   style,
   color,
   dark = false,
+  size = 22,
   disabled,
 }: {
   name: keyof typeof Ionicons.glyphMap;
@@ -19,6 +20,7 @@ export function IconButton({
   style?: StyleProp<ViewStyle>;
   color?: string;
   dark?: boolean;
+  size?: number;
   disabled?: boolean;
 }) {
   const { tokens } = useTheme();
@@ -29,7 +31,6 @@ export function IconButton({
       hitSlop={6}
       disabled={disabled}
       accessibilityState={{ disabled: Boolean(disabled) }}
-      android_ripple={{ color: `${tokens.colors.primary}30`, borderless: true }}
       style={[
         { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
         style,
@@ -38,7 +39,7 @@ export function IconButton({
     >
       <Ionicons
         name={name}
-        size={22}
+        size={size}
         color={color ?? (dark ? readerAppearance.dark.text : tokens.colors.text)}
       />
     </PressableScale>

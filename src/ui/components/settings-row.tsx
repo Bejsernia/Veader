@@ -1,7 +1,7 @@
 import { PressableScale } from './pressable-scale';
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { StyleProp, Text, TextStyle, View, ViewStyle } from 'react-native';
+import { StyleProp, Text, TextStyle, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { useTheme } from '../theme';
 
 type Props = {
@@ -17,15 +17,17 @@ type Props = {
 
 export function SettingsRow({ icon, title, description, value, control, onPress, style, titleStyle }: Props) {
   const { tokens } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const stackValue = !!value && Math.min(width, 520) / fontScale < 260;
   const content = (
     <View
       style={[
         {
-          minHeight: 56,
+          minHeight: description ? 76 : 56,
           flexDirection: 'row',
           alignItems: 'center',
           gap: tokens.spacing.md,
-          paddingVertical: tokens.spacing.sm,
+          paddingVertical: description || stackValue ? 12 : 4,
         },
         style,
       ]}
@@ -45,10 +47,7 @@ export function SettingsRow({ icon, title, description, value, control, onPress,
         </View>
       ) : null}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text
-          numberOfLines={2}
-          style={[{ color: tokens.colors.text, ...tokens.typography.body }, titleStyle]}
-        >
+        <Text numberOfLines={2} style={[{ color: tokens.colors.text, ...tokens.typography.row }, titleStyle]}>
           {title}
         </Text>
         {description ? (
@@ -59,8 +58,13 @@ export function SettingsRow({ icon, title, description, value, control, onPress,
             {description}
           </Text>
         ) : null}
+        {stackValue && (
+          <Text style={{ color: tokens.colors.mutedText, ...tokens.typography.supporting, marginTop: 2 }}>
+            {value}
+          </Text>
+        )}
       </View>
-      {value ? (
+      {value && !stackValue ? (
         <Text
           numberOfLines={2}
           ellipsizeMode="tail"
@@ -68,6 +72,8 @@ export function SettingsRow({ icon, title, description, value, control, onPress,
             maxWidth: '35%',
             color: tokens.colors.mutedText,
             ...tokens.typography.supporting,
+            fontSize: 14,
+            lineHeight: 20,
             textAlign: 'right',
           }}
         >
@@ -75,7 +81,14 @@ export function SettingsRow({ icon, title, description, value, control, onPress,
         </Text>
       ) : null}
       {control ??
-        (onPress ? <Ionicons name="chevron-forward" size={18} color={tokens.colors.mutedText} /> : null)}
+        (onPress ? (
+          <Ionicons
+            name="chevron-forward"
+            size={16}
+            style={{ opacity: 0.72, marginLeft: -6 }}
+            color={tokens.colors.mutedText}
+          />
+        ) : null)}
     </View>
   );
   return onPress ? (

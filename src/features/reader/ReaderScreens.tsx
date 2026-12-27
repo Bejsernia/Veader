@@ -34,11 +34,10 @@ import { orderedChapters } from '../../reader/chapter-navigation';
 import { chapterPrefetcher, type PrefetchEdge } from '../../reader/chapter-prefetcher';
 import { PageLoader } from '../../reader/page-loader';
 import { ReaderController } from '../../reader/reader-controller';
-import { BottomSheet } from '../../ui/components/bottom-sheet';
+import { FloatingPanel, PanelHeader } from '../../ui/components/floating-panel';
 import { Button } from '../../ui/components/button';
 import { ChapterRow } from '../../ui/components/chapter-row';
 
-import { ScreenHeader } from '../../ui/components/screen-header';
 import { useScreenStyles } from '../../ui/screen-styles';
 import { readerAppearance, useTheme, typography } from '../../ui/theme';
 import { IconButton } from '../../ui/components/icon-button';
@@ -196,11 +195,20 @@ export function DocumentReader({
   }, []);
   useEffect(() => {
     if (!comic) return;
-    const sheetOpen = chapterDirectory || settings;
+    const sheetOpen = chapterDirectory || settings || menu;
     const background = sheetOpen ? tokens.colors.surface : readerAppearance[dark ? 'dark' : 'light'].canvas;
     setNavigationBarAppearance(background, sheetOpen ? !appIsDark : !dark);
     return () => setNavigationBarAppearance(tokens.colors.background, !appIsDark);
-  }, [appIsDark, chapterDirectory, comic, dark, settings, tokens.colors.background, tokens.colors.surface]);
+  }, [
+    appIsDark,
+    chapterDirectory,
+    comic,
+    dark,
+    settings,
+    menu,
+    tokens.colors.background,
+    tokens.colors.surface,
+  ]);
   useEffect(() => {
     let foreground = AppState.currentState === 'active';
     const heartbeat = setInterval(() => {
@@ -800,19 +808,18 @@ export function DocumentReader({
           }}
         />
       </View>
-      {menu && (
-        <ReaderMenu
-          comic={comic}
-          currentPage={currentPage}
-          readingDirection={readingDirection}
-          notch={notch}
-          sliderDraggingRef={sliderDraggingRef}
-          back={back}
-          openDirectory={() => (chapters.length ? setChapterDirectory(true) : void back())}
-          openSettings={() => setSettings(true)}
-          onSeek={(page) => goTo(page, false)}
-        />
-      )}
+      <ReaderMenu
+        visible={menu}
+        comic={comic}
+        currentPage={currentPage}
+        readingDirection={readingDirection}
+        notch={notch}
+        sliderDraggingRef={sliderDraggingRef}
+        back={back}
+        openDirectory={() => (chapters.length ? setChapterDirectory(true) : void back())}
+        openSettings={() => setSettings(true)}
+        onSeek={(page) => goTo(page, false)}
+      />
       <ChapterDirectorySheet
         visible={chapterDirectory}
         book={book}
@@ -828,52 +835,60 @@ export function DocumentReader({
           }
         }}
       />
-      <BottomSheet visible={settings} onClose={() => setSettings(false)} maxHeight="90%">
+      <FloatingPanel
+        style={{ backgroundColor: tokens.colors.background }}
+        visible={settings}
+        onClose={() => setSettings(false)}
+        maxHeight="90%"
+      >
         <ScrollView
+          showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           style={{ flexShrink: 1 }}
           contentContainerStyle={{ paddingBottom: 16 }}
         >
-          <ScreenHeader
+          <PanelHeader
             title="详细阅读设置"
             trailing={<IconButton name="close" label="关闭阅读设置" onPress={() => setSettings(false)} />}
           />
           <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginBottom: 16 }]}>
             {Object.keys(bookOverrides).length ? '本书使用单独设置' : '本书使用全局默认设置'}
           </Text>
-          {Object.keys(bookOverrides).length > 0 && (
-            <Button
-              variant="secondary"
-              label="恢复全局默认"
-              onPress={() => {
-                void resetBookPreferences().catch((reason) => Alert.alert('无法恢复设置', String(reason)));
-              }}
-              style={{ marginBottom: 16 }}
-            />
-          )}
-          {onSetCover && (
-            <Button
-              variant="secondary"
-              label={'将当前第 ' + (currentPage + 1) + ' 页设为作品封面'}
-              icon="image-outline"
-              style={{ marginBottom: 16 }}
-              onPress={() => {
-                pageLoaderRef.current
-                  ?.load(currentPage)
-                  .then((result) => {
-                    onSetCover(result.uri);
-                    setSettings(false);
-                  })
-                  .catch(console.warn);
-              }}
-            />
-          )}
+          <View style={{ flexDirection: width > height ? 'row' : 'column', gap: 12 }}>
+            {Object.keys(bookOverrides).length > 0 && (
+              <Button
+                variant="secondary"
+                label="恢复全局默认"
+                onPress={() => {
+                  void resetBookPreferences().catch((reason) => Alert.alert('无法恢复设置', String(reason)));
+                }}
+                style={width > height ? { flex: 1 } : undefined}
+              />
+            )}
+            {onSetCover && (
+              <Button
+                variant="secondary"
+                label={'将当前第 ' + (currentPage + 1) + ' 页设为作品封面'}
+                icon="image-outline"
+                style={width > height ? { flex: 1 } : undefined}
+                onPress={() => {
+                  pageLoaderRef.current
+                    ?.load(currentPage)
+                    .then((result) => {
+                      onSetCover(result.uri);
+                      setSettings(false);
+                    })
+                    .catch(console.warn);
+                }}
+              />
+            )}
+          </View>
           <ReaderSettingsFields
             value={{ readingDirection, smooth, pageMode, doubleOrder, crop, tapZones, dark, notch, volume }}
             onChange={updatePreferences}
           />
         </ScrollView>
-      </BottomSheet>
+      </FloatingPanel>
     </View>
   );
 }
@@ -891,18 +906,27 @@ function ChapterDirectorySheet({
   onClose: () => void;
   onSelectChapter?: (chapter: StoredChapter) => void;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const rowHeight = Math.max(68, Math.ceil(62 * fontScale + 18));
+  const currentIndex = Math.max(
+    0,
+    chapters.findIndex((chapter) => chapter.id === book.id),
+  );
   return (
-    <BottomSheet visible={visible} onClose={onClose} maxHeight="86%">
-      <ScreenHeader
+    <FloatingPanel visible={visible} onClose={onClose} maxHeight="86%">
+      <PanelHeader
         title="章节目录"
         trailing={<IconButton name="close" label="关闭章节目录" onPress={onClose} />}
       />
       <FlatList
         data={chapters}
+        initialScrollIndex={Math.max(0, currentIndex - 2)}
+        getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
         keyExtractor={(item) => String(item.id)}
         style={{ flexShrink: 1 }}
         renderItem={({ item }) => (
           <ChapterRow
+            rowHeight={rowHeight}
             number={item.chapterNumber}
             title={item.chapterTitle}
             meta={item.format.toUpperCase()}
@@ -915,7 +939,7 @@ function ChapterDirectorySheet({
           />
         )}
       />
-    </BottomSheet>
+    </FloatingPanel>
   );
 }
 

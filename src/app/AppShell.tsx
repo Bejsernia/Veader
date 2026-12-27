@@ -1,6 +1,8 @@
+import { useTabLayout } from '../ui/tab-layout';
+import { PageTransition } from '../ui/components/motion-views';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, StatusBar, Text, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AppScreen as Screen, AppTab as Tab } from './navigation';
 import { appTabs } from './navigation';
 import type { LibrarySeries, ReadingStatsSummary, StoredBook, StoredChapter } from '../domain/models';
@@ -42,7 +44,10 @@ export type ReaderFeatureProps = {
 
 export type FeatureComponents = {
   Library: React.ComponentType<LibraryFeatureProps>;
-  Categories: React.ComponentType<{ series: LibrarySeries[]; openSeries: (series: LibrarySeries) => void | Promise<void> }>;
+  Categories: React.ComponentType<{
+    series: LibrarySeries[];
+    openSeries: (series: LibrarySeries) => void | Promise<void>;
+  }>;
   Recent: React.ComponentType<RecentFeatureProps>;
   Me: React.ComponentType<{ navigate: (screen: Screen) => void }>;
   SeriesDetail: React.ComponentType<{
@@ -64,9 +69,19 @@ export type FeatureComponents = {
 
 export function AppShell({ features }: { features: FeatureComponents }) {
   const { isDark, tokens } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { railWidth, bottomSpace } = useTabLayout();
   const [tab, setTab] = useState<Tab>('library');
   const [screen, setScreen] = useState<Screen>('main');
+  const previousScreen = useRef(screen);
+  const transition =
+    previousScreen.current === 'document' || (screen === 'main' && previousScreen.current !== 'main')
+      ? 'back'
+      : screen === 'main'
+        ? 'tab'
+        : 'enter';
+  useEffect(() => {
+    previousScreen.current = screen;
+  }, [screen]);
   const [selectedStored, setSelectedStored] = useState<StoredBook>();
   const [readerInitialPosition, setReaderInitialPosition] = useState<'start' | 'end'>();
   const [importing, setImporting] = useState(false);
@@ -77,14 +92,21 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const [statsSummary, setStatsSummary] = useState<ReadingStatsSummary>();
   const sourceRelease = useRef<(() => void) | undefined>();
   const openingGeneration = useRef(0);
-  useEffect(() => () => { openingGeneration.current += 1; sourceRelease.current?.(); }, []);
+  useEffect(
+    () => () => {
+      openingGeneration.current += 1;
+      sourceRelease.current?.();
+    },
+    [],
+  );
 
   useEffect(() => {
     if (screen !== 'document') return;
     // The shell survives chapter switches, so only leaving the reader clears
     // adjacent sessions. A chapter component unmount must preserve handoff.
     return () => {
-      sourceRelease.current?.(); sourceRelease.current = undefined;
+      sourceRelease.current?.();
+      sourceRelease.current = undefined;
       void chapterPrefetcher.clear().catch(console.warn);
     };
   }, [screen]);
@@ -96,7 +118,9 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const refreshBooks = async (refreshMetadata = false) => {
     setSeries(await libraryRepository.listSeries(refreshMetadata ? { refreshMetadata: true } : undefined));
   };
-  const refreshStats = async () => { setStatsSummary(await statsRepository.getSummary('7d')); };
+  const refreshStats = async () => {
+    setStatsSummary(await statsRepository.getSummary('7d'));
+  };
 
   useEffect(() => {
     let active = true;
@@ -119,7 +143,9 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       }
     };
     void bootstrap();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   const goBack = () => {
@@ -127,17 +153,20 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     const currentScreen = screen;
     setScreen(currentScreen === 'document' ? 'seriesDetail' : 'main');
     if (currentScreen === 'document') {
-      void libraryRepository.listSeries().then(updated => {
-        setSeries(updated);
-        if (selectedSeries) {
-          const next = updated.find(item => item.id === selectedSeries.id);
-          if (next) {
-            setSelectedSeries(next);
-            void libraryRepository.listChapters(next.id).then(setSeriesChapters);
+      void libraryRepository
+        .listSeries()
+        .then((updated) => {
+          setSeries(updated);
+          if (selectedSeries) {
+            const next = updated.find((item) => item.id === selectedSeries.id);
+            if (next) {
+              setSelectedSeries(next);
+              void libraryRepository.listChapters(next.id).then(setSeriesChapters);
+            }
           }
-        }
-        void refreshStats().catch(console.warn);
-      }).catch(console.warn);
+          void refreshStats().catch(console.warn);
+        })
+        .catch(console.warn);
     }
   };
 
@@ -169,7 +198,11 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     setScreen('seriesDetail');
   };
 
-  const openChapter = async (chapter: StoredChapter, owner: LibrarySeries | undefined = selectedSeries, position?: 'start' | 'end') => {
+  const openChapter = async (
+    chapter: StoredChapter,
+    owner: LibrarySeries | undefined = selectedSeries,
+    position?: 'start' | 'end',
+  ) => {
     const generation = ++openingGeneration.current;
     setImporting(true);
     try {
@@ -181,7 +214,10 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       if (generation !== openingGeneration.current) return;
       if (!latest) throw new Error('章节已不存在，请刷新作品');
       const acquired = await libraryRepository.acquireChapterLocal(latest);
-      if (generation !== openingGeneration.current) { acquired.release(); return; }
+      if (generation !== openingGeneration.current) {
+        acquired.release();
+        return;
+      }
       sourceRelease.current?.();
       sourceRelease.current = acquired.release;
       const localChapter = acquired.chapter;
@@ -199,7 +235,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
 
   const continueSeries = async (value: LibrarySeries) => {
     const chapters = await libraryRepository.listChapters(value.id);
-    const target = chapters.find(chapter => chapter.id === value.currentChapterId) || chapters[0];
+    const target = chapters.find((chapter) => chapter.id === value.currentChapterId) || chapters[0];
     if (target) {
       setSelectedSeries(value);
       setSeriesChapters(chapters);
@@ -210,61 +246,153 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const refreshSelectedSeries = async () => {
     await refreshBooks(true);
     if (!selectedSeries) return;
-    const updated = (await libraryRepository.listSeries()).find(item => item.id === selectedSeries.id);
-    if (updated) { setSelectedSeries(updated); setSeriesChapters(await libraryRepository.listChapters(updated.id)); }
+    const updated = (await libraryRepository.listSeries()).find((item) => item.id === selectedSeries.id);
+    if (updated) {
+      setSelectedSeries(updated);
+      setSeriesChapters(await libraryRepository.listChapters(updated.id));
+    }
   };
-  const { Library, Categories, Recent, Me, SeriesDetail, DocumentReader, Sources, CacheSettings, SettingsPage, ReadingStats, ReaderSettings } = features;
+  const {
+    Library,
+    Categories,
+    Recent,
+    Me,
+    SeriesDetail,
+    DocumentReader,
+    Sources,
+    CacheSettings,
+    SettingsPage,
+    ReadingStats,
+    ReaderSettings,
+  } = features;
   if (screen === 'document' && selectedStored) {
-    return <DocumentReader
-      key={selectedStored.id}
-      book={selectedStored}
-      chapters={seriesChapters}
-      initialPosition={readerInitialPosition}
-      onSelectChapter={(chapter, position) => openChapter(chapter, selectedSeries, position)}
-      back={goBack}
-      onProgress={(progress, location) => {
-        if (!('seriesId' in selectedStored)) return;
-        return progressRepository.saveProgress({ chapter: selectedStored as StoredChapter, progress, location });
-      }}
-      onSetCover={uri => {
-        if (selectedSeries) void libraryRepository.setSeriesCover(selectedSeries.id, uri).then(() => refreshBooks()).catch(console.warn);
-      }}
-    />;
+    return (
+      <DocumentReader
+        key={selectedStored.id}
+        book={selectedStored}
+        chapters={seriesChapters}
+        initialPosition={readerInitialPosition}
+        onSelectChapter={(chapter, position) => openChapter(chapter, selectedSeries, position)}
+        back={goBack}
+        onProgress={(progress, location) => {
+          if (!('seriesId' in selectedStored)) return;
+          return progressRepository.saveProgress({
+            chapter: selectedStored as StoredChapter,
+            progress,
+            location,
+          });
+        }}
+        onSetCover={(uri) => {
+          if (selectedSeries)
+            void libraryRepository
+              .setSeriesCover(selectedSeries.id, uri)
+              .then(() => refreshBooks())
+              .catch(console.warn);
+        }}
+      />
+    );
   }
+  const page = (children: React.ReactNode) => (
+    <PageTransition key={screen} kind={transition}>
+      {children}
+    </PageTransition>
+  );
   if (screen === 'seriesDetail' && selectedSeries) {
-    return <SeriesDetail
-      series={selectedSeries}
-      chapters={seriesChapters}
-      back={goBack}
-      openChapter={openChapter}
-      continueReading={() => continueSeries(selectedSeries)}
-      onSeriesChanged={refreshSelectedSeries}
-      uploadCover={() => libraryRepository.chooseSeriesCover(selectedSeries.id).then(async () => {
-        await refreshBooks();
-        const updated = (await libraryRepository.listSeries()).find(item => item.id === selectedSeries.id);
-        if (updated) setSelectedSeries(updated);
-      }).catch(console.warn)}
-    />;
+    return page(
+      <SeriesDetail
+        series={selectedSeries}
+        chapters={seriesChapters}
+        back={goBack}
+        openChapter={openChapter}
+        continueReading={() => continueSeries(selectedSeries)}
+        onSeriesChanged={refreshSelectedSeries}
+        uploadCover={() =>
+          libraryRepository
+            .chooseSeriesCover(selectedSeries.id)
+            .then(async () => {
+              await refreshBooks();
+              const updated = (await libraryRepository.listSeries()).find(
+                (item) => item.id === selectedSeries.id,
+              );
+              if (updated) setSelectedSeries(updated);
+            })
+            .catch(console.warn)
+        }
+      />,
+    );
   }
-  if (screen === 'sources') return <Sources back={goBack} onBooksChanged={() => { void refreshBooks(true); }} />;
-  if (screen === 'cache') return <CacheSettings back={goBack} />;
-  if (screen === 'about') return <SettingsPage screen={screen} back={goBack} />;
-  if (screen === 'readingStats') return <ReadingStats back={goBack} />;
-  if (screen === 'readerSettings') return <ReaderSettings back={goBack} />;
+  if (screen === 'sources')
+    return page(
+      <Sources
+        back={goBack}
+        onBooksChanged={() => {
+          void refreshBooks(true);
+        }}
+      />,
+    );
+  if (screen === 'cache') return page(<CacheSettings back={goBack} />);
+  if (screen === 'about' || screen === 'appearance')
+    return page(<SettingsPage screen={screen} back={goBack} />);
+  if (screen === 'readingStats') return page(<ReadingStats back={goBack} />);
+  if (screen === 'readerSettings') return page(<ReaderSettings back={goBack} />);
 
-  const content = !libraryReady
-    ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}><ActivityIndicator size="large" color={tokens.colors.primary} /><Text style={{ color: tokens.colors.mutedText }}>正在加载漫画库…</Text></View>
-    : tab === 'library'
-      ? <Library series={series} importing={importing} refreshLibraries={refreshLibraries} openSeries={openSeries} continueSeries={continueSeries} openSources={() => setScreen('sources')} />
-      : tab === 'categories'
-        ? <Categories series={series} openSeries={openSeries} />
-      : tab === 'recent'
-        ? <Recent series={series} openSeries={openSeries} clearHistory={id => progressRepository.clearHistory(id).then(() => refreshBooks()).catch(console.warn)} statsSummary={statsSummary} openStats={() => setScreen('readingStats')} />
-        : <Me navigate={setScreen} />;
+  const content = !libraryReady ? (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+      <ActivityIndicator size="large" color={tokens.colors.primary} />
+      <Text style={{ color: tokens.colors.mutedText }}>正在加载漫画库…</Text>
+    </View>
+  ) : tab === 'library' ? (
+    <Library
+      series={series}
+      importing={importing}
+      refreshLibraries={refreshLibraries}
+      openSeries={openSeries}
+      continueSeries={continueSeries}
+      openSources={() => setScreen('sources')}
+    />
+  ) : tab === 'categories' ? (
+    <Categories series={series} openSeries={openSeries} />
+  ) : tab === 'recent' ? (
+    <Recent
+      series={series}
+      openSeries={openSeries}
+      clearHistory={(id) =>
+        progressRepository
+          .clearHistory(id)
+          .then(() => refreshBooks())
+          .catch(console.warn)
+      }
+      statsSummary={statsSummary}
+      openStats={() => setScreen('readingStats')}
+    />
+  ) : (
+    <Me navigate={setScreen} />
+  );
 
-  return <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: tokens.colors.background }}>
-    <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={tokens.colors.background} />
-    <View style={{ flex: 1, paddingBottom: 74 + insets.bottom }}>{content}</View>
-    <BottomTabBar tabs={appTabs.map(item => ({ key: item.key, label: item.label, icon: item.icon }))} value={tab} onChange={key => setTab(key as Tab)} />
-  </SafeAreaView>;
+  return (
+    <SafeAreaView
+      edges={['top', 'left', 'right']}
+      style={{ flex: 1, backgroundColor: tokens.colors.background }}
+    >
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={tokens.colors.background}
+      />
+      <View style={{ flex: 1, paddingBottom: bottomSpace, paddingLeft: railWidth }}>
+        <PageTransition key={tab} kind={transition}>
+          {content}
+        </PageTransition>
+      </View>
+      <BottomTabBar
+        tabs={appTabs.map((item) => ({
+          key: item.key,
+          label: item.label,
+          icon: item.icon,
+          activeIcon: item.icon.replace(/-outline$/, '') as typeof item.icon,
+        }))}
+        value={tab}
+        onChange={(key) => setTab(key as Tab)}
+      />
+    </SafeAreaView>
+  );
 }

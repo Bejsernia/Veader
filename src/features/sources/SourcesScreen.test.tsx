@@ -1,3 +1,4 @@
+import { sourceLocation } from './SourcesScreen';
 import React from 'react';
 import { fireEvent, render } from '@testing-library/react-native';
 import { SwipeableSourceRow } from './SourcesScreen';
@@ -38,4 +39,15 @@ it('keeps the source switch outside touch-blocking content and preserves row act
   expect(rename).toHaveBeenCalledTimes(1);
   fireEvent.press(screen.getByLabelText('删除漫画源 漫画'));
   expect(remove).toHaveBeenCalledTimes(1);
+});
+
+it('presents a readable folder without exposing credentials or malformed escape sequences', () => {
+  expect(
+    sourceLocation({
+      type: 'local',
+      endpoint: 'content://com.android.externalstorage.documents/tree/primary%3ABooks%2F%E6%BC%AB%E7%94%BB',
+    }),
+  ).toBe('Books/漫画');
+  expect(sourceLocation({ type: 'local', endpoint: 'content://files/tree/%E1' })).toBe('已授权文件夹');
+  expect(sourceLocation({ type: 'ftp', endpoint: 'ftp://user:pass@host/books' })).toBe('host/books');
 });

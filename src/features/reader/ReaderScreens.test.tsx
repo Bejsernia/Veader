@@ -1,6 +1,8 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert, AppState, FlatList } from 'react-native';
+import NativeSlider from '@react-native-community/slider';
+import { ReaderMenu } from './ReaderMenu';
 import { DocumentReader } from './ReaderScreens';
 import { contentLoader } from '../../content/content-loader';
 import { readerSettingsRepository } from '../../data/reader-settings-repository';
@@ -23,7 +25,10 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
-jest.mock('../../ui/components/bottom-sheet', () => ({ BottomSheet: () => null }));
+jest.mock('../../ui/components/floating-panel', () => ({
+  ...jest.requireActual('../../ui/components/floating-panel'),
+  FloatingPanel: () => null,
+}));
 jest.mock('../../content', () => ({ cropPageImage: async (uri: string) => uri }));
 jest.mock('../../content/content-loader', () => ({
   contentLoader: { open: jest.fn() },
@@ -213,13 +218,11 @@ it.each(
 )(
   'turns exactly one $readingDirection spread without native callbacks (smooth=$smooth)',
   async ({ readingDirection, smooth }) => {
-    jest
-      .mocked(readerSettingsRepository.loadGlobal)
-      .mockResolvedValue({
-        smooth,
-        readingDirection: readingDirection as 'ltr' | 'rtl' | 'vertical',
-        pageMode: 'double',
-      });
+    jest.mocked(readerSettingsRepository.loadGlobal).mockResolvedValue({
+      smooth,
+      readingDirection: readingDirection as 'ltr' | 'rtl' | 'vertical',
+      pageMode: 'double',
+    });
     const onProgress = jest.fn(async () => undefined);
     const screen = render(<DocumentReader book={book} onProgress={onProgress} back={jest.fn()} />);
     await waitFor(() => expect(onProgress).toHaveBeenCalled());
@@ -280,5 +283,38 @@ it.each(['ltr', 'rtl', 'vertical'] as const)(
     await waitFor(() => expect(onSelectChapter).toHaveBeenCalledTimes(1));
     expect(onSelectChapter).toHaveBeenCalledWith(chapters[1], 'start');
     screen.unmount();
+  },
+);
+
+it.each(['ltr', 'rtl', 'vertical'] as const)(
+  'previews %s progress without seeking until release',
+  (direction) => {
+    const seek = jest.fn();
+    const dragging = { current: false };
+    const screen = render(
+      <ReaderMenu
+        visible
+        comic={{ pages: Array(11), title: 'Test' } as any}
+        currentPage={2}
+        readingDirection={direction}
+        notch={false}
+        sliderDraggingRef={dragging}
+        back={jest.fn()}
+        openDirectory={jest.fn()}
+        openSettings={jest.fn()}
+        onSeek={seek}
+      />,
+    );
+    const slider = screen.UNSAFE_getByType(NativeSlider);
+    expect(slider.props.inverted).toBe(direction === 'rtl');
+    fireEvent(slider, 'slidingStart', 2);
+    fireEvent(slider, 'valueChange', 7);
+    expect(screen.getByLabelText('第 8 页，共 11 页')).toBeTruthy();
+    expect(seek).not.toHaveBeenCalled();
+    fireEvent(slider, 'slidingComplete', 10);
+    fireEvent(slider, 'valueChange', 10);
+    expect(dragging.current).toBe(false);
+    expect(seek).toHaveBeenCalledTimes(1);
+    expect(seek).toHaveBeenCalledWith(10);
   },
 );

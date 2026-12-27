@@ -1,6 +1,8 @@
+import { defaultPalette, isPalette, Palette } from './palettes';
 import * as FileSystem from 'expo-file-system';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
+
 export type ReaderPreferences = {
   readingDirection?: 'ltr' | 'rtl' | 'vertical';
   tapZones?: boolean;
@@ -12,7 +14,12 @@ export type ReaderPreferences = {
   pageMode?: 'single' | 'double';
   doubleOrder?: 'natural' | 'reverse';
 };
-type Preferences = { themeMode?: ThemeMode; reader?: ReaderPreferences };
+type Preferences = {
+  palette?: Palette;
+  accentMode?: string;
+  themeMode?: ThemeMode;
+  reader?: ReaderPreferences;
+};
 
 const preferencesUri = () => `${FileSystem.documentDirectory}veader-preferences.json`;
 
@@ -26,26 +33,34 @@ async function readPreferences(): Promise<Preferences> {
   }
 }
 
-async function writePreferences(value: Preferences) {
-  await FileSystem.writeAsStringAsync(preferencesUri(), JSON.stringify(value));
+// Serialize the entire read-modify-write cycle, including reader changes.
+let pending = Promise.resolve();
+function updatePreferences(patch: Preferences) {
+  const task = pending.then(async () => {
+    const previous = await readPreferences();
+    const next = { ...previous, ...patch };
+    if (patch.reader) next.reader = { ...previous.reader, ...patch.reader };
+    await FileSystem.writeAsStringAsync(preferencesUri(), JSON.stringify(next));
+  });
+  pending = task.catch(() => undefined);
+  return task;
 }
 
-export async function loadThemeMode(): Promise<ThemeMode> {
-  const preferences = await readPreferences();
-  return preferences.themeMode ?? 'dark';
+export async function loadAppearance() {
+  await pending;
+  const { themeMode, palette, accentMode } = await readPreferences();
+  return {
+    mode: themeMode ?? 'dark',
+    palette: isPalette(palette) ? palette : accentMode === 'orange' ? ('orange' as const) : defaultPalette,
+  };
 }
 
-export async function saveThemeMode(themeMode: ThemeMode) {
-  const preferences = await readPreferences();
-  await writePreferences({ ...preferences, themeMode });
-}
+export const saveThemeMode = (themeMode: ThemeMode) => updatePreferences({ themeMode });
+export const savePalette = (palette: Palette) => updatePreferences({ palette });
 
 export async function loadReaderPreferences(): Promise<ReaderPreferences> {
-  const preferences = await readPreferences();
-  return preferences.reader ?? {};
+  await pending;
+  return (await readPreferences()).reader ?? {};
 }
 
-export async function saveReaderPreferences(reader: ReaderPreferences) {
-  const preferences = await readPreferences();
-  await writePreferences({ ...preferences, reader: { ...preferences.reader, ...reader } });
-}
+export const saveReaderPreferences = (reader: ReaderPreferences) => updatePreferences({ reader });

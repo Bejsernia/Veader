@@ -1,0 +1,36 @@
+import {
+  loadAppearance,
+  loadReaderPreferences,
+  saveThemeMode,
+  savePalette,
+  saveReaderPreferences,
+} from './preferences';
+let mockStored = '{"reader":{"volume":true},"themeMode":"light"}';
+jest.mock('expo-file-system', () => ({
+  documentDirectory: 'file:///test/',
+  getInfoAsync: async () => ({ exists: true }),
+  readAsStringAsync: async () => mockStored,
+  writeAsStringAsync: async (_: string, content: string) => {
+    await Promise.resolve();
+    mockStored = content;
+  },
+}));
+it('upgrades old preferences and merges overlapping appearance and reader writes', async () => {
+  expect(await loadAppearance()).toEqual({ mode: 'light', palette: 'green' });
+  await Promise.all([
+    savePalette('green'),
+    saveReaderPreferences({ crop: true }),
+    saveThemeMode('dark'),
+    savePalette('orange'),
+    savePalette('slate'),
+  ]);
+  expect(await loadAppearance()).toEqual({ mode: 'dark', palette: 'slate' });
+  expect(await loadReaderPreferences()).toEqual({ crop: true, volume: true });
+});
+
+it('preserves the explicit legacy orange choice and falls back for invalid palettes', async () => {
+  mockStored = '{"accentMode":"orange"}';
+  expect((await loadAppearance()).palette).toBe('orange');
+  mockStored = '{"palette":"constructor"}';
+  expect((await loadAppearance()).palette).toBe('green');
+});

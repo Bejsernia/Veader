@@ -6,7 +6,7 @@ import { IconButton } from './icon-button';
 import { ThemeProvider } from '../theme';
 
 jest.mock('../../preferences', () => ({
-  loadThemeMode: jest.fn(async () => 'dark'),
+  loadAppearance: jest.fn(async () => ({ mode: 'dark', palette: 'green' })),
   saveThemeMode: jest.fn(async () => undefined),
 }));
 

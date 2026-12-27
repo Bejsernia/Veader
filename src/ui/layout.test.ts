@@ -1,4 +1,4 @@
-import { contentMaxWidth, getGridLayout, isCompactWidth } from './layout';
+import { navigationHeight, contentMaxWidth, getGridLayout, isCompactWidth } from './layout';
 
 describe('responsive UI layout', () => {
   test.each([
@@ -26,4 +26,9 @@ it('caps wide covers and reduces density for large text', () => {
   expect(getGridLayout(390, 2).columns).toBe(1);
   expect(getGridLayout(390, 1.3).columns).toBe(2);
   expect(getGridLayout(1400).cardWidth).toBe(getGridLayout(1100).cardWidth);
+});
+
+it('reserves room for enlarged tab labels without reducing the touch area', () => {
+  expect(navigationHeight(1)).toBe(74);
+  expect(navigationHeight(2)).toBeGreaterThanOrEqual(navigationHeight(1) + 18);
 });

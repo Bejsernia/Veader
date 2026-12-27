@@ -8,13 +8,11 @@ function createScreenStyles(tokens: ThemeTokens) {
     page: { padding: 16, paddingBottom: 28 },
     meta: { ...tokens.typography.caption, color: tokens.colors.mutedText },
     sectionTitle: { ...tokens.typography.sectionTitle, color: tokens.colors.text },
-    rowTitle: { ...tokens.typography.label, color: tokens.colors.text, marginBottom: 5 },
-    detailPage: { padding: 16 },
+    rowTitle: { ...tokens.typography.row, color: tokens.colors.text, marginBottom: 4 },
     detailTop: { flexDirection: 'row', justifyContent: 'space-between' },
-    hero: { flexDirection: 'row', gap: 20, marginTop: 12 },
     readerTop: {
       position: 'absolute',
-      top: 0,
+      top: 10,
       left: 0,
       right: 0,
       paddingHorizontal: 16,
@@ -53,7 +51,7 @@ function createScreenStyles(tokens: ThemeTokens) {
       gap: tokens.spacing.md,
       backgroundColor: tokens.colors.surface,
       padding: tokens.spacing.lg,
-      borderRadius: tokens.radius.md,
+      borderRadius: tokens.radius.group,
       marginBottom: 12,
     },
     sourceIcon: {
@@ -91,7 +89,7 @@ function createScreenStyles(tokens: ThemeTokens) {
       paddingBottom: 16,
     },
     epubCounter: {
-      ...tokens.typography.bookTitle,
+      ...tokens.typography.row,
       flex: 1,
       minWidth: 0,
       color: readerAppearance.dark.text,
@@ -99,13 +97,6 @@ function createScreenStyles(tokens: ThemeTokens) {
       textAlign: 'center',
     },
     readerOverlay: { zIndex: 20, elevation: 20 },
-    chapterLabel: {
-      color: readerAppearance.dark.muted,
-      ...tokens.typography.caption,
-      textAlign: 'center',
-      marginBottom: 4,
-    },
-    readerSlider: { width: '100%', height: 48 },
     quickActions: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -117,7 +108,7 @@ function createScreenStyles(tokens: ThemeTokens) {
     sourceSwipe: {
       position: 'relative',
       overflow: 'hidden',
-      borderRadius: tokens.radius.md,
+      borderRadius: tokens.radius.group,
       marginBottom: 12,
     },
     sourceDelete: {
@@ -132,21 +123,21 @@ function createScreenStyles(tokens: ThemeTokens) {
       gap: 3,
     },
     sourceDeleteText: { color: tokens.colors.onPrimary, ...tokens.typography.caption, fontWeight: '600' },
-    readerMenuSurface: { marginHorizontal: 0, borderRadius: 0, overflow: 'hidden' },
+    readerMenuSurface: { marginHorizontal: 12, borderRadius: tokens.radius.xl, overflow: 'hidden' },
     tagList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
     categoryCardTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     statsPanel: {
       backgroundColor: tokens.colors.surface,
-      borderRadius: tokens.radius.md,
+      borderRadius: tokens.radius.group,
       padding: 16,
-      marginTop: tokens.spacing.lg,
+      marginTop: 24,
       gap: tokens.spacing.md,
     },
   });
   const categoryStyles = StyleSheet.create({
     customCategoryCard: {
       backgroundColor: tokens.colors.surface,
-      borderRadius: tokens.radius.md,
+      borderRadius: tokens.radius.lg,
       padding: 16,
       marginTop: tokens.spacing.lg,
     },
@@ -166,15 +157,15 @@ function createScreenStyles(tokens: ThemeTokens) {
     },
     dailyBarsRow: { flexDirection: 'row', alignItems: 'flex-end' },
     dailyBarSlot: { height: '100%', alignItems: 'center', justifyContent: 'flex-end' },
-    dailyBar: { borderRadius: 4, backgroundColor: tokens.colors.secondary },
-    dailyXAxis: { flexDirection: 'row', alignItems: 'flex-start' },
+    dailyBar: { borderRadius: 4, backgroundColor: tokens.colors.accent },
+    dailyXAxis: { flexDirection: 'row', alignItems: 'flex-start', paddingTop: 4 },
     dailyXAxisLabel: { ...tokens.typography.caption, color: tokens.colors.mutedText, textAlign: 'center' },
   });
   const pageLayoutStyles = StyleSheet.create({
     rowContent: { flex: 1, minWidth: 0 },
   });
   const layoutStyles = StyleSheet.create({
-    detailTopAligned: { marginLeft: 0, marginRight: 0 },
+    detailTopAligned: { marginHorizontal: -12 },
     sourceCardInset: { marginRight: 0, marginBottom: 0 },
     sourceDeleteInset: { right: 0, top: 0, bottom: 0, width: 60 },
   });

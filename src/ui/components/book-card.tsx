@@ -1,7 +1,5 @@
 import React from 'react';
 import { Text, View } from 'react-native';
-import Animated, { FadeInUp } from 'react-native-reanimated';
-import { motionEasing } from '../motion';
 import { useTheme } from '../theme';
 import { BookCover } from './book-cover';
 import { PressableScale } from './pressable-scale';
@@ -25,24 +23,16 @@ export function BookCard({
   coverUri,
   progress,
   footer,
-  index = 0,
   onPress,
   naturalCover = false,
   coverFit = 'contain',
 }: Props) {
-  const { tokens, reducedMotion } = useTheme();
+  const { tokens } = useTheme();
   return (
-    <Animated.View
-      entering={
-        naturalCover || reducedMotion || index >= 6
-          ? undefined
-          : FadeInUp.delay(Math.min(index, 5) * tokens.motion.stagger)
-              .duration(tokens.motion.normal)
-              .easing(motionEasing)
-      }
-      style={{ minWidth: 0, marginBottom: tokens.spacing.lg }}
-    >
+    <View style={{ minWidth: 0, marginBottom: tokens.spacing.xl }}>
       <PressableScale
+        cover
+        scale={0.985}
         accessibilityRole="button"
         accessibilityLabel={title}
         onPress={onPress}
@@ -72,9 +62,9 @@ export function BookCard({
             {author}
           </Text>
         ) : null}
-        {progress !== undefined && <ProgressBar value={progress} color={tokens.colors.secondary} />}
+        {progress !== undefined && <ProgressBar value={progress} color={tokens.colors.accent} />}
         {footer ? <View style={{ marginTop: tokens.spacing.xs }}>{footer}</View> : null}
       </PressableScale>
-    </Animated.View>
+    </View>
   );
 }

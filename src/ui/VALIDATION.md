@@ -81,3 +81,18 @@
 
 - Sample from Android gfxinfo after resetting counters and tapping the left third six times at 520 ms intervals on a cached RTL EPUB, chapter 3 pages 1–7. Final release recorded 87 frames, median 12 ms, P95 29 ms and 9 janky frames. This sample measures frame production only. Device input latency, cold decoding and network performance require separate measurements.
 - Confirmed a backward swipe from chapter 3 page 1 opened chapter 2 page 199. Seeking to page 66 and reopening restored page 66. The test session contributed to the emulator's reading statistics.
+
+## Editorial redesign, Android 14
+
+- Local development build based on beta.4. Android release, arm64-v8a, headless Veader_API_34. TypeScript including unused checks and Jest (36 suites, 141 tests) passed. Added preference serialization, default palette, selection, contrast, navigation size and source-label checks.
+- Checked settings search routing, the separate appearance page, native switch input, source protocol menus and the centered editors. Saved the previous APK's screenshots before upgrading in place. Reviewed shelf, search, management, series detail, tag editor, categories, history, statistics, sources, cache, settings, reader, overlays and error/empty states. The local gallery includes captures from multiple design iterations and the previous beta. Some covers and timestamps changed as test books were opened.
+- Confirmed both accent choices in light and dark, persisted appearance on cold restart, portrait at 1×, 1.3× and 2× font settings, narrow 320dp and landscape. Verified sample EPUB, PDF and MOBI entry. Checked rapid taps, slider seek, chapter boundaries and restoring chapter 2 at page 66. Test sessions add to local history.
+- Interim redesign build, same 6 taps on cached volume 3 as beta.4. Android gfxinfo median 10 ms and P95 19 ms, 9/86 missed deadlines (10.47%). Beta.4 was 12 ms and 29 ms, 9/87 (10.34%). These short samples do not establish a sustained frame rate or a reduction in jank. A repeat before replacing the seek track recorded 15 ms median, 26 ms P95 and 10/85 janky frames (11.76%). With the new seek control the sample recorded 9 ms median, 27 ms P95 and 9/86 janky frames. The target below 5% remains open.
+- Separate approximate wall-clock samples on the emulator used repeated screen-row checksums. Cached volume 2 page 66 first matched at 554 ms after tapping Continue in a warm process and 1183 ms after tapping in a fresh process. A long seek to that page matched at 311 ms. The next volume settled around 1292 ms including a 260 ms swipe. Screen polling itself adds overhead. These figures do not isolate decoding time or represent physical devices.
+- Unverified on physical devices, iOS, remote servers and simultaneous two-finger input. Keep the existing manual pinch, rotate, remote failure and large-collection checks before distribution.
+
+## Landscape and color pairs
+
+- Android 14 project emulator, 2400 × 1080 at 420 dpi. Checked the rail, shelf, categories, recent reading, statistics, split detail, reader, chapter directory, menus and both settings layouts. Tested all six color pairs, a cold restart and light and dark mode. Verified a seek from page 66 to 84 and back, then rotated to portrait at page 66.
+- Android resized the available layout when the keyboard opened. Confirmed the navigation rail hides while space is limited and returns after dismissal. Tested the shelf query fuji and settings query FTP.
+- TypeScript with unused checks and Jest passed (36 suites, 142 tests). Verified the local Android APK signature.

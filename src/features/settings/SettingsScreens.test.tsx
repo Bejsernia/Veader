@@ -1,21 +1,49 @@
-jest.mock('../../ui/components/bottom-sheet', () => ({ BottomSheet: ({ visible, children }: any) => visible ? children : null }));
+jest.mock('../../ui/components/floating-panel', () => ({
+  ...jest.requireActual('../../ui/components/floating-panel'),
+  useMenuAnchor: () => {
+    const state = jest.requireActual('../../ui/components/floating-panel').useMenuAnchor();
+    return {
+      ...state,
+      ref: (node: unknown) => {
+        state.ref.current = node ? { measureInWindow: (done: Function) => done(12, 40, 280, 56) } : null;
+      },
+    };
+  },
+  FloatingPanel: ({ visible, children }: any) => (visible ? children : null),
+}));
 import React from 'react';
 import { Linking } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { CacheSettings, Me, SettingsPage } from './SettingsScreens';
+import { AppearancePage, CacheSettings, Me, SettingsPage } from './SettingsScreens';
 import { ReaderSettingsFields } from '../reader/ReaderSettingsFields';
 import { cacheManager } from '../../data/cache-manager';
 let mockThemeMode: 'system' | 'light' | 'dark' = 'system';
+const mockSetPalette = jest.fn();
 const mockSetThemeMode = jest.fn();
-jest.mock('../../ui/theme', () => ({ useTheme: () => ({ tokens: jest.requireActual('../../ui/theme').lightTokens, reducedMotion: true, mode: mockThemeMode, setMode: mockSetThemeMode }) }));
+jest.mock('../../ui/theme', () => ({
+  ...jest.requireActual('../../ui/theme'),
+  useTheme: () => ({
+    palette: 'green',
+    setPalette: mockSetPalette,
+    tokens: jest.requireActual('../../ui/theme').lightTokens,
+    reducedMotion: true,
+    mode: mockThemeMode,
+    setMode: mockSetThemeMode,
+  }),
+}));
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { version: '0.1.0' } } }));
 jest.mock('../../data/reader-settings-repository', () => ({}));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
-jest.mock('../../data/cache-manager', () => ({ cacheManager: {
-  getBreakdown: jest.fn(async () => ({ page: 0, source: 0, cover: 0, other: 0, session: 0, total: 0 })),
-  getPageLimitMb: jest.fn(async () => 512), getSourceLimitMb: jest.fn(async () => 2048),
-  setPageLimitMb: jest.fn(async () => 256), setSourceLimitMb: jest.fn(async () => 2048), clear: jest.fn(),
-} }));
+jest.mock('../../data/cache-manager', () => ({
+  cacheManager: {
+    getBreakdown: jest.fn(async () => ({ page: 0, source: 0, cover: 0, other: 0, session: 0, total: 0 })),
+    getPageLimitMb: jest.fn(async () => 512),
+    getSourceLimitMb: jest.fn(async () => 2048),
+    setPageLimitMb: jest.fn(async () => 256),
+    setSourceLimitMb: jest.fn(async () => 2048),
+    clear: jest.fn(),
+  },
+}));
 
 it('cycles the settings header through system, light, and dark appearance', () => {
   mockThemeMode = 'system';
@@ -23,10 +51,12 @@ it('cycles the settings header through system, light, and dark appearance', () =
   const screen = render(<Me navigate={jest.fn()} />);
   fireEvent.press(screen.getByLabelText('当前跟随系统外观，切换为浅色'));
   expect(mockSetThemeMode).toHaveBeenLastCalledWith('light');
-  mockThemeMode = 'light'; screen.rerender(<Me navigate={jest.fn()} />);
+  mockThemeMode = 'light';
+  screen.rerender(<Me navigate={jest.fn()} />);
   fireEvent.press(screen.getByLabelText('当前浅色外观，切换为深色'));
   expect(mockSetThemeMode).toHaveBeenLastCalledWith('dark');
-  mockThemeMode = 'dark'; screen.rerender(<Me navigate={jest.fn()} />);
+  mockThemeMode = 'dark';
+  screen.rerender(<Me navigate={jest.fn()} />);
   fireEvent.press(screen.getByLabelText('当前深色外观，切换为跟随系统'));
   expect(mockSetThemeMode).toHaveBeenLastCalledWith('system');
 });
@@ -63,7 +93,9 @@ it('keeps cache edits as drafts, rejects invalid limits and saves only on explic
 
 it('emits a single preference patch and exposes the selected choice', () => {
   const change = jest.fn();
-  const screen = render(<ReaderSettingsFields value={{ readingDirection: 'rtl', pageMode: 'single' }} onChange={change} />);
+  const screen = render(
+    <ReaderSettingsFields value={{ readingDirection: 'rtl', pageMode: 'single' }} onChange={change} />,
+  );
   fireEvent.press(screen.getByLabelText('阅读方向'));
   expect(screen.getByLabelText('阅读方向：从右到左').props.accessibilityState.checked).toBe(true);
   fireEvent.press(screen.getByLabelText('关闭阅读方向'));
@@ -74,4 +106,29 @@ it('emits a single preference patch and exposes the selected choice', () => {
   expect(screen.queryByText('双页顺序')).toBeNull();
   screen.rerender(<ReaderSettingsFields value={{ pageMode: 'double' }} onChange={change} />);
   expect(screen.getByText('双页顺序')).toBeTruthy();
+});
+
+it('exposes the selected color pair and lets users choose a different theme', () => {
+  const screen = render(<AppearancePage back={jest.fn()} />);
+  expect(screen.getByLabelText('紫色与松石绿').props.accessibilityState.checked).toBe(true);
+  fireEvent.press(screen.getByLabelText('蓝色与琥珀橙'));
+  expect(mockSetPalette).toHaveBeenCalledWith('blue');
+});
+
+it('filters settings by protocol and opens the matching source screen', () => {
+  const navigate = jest.fn();
+  const screen = render(<Me navigate={navigate} />);
+  fireEvent.changeText(screen.getByLabelText('搜索设置'), 'smb');
+  expect(screen.queryByText('缓存')).toBeNull();
+  fireEvent.press(screen.getByLabelText('漫画源'));
+  expect(navigate).toHaveBeenCalledWith('sources');
+});
+
+it('pins the current appearance when turning off system mode and accepts explicit dark mode', () => {
+  mockThemeMode = 'system';
+  const screen = render(<AppearancePage back={jest.fn()} />);
+  fireEvent(screen.getByLabelText('跟随系统'), 'valueChange', false);
+  expect(mockSetThemeMode).toHaveBeenLastCalledWith('light');
+  fireEvent.press(screen.getByLabelText('深色模式'));
+  expect(mockSetThemeMode).toHaveBeenLastCalledWith('dark');
 });

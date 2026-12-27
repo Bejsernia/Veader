@@ -1,11 +1,9 @@
 import { PressableScale } from './pressable-scale';
-import React, { useState } from 'react';
+import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme';
-import { BottomSheet } from './bottom-sheet';
-import { ScreenHeader } from './screen-header';
-import { IconButton } from './icon-button';
+import { FloatingPanel, useMenuAnchor, MenuHeader } from './floating-panel';
 import { SettingsRow } from './settings-row';
 
 /** Native-sized choice row; callers retain preference ownership. */
@@ -20,20 +18,17 @@ export function ChoiceField<T extends string>({
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const { ref, anchor, show, close } = useMenuAnchor();
   const { tokens } = useTheme();
   return (
-    <>
+    <View ref={ref} collapsable={false}>
       <SettingsRow
         title={label}
         value={options.find((option) => option.value === value)?.label}
-        onPress={() => setOpen(true)}
+        onPress={show}
       />
-      <BottomSheet visible={open} onClose={() => setOpen(false)}>
-        <ScreenHeader
-          title={label}
-          trailing={<IconButton name="close" label={'关闭' + label} onPress={() => setOpen(false)} />}
-        />
+      <FloatingPanel visible={!!anchor} anchor={anchor} onClose={close}>
+        <MenuHeader title={label} onClose={close} />
         <ScrollView style={{ flexShrink: 1 }}>
           {options.map((option) => (
             <PressableScale
@@ -44,12 +39,15 @@ export function ChoiceField<T extends string>({
               accessibilityState={{ checked: option.value === value }}
               onPress={() => {
                 onChange(option.value);
-                setOpen(false);
+                close();
               }}
             >
               <View
                 style={{
-                  minHeight: 56,
+                  minHeight: 48,
+                  paddingHorizontal: 12,
+                  borderRadius: 12,
+                  backgroundColor: value === option.value ? tokens.colors.selectedContainer : undefined,
                   flexDirection: 'row',
                   alignItems: 'center',
                   gap: 16,
@@ -58,20 +56,23 @@ export function ChoiceField<T extends string>({
               >
                 <Text
                   style={[
-                    tokens.typography.body,
-                    { flex: 1, color: option.value === value ? tokens.colors.primary : tokens.colors.text },
+                    tokens.typography.row,
+                    {
+                      flex: 1,
+                      color: option.value === value ? tokens.colors.onSelectedContainer : tokens.colors.text,
+                    },
                   ]}
                 >
                   {option.label}
                 </Text>
                 {option.value === value && (
-                  <Ionicons name="checkmark" size={22} color={tokens.colors.primary} />
+                  <Ionicons name="checkmark" size={19} color={tokens.colors.primary} />
                 )}
               </View>
             </PressableScale>
           ))}
         </ScrollView>
-      </BottomSheet>
-    </>
+      </FloatingPanel>
+    </View>
   );
 }

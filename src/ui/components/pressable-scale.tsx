@@ -9,11 +9,13 @@ type Props = Omit<PressableProps, 'style' | 'children'> & {
   style?: StyleProp<ViewStyle>;
   children?: React.ReactNode;
   scale?: number;
+  cover?: boolean;
 };
 
 // A single native target owns both the accessible content and its visual bounds.
 export function PressableScale({
   scale = 0.975,
+  cover = false,
   onPressIn,
   onPressOut,
   style,
@@ -32,7 +34,7 @@ export function PressableScale({
     progress.value = reducedMotion
       ? value
       : withTiming(value, {
-          duration: down ? tokens.motion.press : tokens.motion.fast,
+          duration: down ? (cover ? tokens.motion.cover : tokens.motion.press) : tokens.motion.release,
           easing: motionEasing,
         });
   };
