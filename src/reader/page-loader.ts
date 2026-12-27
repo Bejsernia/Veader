@@ -145,8 +145,9 @@ export class PageLoader {
     const state = this.states.get(index);
     if (state?.status === 'ready' || state?.status === 'loading') return;
     const previous = this.queue.get(index);
-    if (previous === undefined || priority < previous) this.queue.set(index, priority);
-    this.publish({ index, status: 'queued' });
+    if (previous !== undefined && priority >= previous) return;
+    this.queue.set(index, priority);
+    if (previous === undefined) this.publish({ index, status: 'queued' });
   }
 
   private pump() {
@@ -154,9 +155,14 @@ export class PageLoader {
       // Map insertion order preserves the direction in which neighboring
       // pages were scheduled. Do not sort equal-priority pages by index: that
       // can put the previous page ahead of the page the user is moving toward.
-      const next = [...this.queue.entries()].sort((a, b) => a[1] - b[1])[0];
-      if (!next) return;
-      const [index] = next;
+      let index = -1;
+      let best = Infinity;
+      for (const [candidate, priority] of this.queue) {
+        if (priority >= best) continue;
+        index = candidate;
+        best = priority;
+        if (best === 0) break;
+      }
       this.queue.delete(index);
       const version = this.versions.get(index) ?? 0;
       this.inFlight.set(index, version);

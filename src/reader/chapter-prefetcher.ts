@@ -12,6 +12,7 @@ type CachedChapter = {
 
 type PendingPrefetch = {
   key: string;
+  ready: Promise<ContentSession | undefined>;
   promise: Promise<void>;
 };
 
@@ -61,8 +62,18 @@ export class ChapterPrefetcher {
       return this.prefetch(book, edge, targetWidth, openChapter);
     }
 
-    const promise = this.start(book, edge, targetWidth, openChapter, key, generation);
-    this.pending.set(book.id, { key, promise });
+    const ready = this.open(book, openChapter, key, generation);
+    const promise = ready.then(async session => {
+      if (!session || this.entries.get(book.id)?.session !== session) return;
+      try {
+        await session.prefetch(edgePages(session.comic.pages.length, edge), { targetWidth });
+      } catch (reason) {
+        // The reader may already own this session.
+        if (this.entries.get(book.id)?.session === session) await this.closeEntry(book.id);
+        throw reason;
+      }
+    });
+    this.pending.set(book.id, { key, ready, promise });
     try {
       await promise;
     } finally {
@@ -74,7 +85,8 @@ export class ChapterPrefetcher {
     const generation = this.generation;
     const key = chapterKey(book);
     const existing = this.pending.get(book.id);
-    if (existing?.key === key) await existing.promise.catch(() => undefined);
+    // A boundary tap needs the chapter index, not the entire speculative batch.
+    if (existing?.key === key) await existing.ready.catch(() => undefined);
     if (generation !== this.generation) return undefined;
     const cached = this.entries.get(book.id);
     if (!cached) return undefined;
@@ -99,19 +111,15 @@ export class ChapterPrefetcher {
     return this.entries.size;
   }
 
-  private async start(book: StoredBook, edge: PrefetchEdge, targetWidth: number, openChapter: OpenChapterForPrefetch, key: string, generation: number) {
+  private async open(book: StoredBook, openChapter: OpenChapterForPrefetch, key: string, generation: number) {
     const sessionId = `prefetch-${book.id}-${Date.now()}-${sessionSequence += 1}`;
     let session: ContentSession | undefined;
     try {
       session = await openChapter(book, sessionId);
       if (generation !== this.generation) { await session.close(); return; }
-      await session.prefetch(edgePages(session.comic.pages.length, edge), { targetWidth });
-      if (generation !== this.generation) { await session.close(); return; }
-      const previous = this.entries.get(book.id);
-      if (previous) await previous.session.close().catch(() => undefined);
-      if (generation !== this.generation) { await session.close(); return; }
       this.entries.set(book.id, { key, session, lastUsedAt: Date.now() });
       await this.evictOldEntries(book.id);
+      return session;
     } catch (reason) {
       await session?.close().catch(() => undefined);
       throw reason;

@@ -12,3 +12,16 @@
 -keep class com.facebook.react.turbomodule.** { *; }
 
 # Add any project specific keep options here:
+
+# Optional desktop-only backends of SMBJ/MBassador and Commons Compress.
+# Veader uses username/password SMB and ZIP/EPUB, without GSS, EL or XZ/Zstd.
+-dontwarn org.ietf.jgss.**
+-dontwarn javax.el.**
+-dontwarn org.tukaani.xz.**
+-dontwarn com.github.luben.zstd.ZstdInputStream
+
+# SMBJ discovers message handlers by annotation at runtime.
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+-keepclassmembers class com.hierynomus.** {
+    @net.engio.mbassy.listener.Handler <methods>;
+}

@@ -91,6 +91,21 @@ describe('PageLoader', () => {
     loader.dispose();
   });
 
+  it('promotes a queued page without sending duplicate queued events', async () => {
+    const calls: number[] = [];
+    const queued: number[] = [];
+    const loader = new PageLoader({ pageCount: 4, concurrency: 1, loadPage: async index => {
+      calls.push(index);
+      return { index, uri: 'page-' + index };
+    } });
+    loader.subscribe(state => { if (state.status === 'queued') queued.push(state.index); });
+    loader.prefetch([0, 1, 2, 3]);
+    await loader.load(3);
+    expect(calls.slice(0, 2)).toEqual([0, 3]);
+    expect(queued).toEqual([0, 1, 2, 3]);
+    loader.dispose();
+  });
+
   it('deduplicates concurrent requests for the same page', async () => {
     let calls = 0;
     let release!: (result: { index: number; uri: string }) => void;

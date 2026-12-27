@@ -5,6 +5,7 @@ const mockVersion = jest.fn(async () => '100:12');
 const mockScan = jest.fn(async () => ({ pages: ['a.jpg'] }));
 const mockEmpty = new Set<string>();
 const mockFiles = new Set<string>();
+const mockIndexes = new Map<string, string>();
 const mockPrepare = jest.fn(async () => 'file:///cache/archive.zip');
 const mockExtract = jest.fn();
 const mockRelease = jest.fn(async () => undefined);
@@ -15,6 +16,9 @@ jest.mock('./cache', () => ({ trimCacheToLimit: jest.fn(async () => undefined), 
 jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 jest.mock('expo-file-system', () => ({
   cacheDirectory: 'file:///cache/',
+  readAsStringAsync: jest.fn(async (uri: string) => mockIndexes.get(uri) ?? ''),
+  writeAsStringAsync: jest.fn(async (uri: string, data: string) => { mockIndexes.set(uri, data); }),
+  readDirectoryAsync: jest.fn(async () => []),
   getInfoAsync: jest.fn(async (uri: string) => ({ exists: uri === 'file:///book.epub' || mockFiles.has(uri), size: mockEmpty.has(uri) ? 0 : 12, modificationTime: 1 })),
   makeDirectoryAsync: jest.fn(async () => undefined),
   deleteAsync: jest.fn(async () => undefined),
@@ -78,4 +82,23 @@ it('reuses a nonempty page across sessions and repairs zero-byte hits', async ()
     expect(await open('reader-repair')).toBe(uri);
     expect(mockExtract).toHaveBeenCalledTimes(2);
   } finally { jest.useRealTimers(); }
+});
+it('reuses a persisted index after restart and rebuilds changed or corrupt metadata', async () => {
+  const uri = 'content://test/restart';
+  clearEpubMetadataCache();
+  mockScan.mockClear();
+  const expected = await scanEpub(uri);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  clearEpubMetadataCache();
+  expect(await scanEpub(uri)).toEqual(expected);
+  expect(mockScan).toHaveBeenCalledTimes(1);
+  clearEpubMetadataCache();
+  mockVersion.mockResolvedValueOnce('105:12');
+  expect((await scanEpub(uri)).fingerprint).toBe('105:12');
+  expect(mockScan).toHaveBeenCalledTimes(2);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  for (const key of mockIndexes.keys()) mockIndexes.set(key, '{');
+  clearEpubMetadataCache();
+  expect(await scanEpub(uri)).toEqual(expected);
+  expect(mockScan).toHaveBeenCalledTimes(3);
 });

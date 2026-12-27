@@ -118,25 +118,35 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const refreshBooks = async (refreshMetadata = false) => {
     setSeries(await libraryRepository.listSeries(refreshMetadata ? { refreshMetadata: true } : undefined));
   };
-  const refreshStats = async () => {
-    setStatsSummary(await statsRepository.getSummary('7d'));
-  };
+  const sessionCleanup = useRef<Promise<void>>();
+  const statsRecovery = useRef<Promise<void>>();
+
+  // History is only shown on the Recent tab. Avoid aggregating all reading
+  // events while the first shelf and its thumbnails are being laid out.
+  useEffect(() => {
+    if (!libraryReady || tab !== 'recent' || screen !== 'main') return;
+    let active = true;
+    void (async () => {
+      await statsRecovery.current;
+      const summary = await statsRepository.getSummary('7d');
+      if (active) setStatsSummary(summary);
+    })().catch(console.warn);
+    return () => { active = false; };
+  }, [libraryReady, tab, screen]);
 
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
       try {
-        await cleanupStaleSessionCache();
         await libraryRepository.initialize();
-        await statsRepository.recoverOpenSessions();
         const fastSeries = await libraryRepository.listSeries();
-        if (active) {
-          setSeries(fastSeries);
-          setLibraryReady(true);
-        }
-        // Import and explicit library refresh hydrate metadata. Reopening each
-        // series here can read entire PDFs while the first chapter is opening.
-        if (active) await refreshStats();
+        if (!active) return;
+        setSeries(fastSeries);
+        setLibraryReady(true);
+        // Recovery and stale archive removal must finish before the first
+        // reader session, but the shelf can already be used.
+        statsRecovery.current = statsRepository.recoverOpenSessions().catch(console.warn);
+        sessionCleanup.current = cleanupStaleSessionCache().catch(console.warn);
       } catch (reason) {
         console.warn(reason);
         if (active) setLibraryReady(true);
@@ -164,7 +174,6 @@ export function AppShell({ features }: { features: FeatureComponents }) {
               void libraryRepository.listChapters(next.id).then(setSeriesChapters);
             }
           }
-          void refreshStats().catch(console.warn);
         })
         .catch(console.warn);
     }
@@ -193,8 +202,11 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   };
 
   const openSeries = async (value: LibrarySeries) => {
+    const generation = ++openingGeneration.current;
+    const chapters = await libraryRepository.listChapters(value.id);
+    if (generation !== openingGeneration.current) return;
     setSelectedSeries(value);
-    setSeriesChapters(await libraryRepository.listChapters(value.id));
+    setSeriesChapters(chapters);
     setScreen('seriesDetail');
   };
 
@@ -206,7 +218,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     const generation = ++openingGeneration.current;
     setImporting(true);
     try {
-      await progressRepository.flush();
+      await Promise.all([progressRepository.flush(), sessionCleanup.current, statsRecovery.current]);
       // Chapter rows held by the detail/directory screen can predate the last
       // reading session. Always restore from the persisted row on open.
       if (generation !== openingGeneration.current) return;
@@ -234,7 +246,9 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   };
 
   const continueSeries = async (value: LibrarySeries) => {
+    const generation = ++openingGeneration.current;
     const chapters = await libraryRepository.listChapters(value.id);
+    if (generation !== openingGeneration.current) return;
     const target = chapters.find((chapter) => chapter.id === value.currentChapterId) || chapters[0];
     if (target) {
       setSelectedSeries(value);
@@ -252,22 +266,9 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       setSeriesChapters(await libraryRepository.listChapters(updated.id));
     }
   };
-  const {
-    Library,
-    Categories,
-    Recent,
-    Me,
-    SeriesDetail,
-    DocumentReader,
-    Sources,
-    CacheSettings,
-    SettingsPage,
-    ReadingStats,
-    ReaderSettings,
-  } = features;
   if (screen === 'document' && selectedStored) {
     return (
-      <DocumentReader
+      <features.DocumentReader
         key={selectedStored.id}
         book={selectedStored}
         chapters={seriesChapters}
@@ -299,7 +300,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   );
   if (screen === 'seriesDetail' && selectedSeries) {
     return page(
-      <SeriesDetail
+      <features.SeriesDetail
         series={selectedSeries}
         chapters={seriesChapters}
         back={goBack}
@@ -323,18 +324,18 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   }
   if (screen === 'sources')
     return page(
-      <Sources
+      <features.Sources
         back={goBack}
         onBooksChanged={() => {
           void refreshBooks(true);
         }}
       />,
     );
-  if (screen === 'cache') return page(<CacheSettings back={goBack} />);
+  if (screen === 'cache') return page(<features.CacheSettings back={goBack} />);
   if (screen === 'about' || screen === 'appearance')
-    return page(<SettingsPage screen={screen} back={goBack} />);
-  if (screen === 'readingStats') return page(<ReadingStats back={goBack} />);
-  if (screen === 'readerSettings') return page(<ReaderSettings back={goBack} />);
+    return page(<features.SettingsPage screen={screen} back={goBack} />);
+  if (screen === 'readingStats') return page(<features.ReadingStats back={goBack} />);
+  if (screen === 'readerSettings') return page(<features.ReaderSettings back={goBack} />);
 
   const content = !libraryReady ? (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
@@ -342,7 +343,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       <Text style={{ color: tokens.colors.mutedText }}>正在加载漫画库…</Text>
     </View>
   ) : tab === 'library' ? (
-    <Library
+    <features.Library
       series={series}
       importing={importing}
       refreshLibraries={refreshLibraries}
@@ -351,9 +352,9 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       openSources={() => setScreen('sources')}
     />
   ) : tab === 'categories' ? (
-    <Categories series={series} openSeries={openSeries} />
+    <features.Categories series={series} openSeries={openSeries} />
   ) : tab === 'recent' ? (
-    <Recent
+    <features.Recent
       series={series}
       openSeries={openSeries}
       clearHistory={(id) =>
@@ -366,7 +367,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       openStats={() => setScreen('readingStats')}
     />
   ) : (
-    <Me navigate={setScreen} />
+    <features.Me navigate={setScreen} />
   );
 
   return (

@@ -50,6 +50,13 @@ describe('content loader boundary', () => {
     await session.close();
   });
 
+  it('shares a render already in progress when a prefetched page becomes visible', async () => {
+    const session = await contentLoader.open(locator('mobi'), { sessionId: 'reader-handoff', targetWidth: 900 });
+    await Promise.all([session.prefetch([0], { targetWidth: 900 }), session.getPage(0, { targetWidth: 900 })]);
+    expect(loadMobiPage).toHaveBeenCalledTimes(1);
+    await session.close();
+  });
+
   it('opens a session, renders pages through the format adapter and closes it', async () => {
     const session = await contentLoader.open(locator('mobi'), { sessionId: 'reader-1', targetWidth: 1440 });
     expect(isCacheLeased(locator('mobi').uri)).toBe(true);

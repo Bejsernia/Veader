@@ -111,7 +111,7 @@ export const contentLoader: ContentLoader = {
     }
     const info = toInfo(comic);
     const retained = new Map<string, () => void>();
-    const pending = new Set<Promise<PageResult>>();
+    const pending = new Map<string, Promise<PageResult>>();
     const pageUris = new Map<number, string>();
     let closing: Promise<void> | undefined;
 
@@ -129,12 +129,15 @@ export const contentLoader: ContentLoader = {
     };
     const getPage = (index: number, pageOptions: PageOptions, retry = false): Promise<PageResult> => {
       if (closing) return Promise.reject(new Error('阅读会话已关闭'));
+      const key = index + ':' + (pageOptions.targetWidth ?? options.targetWidth) + ':' + retry;
+      const existing = pending.get(key);
+      if (existing) return existing;
       const task = (async () => {
         const uri = pageUris.get(index);
         if (retry && uri) await invalidatePageCacheUri(uri);
         return render(index, pageOptions);
-      })().finally(() => pending.delete(task));
-      pending.add(task);
+      })().finally(() => pending.delete(key));
+      pending.set(key, task);
       return task;
     };
 
@@ -162,7 +165,7 @@ export const contentLoader: ContentLoader = {
       close() {
         if (!closing) closing = (async () => {
           try {
-            await Promise.allSettled([...pending]);
+            await Promise.allSettled(pending.values());
             if (book.format === 'mobi') await clearMobiSession(options.sessionId);
             if (book.format === 'epub') await clearEpubSession(options.sessionId);
           } finally {

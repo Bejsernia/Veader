@@ -110,7 +110,11 @@ export async function clearSeriesHistory(seriesId: number) {
 
 export async function recordChapterContentInfo(chapterId: number, pageCount: number, status: 'ready' | 'error' = 'ready') {
   const db = await getDatabase();
-  await db.runAsync('UPDATE chapters SET page_count = ?, scan_status = ?, updated_at = ? WHERE id = ?', Math.max(0, Math.floor(pageCount)), status, Date.now(), chapterId);
+  const count = Math.max(0, Math.floor(pageCount));
+  await db.runAsync(
+    'UPDATE chapters SET page_count = ?, scan_status = ?, updated_at = ? WHERE id = ? AND (page_count IS NOT ? OR scan_status IS NOT ?)',
+    count, status, Date.now(), chapterId, count, status,
+  );
 }
 
 export async function setSeriesCover(seriesId: number, coverUri: string) {

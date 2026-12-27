@@ -157,12 +157,18 @@ export function DocumentReader({
   const progressCallbackRef = useRef(onProgress);
   progressCallbackRef.current = onProgress;
   const progressReadyRef = useRef(false);
+  const lastWrite = useRef<{ snapshot: typeof lastProgress.current; promise: Promise<void> }>();
   const flushProgress = () => {
     if (!progressReadyRef.current) return Promise.resolve();
     const snapshot = lastProgress.current;
+    if (lastWrite.current?.snapshot === snapshot) return lastWrite.current.promise;
     const callback = progressCallbackRef.current;
     try {
-      return Promise.resolve(callback?.(snapshot.progress, snapshot.location));
+      const promise = Promise.resolve(callback?.(snapshot.progress, snapshot.location)).finally(() => {
+        if (lastWrite.current?.snapshot === snapshot) lastWrite.current = undefined;
+      });
+      lastWrite.current = { snapshot, promise };
+      return promise;
     } catch (reason) {
       return Promise.reject(reason);
     }
@@ -193,12 +199,16 @@ export function DocumentReader({
       StatusBar.setHidden(false, 'none');
     };
   }, []);
+  const appBars = useRef({ background: tokens.colors.background, light: !appIsDark });
+  appBars.current = { background: tokens.colors.background, light: !appIsDark };
+  useEffect(() => () => {
+    setNavigationBarAppearance(appBars.current.background, appBars.current.light);
+  }, []);
   useEffect(() => {
     if (!comic) return;
     const sheetOpen = chapterDirectory || settings || menu;
     const background = sheetOpen ? tokens.colors.surface : readerAppearance[dark ? 'dark' : 'light'].canvas;
     setNavigationBarAppearance(background, sheetOpen ? !appIsDark : !dark);
-    return () => setNavigationBarAppearance(tokens.colors.background, !appIsDark);
   }, [
     appIsDark,
     chapterDirectory,
@@ -276,7 +286,7 @@ export function DocumentReader({
       contentLoader.open(contentLocatorFromBook(target), { sessionId: chapterSessionId, targetWidth });
     const controller = new ReaderController({
       targetWidth,
-      prefetchDistance: 6,
+      prefetchDistance: 3,
       concurrency: 2,
       openChapter: openContentChapter,
       takePreloadedChapter: (target) => chapterPrefetcher.take(target),
@@ -428,7 +438,8 @@ export function DocumentReader({
     setCurrentPage(committedPageRef.current);
   }, [comic, pageMode, doubleOrder, readingDirection, width, height]);
   const persistProgress = (progress: number, location: string) => {
-    lastProgress.current = { progress, location };
+    if (lastProgress.current.location !== location || lastProgress.current.progress !== progress)
+      lastProgress.current = { progress, location };
     return flushProgress();
   };
   const leaving = useRef(false);
@@ -708,7 +719,7 @@ export function DocumentReader({
           key={pagerKey}
           ref={listRef}
           data={displayGroups}
-          extraData={`${dark}:${menuDark}:${crop}:${pageMode}:${readingDirection}:${Object.keys(pageRatios).length}:${zoomed}`}
+          extraData={`${dark}:${crop}:${pageMode}:${readingDirection}:${Object.keys(pageRatios).length}:${zoomed}`}
           scrollEnabled={!zoomed}
           horizontal={readingDirection !== 'vertical'}
           pagingEnabled
@@ -718,7 +729,7 @@ export function DocumentReader({
             offset: (readingDirection === 'vertical' ? height : width) * index,
             index,
           })}
-          windowSize={5}
+          windowSize={3}
           initialNumToRender={3}
           maxToRenderPerBatch={4}
           updateCellsBatchingPeriod={16}

@@ -43,7 +43,7 @@ export async function scanEpub(sourceUri: string): Promise<ScannedEpub> {
     scanCache.set(sourceUri, cached);
     return cached.value;
   }
-  const value = scanEpubSource(sourceUri, fingerprint).then(scan => ({ ...scan, fingerprint }));
+  const value = loadEpubIndex(sourceUri, fingerprint);
   scanCache.set(sourceUri, { fingerprint, value });
   while (scanCache.size > MAX_SCAN_CACHE_ENTRIES) scanCache.delete(scanCache.keys().next().value as string);
   try {
@@ -53,6 +53,54 @@ export async function scanEpub(sourceUri: string): Promise<ScannedEpub> {
     if (current?.value === value) scanCache.delete(sourceUri);
     throw error;
   }
+}
+
+// Page tables are small, versioned metadata. Keep them outside the rendered
+// page budget, and never persist an index when the provider has no timestamp.
+async function loadEpubIndex(sourceUri: string, fingerprint: string): Promise<ScannedEpub> {
+  const root = FileSystem.cacheDirectory;
+  const version = sourceUri.startsWith('smb-epub://') ? sourceUri.match(/[?&]version=(\d+)%3A([1-9]\d*)$/i) : undefined;
+  const persistent = Platform.OS === 'android' && root && (version || /^[1-9]\d*(?:\.\d+)?:\d+$/.test(fingerprint));
+  const directory = root + 'epub-index/';
+  const path = directory + stableKey(sourceUri) + '.json';
+  if (persistent) {
+    try {
+      const saved = JSON.parse(await FileSystem.readAsStringAsync(path));
+      if (saved.source === sourceUri && saved.fingerprint === fingerprint && typeof saved.title === 'string'
+        && typeof saved.author === 'string' && ['rtl', 'ltr'].includes(saved.direction)
+        && Array.isArray(saved.pages) && saved.pages.length
+        && saved.pages.every((entry: unknown) => typeof entry === 'string' && entry.startsWith(ENTRY_PREFIX))) {
+        const { title, author, direction } = saved;
+        return { fingerprint, title, author, direction, pages: saved.pages.map((imageUri: string, index: number) => ({ imageUri, index })) };
+      }
+    } catch { /* A missing or incomplete index is rebuilt from the source. */ }
+  }
+  const scan = await scanEpubSource(sourceUri, fingerprint);
+  if (persistent && scan.pages.length) {
+    const data = JSON.stringify({ source: sourceUri, fingerprint, title: scan.title, author: scan.author,
+      direction: scan.direction, pages: scan.pages.map(page => page.imageUri) });
+    if (data.length <= 512 * 1024) void saveEpubIndex(directory, path, data).catch(() => undefined);
+  }
+  return { ...scan, fingerprint };
+}
+
+let indexWrites = Promise.resolve();
+function saveEpubIndex(directory: string, path: string, data: string) {
+  const task = indexWrites.then(async () => {
+    await FileSystem.makeDirectoryAsync(directory, { intermediates: true });
+    await FileSystem.writeAsStringAsync(path, data);
+    const files = (await FileSystem.readDirectoryAsync(directory)).filter(name => /^book-[a-f0-9]+\.json$/.test(name));
+    if (files.length <= MAX_SCAN_CACHE_ENTRIES) return;
+    const candidates = await Promise.all(files.filter(name => directory + name !== path).map(async name => {
+      const info = await FileSystem.getInfoAsync(directory + name);
+      return { name, time: info.exists ? info.modificationTime : 0 };
+    }));
+    candidates.sort((a, b) => a.time - b.time);
+    for (const file of candidates.slice(0, files.length - MAX_SCAN_CACHE_ENTRIES))
+      await FileSystem.deleteAsync(directory + file.name, { idempotent: true });
+  });
+  indexWrites = task.catch(() => undefined);
+  return task;
 }
 
 async function sourceFingerprint(sourceUri: string, refresh = false) {

@@ -12,17 +12,18 @@ export function PageTransition({
   children: React.ReactNode;
 }) {
   const { tokens, reducedMotion } = useTheme();
-  const distance = kind === 'tab' ? 0 : kind === 'back' ? -14 : 22;
-  const duration =
-    kind === 'tab' ? tokens.motion.reveal : kind === 'back' ? tokens.motion.normal : tokens.motion.navigation;
-  const progress = useSharedValue(reducedMotion ? 1 : 0);
+  const distance = kind === 'back' ? -10 : 14;
+  const duration = kind === 'back' ? tokens.motion.normal : tokens.motion.navigation;
+  const progress = useSharedValue(reducedMotion || kind === 'tab' ? 1 : 0);
   useEffect(() => {
-    progress.value = reducedMotion ? 1 : withTiming(1, { duration, easing: motionEasing });
-  }, [progress, reducedMotion, duration]);
+    progress.value = reducedMotion || kind === 'tab' ? 1 : withTiming(1, { duration, easing: motionEasing });
+  }, [progress, reducedMotion, duration, kind]);
   const style = useAnimatedStyle(() => ({
-    opacity: 0.72 + 0.28 * progress.value,
     transform: [{ translateX: distance * (1 - progress.value) }],
   }));
+  // The selection indicator already animates the tab change. Fading the
+  // entire screen also fades its thumbnails and exposes the background.
+  if (kind === 'tab' || reducedMotion) return <>{children}</>;
   return (
     <View style={{ flex: 1, backgroundColor: tokens.colors.background }}>
       <Animated.View style={[{ flex: 1 }, style]}>{children}</Animated.View>

@@ -38,11 +38,28 @@ describe('ChapterPrefetcher', () => {
     let finish!: () => void;
     content.prefetch = () => new Promise<void>(resolve => { finish = resolve; });
     const pending = prefetcher.prefetch(book(1), 'start', 1200, async () => content);
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
     await prefetcher.clear();
     finish();
     await pending;
     expect(prefetcher.size).toBe(0);
+    expect(closed).toHaveLength(1);
+  });
+
+  it('hands a session to the reader before its remaining pages finish warming', async () => {
+    const prefetcher = new ChapterPrefetcher();
+    const closed: number[] = [];
+    const content = session(10, [], closed);
+    let finish!: () => void;
+    content.prefetch = () => new Promise<void>(resolve => { finish = resolve; });
+    const pending = prefetcher.prefetch(book(1), 'start', 1200, async () => content);
+    expect(await prefetcher.take(book(1))).toBe(content);
+    await prefetcher.clear();
+    expect(closed).toEqual([]);
+    finish();
+    await pending;
+    expect(prefetcher.size).toBe(0);
+    await content.close();
     expect(closed).toHaveLength(1);
   });
 

@@ -1,5 +1,5 @@
 import { PressableScale } from '../../ui/components/pressable-scale';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { invalidatePageCacheUri, schedulePageCacheTrim } from '../../cache';
@@ -76,11 +76,12 @@ export const ComicPage = React.memo(function ComicPage({
       releaseImage?.();
       schedulePageCacheTrim();
     };
-  }, [page, crop, pageLoader, retryAttempt]);
+  }, [page.index, crop, pageLoader, retryAttempt]);
+  const imageSource = useMemo(() => ({ uri: source }), [source]);
   const image =
     source && !error ? (
       <Image
-        source={{ uri: source }}
+        source={imageSource}
         fadeDuration={0}
         style={styles.epubImage}
         resizeMode="contain"

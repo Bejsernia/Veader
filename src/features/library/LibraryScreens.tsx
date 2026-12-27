@@ -5,7 +5,7 @@ import { ActionMenu } from '../../ui/components/action-menu';
 import { FlashList } from '@shopify/flash-list';
 import { DailyBars } from '../stats/daily-bars';
 import { currentWeekRows } from '../stats/chart-utils';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   BackHandler,
@@ -60,12 +60,16 @@ function SeriesLibrary({
   const { width, height, fontScale, rail } = useTabLayout();
   const grid = getGridLayout(width, fontScale);
   const compactSearch = searching && rail;
-  const visible = series.filter((item) =>
-    [item.title, item.author, item.tags.map((tag) => tag.name).join(' '), item.chapterSearchText]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
-  );
+  const visible = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    if (!search) return series;
+    return series.filter((item) =>
+      [item.title, item.author, item.tags.map((tag) => tag.name).join(' '), item.chapterSearchText]
+        .join(' ')
+        .toLowerCase()
+        .includes(search),
+    );
+  }, [query, series]);
   const featured = series
     .filter((item) => item.currentChapterId !== null)
     .reduce<

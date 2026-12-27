@@ -26,7 +26,8 @@ export function PressableScale({
   const { tokens, reducedMotion } = useTheme();
   const progress = useSharedValue(0);
   const feedback = useAnimatedStyle(() => ({
-    opacity: disabled ? 0.48 : 1 - progress.value * 0.14,
+    // Avoid a second full-area fade over the image during cover presses.
+    opacity: disabled ? 0.48 : 1 - progress.value * (cover ? 0 : 0.08),
     transform: [{ scale: reducedMotion ? 1 : 1 - progress.value * (1 - scale) }],
   }));
   const animate = (down: boolean) => {
