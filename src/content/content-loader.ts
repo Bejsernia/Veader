@@ -175,6 +175,7 @@ export const contentLoader: ContentLoader = {
             try { if (nativeSessionId && native?.closeSession) await native.closeSession(nativeSessionId); }
             finally {
               retained.forEach(release => release()); retained.clear(); releaseSource();
+              releaseSmb();
               schedulePageCacheTrim();
               if (book.remotePath && !book.localUri.startsWith('smb-')) void trimSourceCacheToLimit().catch(console.warn);
             }

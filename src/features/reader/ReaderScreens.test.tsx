@@ -199,6 +199,20 @@ it('flushes on background and waits for saving before returning; save failure ke
   warn.mockRestore();
 });
 
+it('retries a failed chapter without saving progress until the original page is restored', async () => {
+  jest.mocked(contentLoader.open).mockRejectedValueOnce(new Error('网络不可用'));
+  const onProgress = jest.fn();
+  const screen = render(<DocumentReader book={book} back={jest.fn()} onProgress={onProgress} />);
+  expect(await screen.findByText('网络不可用')).toBeTruthy();
+  expect(onProgress).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByLabelText('重试'));
+  await waitFor(() => expect(onProgress).toHaveBeenCalledWith(0.4, 'epub:4'));
+  expect(contentLoader.open).toHaveBeenCalledTimes(2);
+  expect(screen.UNSAFE_getByType(FlatList).props.initialScrollIndex).toBe(4);
+  expect(screen.queryByText('网络不可用')).toBeNull();
+  screen.unmount();
+});
+
 it('does not overwrite history when content has an empty page table', async () => {
   jest
     .mocked(contentLoader.open)

@@ -40,7 +40,7 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
     for (const row of rows) {
       if (/^(smb|ftp):/i.test(String(row.source_uri))) continue;
       await restoreSeriesCover(row, db);
-      if (options.refreshMetadata || !String(row.author ?? '').trim()) {
+      if (row.author_source !== 'manual' && (options.refreshMetadata || !String(row.author ?? '').trim())) {
         const firstChapter = await db.getFirstAsync<any>('SELECT local_uri, original_name, format FROM chapters WHERE series_id = ? ORDER BY chapter_number, original_name LIMIT 1', row.id);
         if (!firstChapter) continue;
         const metadata = await scanSeriesMetadata(firstChapter.local_uri, firstChapter.original_name, firstChapter.format as BookFormat);

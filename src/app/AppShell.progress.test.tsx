@@ -1,11 +1,11 @@
 import React from 'react';
-import { act, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AppShell, type FeatureComponents } from './AppShell';
-import { BackHandler } from 'react-native';
+import { Alert, BackHandler, Text } from 'react-native';
 import { libraryRepository } from '../data/library-repository';
 import { progressRepository } from '../data/progress-repository';
 import { statsRepository } from '../data/stats-repository';
-import type { StoredChapter } from '../domain/models';
+import type { LibrarySeries, StoredChapter } from '../domain/models';
 
 jest.mock('../ui/theme', () => ({ ...jest.requireActual('../ui/theme'), useTheme: () => ({ isDark: false, tokens: jest.requireActual('../ui/theme').lightTokens }) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -47,6 +47,7 @@ it('waits for pending progress and reloads the persisted chapter instead of a st
   let opening!: Promise<void>;
   await act(async () => { opening = detailProps.openChapter(stale); });
   expect(libraryRepository.acquireChapterLocal).not.toHaveBeenCalled();
+  expect(screen.getByText('正在打开章节…')).toBeTruthy();
   await act(async () => { finish(); });
   expect(libraryRepository.acquireChapterLocal).not.toHaveBeenCalled();
   await act(async () => { recover(); await opening; });
@@ -54,6 +55,87 @@ it('waits for pending progress and reloads the persisted chapter instead of a st
   expect(libraryRepository.listChapters).toHaveBeenCalledTimes(1);
   expect(readerProps.book.currentLocation).toBe('epub:80');
   expect(readerProps.book.progress).toBe(0.8);
+  expect(screen.queryByText('正在打开章节…')).toBeNull();
   expect(backListeners.mock.calls[backListeners.mock.calls.length - 1]![1]()).toBe(false);
   screen.unmount(); backListeners.mockRestore();
+});
+
+it('cancels a slow continuation, releases late results and preserves a newer opening', async () => {
+  const chapter = { id: 2, seriesId: 1, remotePath: '/book.epub' } as StoredChapter;
+  const series = { id: 1, currentChapterId: 2 } as LibrarySeries;
+  const release = jest.fn();
+  const nextRelease = jest.fn();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const empty = () => null;
+  const features: FeatureComponents = {
+    Library: ({ continueSeries, importing }) => (
+      <Text onPress={() => continueSeries(series)}>{importing ? '刷新中' : '继续阅读'}</Text>
+    ),
+    DocumentReader: () => <Text>阅读器</Text>,
+    SeriesDetail: empty, Categories: empty, Recent: empty, Me: empty, Sources: empty,
+    CacheSettings: empty, SettingsPage: empty, ReadingStats: empty, ReaderSettings: empty,
+  };
+  jest.mocked(libraryRepository.listChapters).mockResolvedValue([chapter]);
+  jest.mocked(libraryRepository.getChapter).mockResolvedValue(chapter);
+  const finish: (() => void)[] = [];
+  jest.mocked(libraryRepository.acquireChapterLocal).mockImplementation(() =>
+    new Promise(resolve => {
+      const cleanup = finish.length ? nextRelease : release;
+      finish.push(() => resolve({ chapter, release: cleanup }));
+    }),
+  );
+  const screen = render(<AppShell features={features} />);
+  fireEvent.press(await screen.findByText('继续阅读'));
+  await waitFor(() => expect(finish).toHaveLength(1));
+  expect(screen.getByText('正在打开章节…')).toBeTruthy();
+  expect(screen.queryByText('刷新中')).toBeNull();
+  fireEvent.press(screen.getByLabelText('取消'));
+  expect(screen.queryByText('正在打开章节…')).toBeNull();
+  fireEvent.press(screen.getByText('继续阅读'));
+  await waitFor(() => expect(finish).toHaveLength(2));
+  await act(async () => finish[0]!());
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('阅读器')).toBeNull();
+  expect(screen.getByText('正在打开章节…')).toBeTruthy();
+  await act(async () => finish[1]!());
+  expect(screen.getByText('阅读器')).toBeTruthy();
+  expect(alert).not.toHaveBeenCalled();
+  screen.unmount();
+  expect(nextRelease).toHaveBeenCalledTimes(1);
+  alert.mockRestore();
+});
+
+it('retries a failed acquisition and returns to the shelf after a reader render error', async () => {
+  const chapter = { id: 2, seriesId: 1, remotePath: '/book.epub' } as StoredChapter;
+  const series = { id: 1, currentChapterId: 2 } as LibrarySeries;
+  const release = jest.fn();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  const empty = () => null;
+  const features: FeatureComponents = {
+    Library: ({ continueSeries }) => <Text onPress={() => continueSeries(series)}>继续阅读</Text>,
+    DocumentReader: () => { throw new Error('reader render failed'); },
+    SeriesDetail: empty, Categories: empty, Recent: empty, Me: empty, Sources: empty,
+    CacheSettings: empty, SettingsPage: empty, ReadingStats: empty, ReaderSettings: empty,
+  };
+  jest.mocked(libraryRepository.listChapters).mockResolvedValue([chapter]);
+  jest.mocked(libraryRepository.getChapter).mockResolvedValue(chapter);
+  jest.mocked(libraryRepository.acquireChapterLocal)
+    .mockRejectedValueOnce(new Error('远程源不可用'))
+    .mockResolvedValueOnce({ chapter, release });
+  try {
+    const screen = render(<AppShell features={features} />);
+    fireEvent.press(await screen.findByText('继续阅读'));
+    await waitFor(() => expect(alert).toHaveBeenCalledWith('无法打开章节', '远程源不可用', expect.any(Array)));
+    expect(screen.queryByText('正在打开章节…')).toBeNull();
+    const retry = alert.mock.calls[0]![2]!.find(button => button.text === '重试');
+    await act(async () => retry!.onPress!());
+    fireEvent.press(await screen.findByLabelText('返回书架'));
+    expect(screen.getByText('继续阅读')).toBeTruthy();
+    expect(release).toHaveBeenCalledTimes(1);
+    screen.unmount();
+  } finally {
+    log.mockRestore();
+    alert.mockRestore();
+  }
 });

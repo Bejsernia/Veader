@@ -1,13 +1,15 @@
 import * as FileSystem from 'expo-file-system';
-import { acquireChapterLocal } from './library';
+import { acquireChapterLocal, listSeries } from './library';
 import { isCacheLeased } from './data/cache-leases';
 import { trimSourceCacheToLimit } from './cache';
 import type { StoredChapter } from './domain/models';
 
 const mockFiles = new Map<string, number>();
+const mockRows = jest.fn();
+const mockFirst = jest.fn(async () => ({ type: 'ftp', endpoint: 'ftp://test' }));
 const mockRun = jest.fn(async () => undefined);
 jest.mock('./data/database', () => ({
-  getLibraryDatabase: async () => ({ getFirstAsync: async () => ({ type: 'ftp', endpoint: 'ftp://test' }), runAsync: mockRun }),
+  getLibraryDatabase: async () => ({ getAllAsync: mockRows, getFirstAsync: mockFirst, runAsync: mockRun }),
 }));
 jest.mock('./protocols', () => ({ createRemoteSourceAdapter: () => ({}) }));
 jest.mock('./data/remote-download', () => ({
@@ -21,6 +23,23 @@ jest.mock('expo-file-system', () => ({
   deleteAsync: jest.fn(async (uri: string) => { mockFiles.delete(uri); }),
   readAsStringAsync: jest.fn(async () => '{}'),
 }));
+
+it('preserves the manual author and its tag during explicit local metadata refresh', async () => {
+  jest.clearAllMocks();
+  mockRows
+    .mockResolvedValueOnce([{
+      id: 1, title: '作品', source_uri: 'file:///books/', cover_uri: 'file:///documents/covers/1.jpg',
+      author: '手动作者', author_source: 'manual',
+    }])
+    .mockResolvedValueOnce([{ series_id: 1, id: 2, name: '手动作者', kind: 'author', source: 'manual' }]);
+  const [series] = await listSeries({ refreshMetadata: true });
+  expect(series).toMatchObject({
+    author: '手动作者', authorSource: 'manual',
+    tags: [{ id: 2, name: '手动作者', kind: 'author', sources: ['manual'] }],
+  });
+  expect(mockFirst).not.toHaveBeenCalled();
+  expect(mockRun).not.toHaveBeenCalled();
+});
 
 it('returns a readable oversized download and evicts it only after the caller releases it', async () => {
   const chapter = { id: 1, sourceId: 1, remotePath: '/large.epub', remoteSize: 3 * 1024 ** 3, format: 'epub', contentFingerprint: 'large-v1' } as StoredChapter;

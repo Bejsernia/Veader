@@ -1,7 +1,9 @@
+import { ErrorBoundary } from './ErrorBoundary';
+import { Button } from '../ui/components/button';
 import { useTabLayout } from '../ui/tab-layout';
 import { PageTransition } from '../ui/components/motion-views';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, StatusBar, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AppScreen as Screen, AppTab as Tab } from './navigation';
 import { appTabs } from './navigation';
@@ -86,6 +88,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const [selectedStored, setSelectedStored] = useState<StoredBook>();
   const [readerInitialPosition, setReaderInitialPosition] = useState<'start' | 'end'>();
   const [importing, setImporting] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [refreshError, setRefreshError] = useState('');
   const [libraryReady, setLibraryReady] = useState(false);
   const [series, setSeries] = useState<LibrarySeries[]>([]);
@@ -98,6 +101,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     () => () => {
       openingGeneration.current += 1;
       sourceRelease.current?.();
+      sourceRelease.current = undefined;
     },
     [],
   );
@@ -160,8 +164,13 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     };
   }, []);
 
-  const goBack = () => {
+  const cancelOpening = () => {
     openingGeneration.current += 1;
+    setOpening(false);
+  };
+
+  const goBack = () => {
+    cancelOpening();
     const currentScreen = screen;
     setScreen(currentScreen === 'document' ? 'seriesDetail' : 'main');
     if (currentScreen === 'document') {
@@ -185,13 +194,17 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       // The reader owns Back so it can finish saving before navigation.
       // Shell listeners may be registered last and run first on Android.
+      if (opening) {
+        cancelOpening();
+        return true;
+      }
       if (screen === 'document') return false;
       if (screen === 'main') return false;
       goBack();
       return true;
     });
     return () => subscription.remove();
-  }, [screen, selectedSeries]);
+  }, [screen, selectedSeries, opening]);
 
   const refreshLibraries = async () => {
     setImporting(true);
@@ -212,6 +225,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   };
 
   const openSeries = async (value: LibrarySeries) => {
+    setOpening(false);
     const generation = ++openingGeneration.current;
     const chapters = await libraryRepository.listChapters(value.id);
     if (generation !== openingGeneration.current) return;
@@ -221,13 +235,23 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   };
 
   const openChapter = async (
-    chapter: StoredChapter,
+    chapter: StoredChapter | undefined,
     owner: LibrarySeries | undefined = selectedSeries,
     position?: 'start' | 'end',
   ) => {
     const generation = ++openingGeneration.current;
-    setImporting(true);
+    if (screen !== 'document') setOpening(true);
     try {
+      // Continue reading also needs the chapter list before acquisition.
+      if (!chapter && owner) {
+        const chapters = await libraryRepository.listChapters(owner.id);
+        if (generation !== openingGeneration.current) return;
+        chapter = chapters.find(item => item.id === owner.currentChapterId) || chapters[0];
+        if (!chapter) return;
+        setSelectedSeries(owner);
+        setSeriesChapters(chapters);
+      }
+      if (!chapter) return;
       await Promise.all([progressRepository.flush(), sessionCleanup.current, statsRecovery.current]);
       // Chapter rows held by the detail/directory screen can predate the last
       // reading session. Always restore from the persisted row on open.
@@ -249,23 +273,16 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     } catch (reason) {
       if (generation !== openingGeneration.current) return;
       if (screen === 'document') throw reason;
-      Alert.alert('无法打开章节', reason instanceof Error ? reason.message : String(reason));
+      Alert.alert('无法打开章节', reason instanceof Error ? reason.message : String(reason), [
+        { text: '取消', style: 'cancel' },
+        { text: '重试', onPress: () => void openChapter(chapter, owner, position) },
+      ]);
     } finally {
-      setImporting(false);
+      if (generation === openingGeneration.current) setOpening(false);
     }
   };
 
-  const continueSeries = async (value: LibrarySeries) => {
-    const generation = ++openingGeneration.current;
-    const chapters = await libraryRepository.listChapters(value.id);
-    if (generation !== openingGeneration.current) return;
-    const target = chapters.find((chapter) => chapter.id === value.currentChapterId) || chapters[0];
-    if (target) {
-      setSelectedSeries(value);
-      setSeriesChapters(chapters);
-      await openChapter(target, value);
-    }
-  };
+  const continueSeries = (value: LibrarySeries) => openChapter(undefined, value);
 
   const refreshSelectedSeries = async () => {
     await refreshBooks(true);
@@ -278,35 +295,65 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   };
   if (screen === 'document' && selectedStored) {
     return (
-      <features.DocumentReader
+      <ErrorBoundary
         key={selectedStored.id}
-        book={selectedStored}
-        chapters={seriesChapters}
-        initialPosition={readerInitialPosition}
-        onSelectChapter={(chapter, position) => openChapter(chapter, selectedSeries, position)}
-        back={goBack}
-        onProgress={(progress, location) => {
-          if (!('seriesId' in selectedStored)) return;
-          return progressRepository.saveProgress({
-            chapter: selectedStored as StoredChapter,
-            progress,
-            location,
-          });
+        onReturnToLibrary={() => {
+          cancelOpening();
+          setTab('library');
+          setScreen('main');
+          void refreshBooks().catch(console.warn);
         }}
-        onSetCover={(uri) => {
-          if (selectedSeries)
-            void libraryRepository
-              .setSeriesCover(selectedSeries.id, uri)
-              .then(() => refreshBooks())
-              .catch(console.warn);
-        }}
-      />
+      >
+        <features.DocumentReader
+          book={selectedStored}
+          chapters={seriesChapters}
+          initialPosition={readerInitialPosition}
+          onSelectChapter={(chapter, position) => openChapter(chapter, selectedSeries, position)}
+          back={goBack}
+          onProgress={(progress, location) => {
+            if (!('seriesId' in selectedStored)) return;
+            return progressRepository.saveProgress({
+              chapter: selectedStored as StoredChapter,
+              progress,
+              location,
+            });
+          }}
+          onSetCover={(uri) => {
+            if (selectedSeries)
+              void libraryRepository
+                .setSeriesCover(selectedSeries.id, uri)
+                .then(() => refreshBooks())
+                .catch(console.warn);
+          }}
+        />
+      </ErrorBoundary>
     );
   }
+  const openingNotice = opening && (
+    <View
+      accessibilityViewIsModal
+      style={[
+        StyleSheet.absoluteFill,
+        { alignItems: 'center', justifyContent: 'center', backgroundColor: tokens.colors.scrim },
+      ]}
+    >
+      <View style={{
+        alignItems: 'center', gap: 12, padding: 24,
+        backgroundColor: tokens.colors.surface, borderRadius: tokens.radius.lg,
+      }}>
+        <ActivityIndicator color={tokens.colors.primary} />
+        <Text accessibilityLiveRegion="polite" style={{ color: tokens.colors.text }}>正在打开章节…</Text>
+        <Button label="取消" variant="secondary" onPress={cancelOpening} />
+      </View>
+    </View>
+  );
   const page = (children: React.ReactNode) => (
-    <PageTransition key={screen} kind={transition}>
-      {children}
-    </PageTransition>
+    <>
+      <PageTransition key={screen} kind={transition}>
+        {children}
+      </PageTransition>
+      {openingNotice}
+    </>
   );
   if (screen === 'seriesDetail' && selectedSeries) {
     return page(
@@ -408,6 +455,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
         value={tab}
         onChange={(key) => setTab(key as Tab)}
       />
+      {openingNotice}
     </SafeAreaView>
   );
 }

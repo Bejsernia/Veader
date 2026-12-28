@@ -112,6 +112,7 @@ export function DocumentReader({
   }, []);
   const [comic, setComic] = useState<EpubComic>();
   const [error, setError] = useState('');
+  const [openAttempt, setOpenAttempt] = useState(0);
   const [menu, setMenu] = useState(false);
   const [chapterDirectory, setChapterDirectory] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -345,8 +346,9 @@ export function DocumentReader({
             .catch(() => undefined);
       })
       .catch((reason) => {
+        if (!active) return;
         void libraryRepository.recordContentInfo(book.id, 0, 'error').catch(console.warn);
-        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+        setError(reason instanceof Error ? reason.message : String(reason));
       });
     return () => {
       active = false;
@@ -362,7 +364,7 @@ export function DocumentReader({
     };
     // Geometry changes remount only the pager, never the content session or its
     // saved entry position. AppShell keys the reader by chapter ID.
-  }, [book.id, initialPosition, preferencesReady]);
+  }, [book.id, initialPosition, preferencesReady, openAttempt]);
   useEffect(() => {
     // During a native smooth scroll currentPage is only a visual preview. Do
     // not start decoding or prefetching from that preview; wait for the
@@ -691,6 +693,7 @@ export function DocumentReader({
         <View style={styles.readerMessage}>
           <Ionicons name="warning-outline" size={38} color={readerAppearance.dark.accent} />
           <Text style={styles.errorText}>{error}</Text>
+          <Button label="重试" onPress={() => setOpenAttempt(attempt => attempt + 1)} />
         </View>
       </SafeAreaView>
     );

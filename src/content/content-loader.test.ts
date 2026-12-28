@@ -13,14 +13,17 @@ jest.mock('../epub-native', () => ({
 }));
 
 const mockOpenSession = jest.fn(async (input: { sessionId: string }) => input.sessionId);
+const mockCloseSmbEpub = jest.fn();
 const mockCloseSession = jest.fn(async () => undefined);
 
 jest.mock('../platform/nativeContracts', () => ({
+  getRemoteSource: () => ({ closeSmbEpub: mockCloseSmbEpub }),
   getDocumentReader: () => ({ openSession: mockOpenSession, closeSession: mockCloseSession }),
 }));
 
 import { contentLoader } from './content-loader';
-import { loadMobiPage } from '../content';
+import { loadEpubComic, loadMobiPage } from '../content';
+import { smbChapterUri, waitForSmbIdle } from '../data/smb-reading';
 import { isCacheLeased } from '../data/cache-leases';
 
 const locator = (format: 'epub' | 'pdf' | 'mobi') => ({
@@ -32,6 +35,37 @@ const locator = (format: 'epub' | 'pdf' | 'mobi') => ({
 
 describe('content loader boundary', () => {
   beforeEach(() => jest.clearAllMocks());
+
+  const smb = { ...locator('epub'), uri: smbChapterUri('smb://example.test/share', '/book.epub', '10:20') };
+
+  it.each([false, true])('releases SMB exactly once and resumes indexing even if native close fails: %s', async fail => {
+    const session = await contentLoader.open(smb, { sessionId: 'reader-smb' });
+    const resume = jest.fn();
+    const idle = waitForSmbIdle().then(resume);
+    await Promise.resolve();
+    expect(resume).not.toHaveBeenCalled();
+    if (fail) mockCloseSession.mockRejectedValueOnce(new Error('close failed'));
+    const closing = session.close();
+    expect(session.close()).toBe(closing);
+    if (fail) await expect(closing).rejects.toThrow('close failed');
+    else await closing;
+    expect(mockCloseSmbEpub).toHaveBeenCalledTimes(1);
+    expect(mockCloseSmbEpub).toHaveBeenCalledWith(smb.uri);
+    expect(isCacheLeased(smb.uri)).toBe(false);
+    await idle;
+    expect(resume).toHaveBeenCalledTimes(1);
+    await expect(waitForSmbIdle()).resolves.toBeUndefined();
+  });
+
+  it('releases the SMB lease when parsing fails during open', async () => {
+    jest.mocked(loadEpubComic).mockRejectedValueOnce(new Error('bad index'));
+    await expect(contentLoader.open(smb, { sessionId: 'reader-failed' })).rejects.toThrow('bad index');
+    expect(mockCloseSession).toHaveBeenCalledWith('reader-failed');
+    expect(mockCloseSmbEpub).toHaveBeenCalledTimes(1);
+    expect(mockCloseSmbEpub).toHaveBeenCalledWith(smb.uri);
+    expect(isCacheLeased(smb.uri)).toBe(false);
+    await expect(waitForSmbIdle()).resolves.toBeUndefined();
+  });
 
   it('accepts all supported formats and returns normalized metadata', async () => {
     for (const format of ['epub', 'pdf', 'mobi'] as const) {

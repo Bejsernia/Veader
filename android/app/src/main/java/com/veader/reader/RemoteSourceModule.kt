@@ -83,8 +83,11 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
       val payload = Base64.decode(stored, Base64.DEFAULT); val iv = payload.copyOfRange(0, 12); val encrypted = payload.copyOfRange(12, payload.size)
       val cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
       val values = String(cipher.doFinal(encrypted), Charsets.UTF_8).split('\u0000', limit = 2)
-      (values.getOrNull(0).orEmpty()) to (values.getOrNull(1).orEmpty())
-    } catch (_: Exception) { "" to "" }
+      require(values.size == 2)
+      values[0] to values[1]
+    } catch (error: Exception) {
+      throw IllegalStateException("无法读取已保存的远程凭据，请重新保存账号和密码。", error)
+    }
   }
 
   private fun secretKey(): SecretKey {
@@ -100,14 +103,32 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
 
   private fun digest(value: String): String = java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
-  private fun scanFtp(endpoint: String, username: String, password: String): List<Entry> {
-    val uri = URI(endpoint); val client = FTPClient(); val result = mutableListOf<Entry>()
-    client.connect(uri.host, if (uri.port > 0) uri.port else 21)
-    if (!client.login(username.ifBlank { "anonymous" }, password.ifBlank { "anonymous@" })) throw IllegalArgumentException("FTP 登录失败")
-    client.enterLocalPassiveMode(); client.setFileType(org.apache.commons.net.ftp.FTP.BINARY_FILE_TYPE)
-    scanFtpDirectory(client, normalize(uri.path), result, 0)
-    client.logout(); client.disconnect(); return result
+  private fun <T> withFtp(endpoint: String, username: String, password: String, action: (FTPClient, URI) -> T): T {
+    val uri = URI(endpoint)
+    val client = FTPClient()
+    val timeoutMs = 20_000
+    client.connectTimeout = timeoutMs
+    client.defaultTimeout = timeoutMs
+    @Suppress("DEPRECATION") // The Duration overload requires Android API 26.
+    client.setDataTimeout(timeoutMs)
+    try {
+      client.connect(uri.host, if (uri.port > 0) uri.port else 21)
+      if (!client.login(username.ifBlank { "anonymous" }, password.ifBlank { "anonymous@" })) throw IllegalArgumentException("FTP 登录失败")
+      client.enterLocalPassiveMode()
+      client.setFileType(org.apache.commons.net.ftp.FTP.BINARY_FILE_TYPE)
+      return action(client, uri)
+    } finally {
+      if (client.isConnected) runCatching { client.logout() }
+      runCatching { client.disconnect() }
+    }
   }
+
+  private fun scanFtp(endpoint: String, username: String, password: String): List<Entry> =
+    withFtp(endpoint, username, password) { client, uri ->
+      val result = mutableListOf<Entry>()
+      scanFtpDirectory(client, normalize(uri.path), result, 0)
+      result
+    }
 
   private fun scanFtpDirectory(client: FTPClient, path: String, result: MutableList<Entry>, depth: Int) {
     if (depth > 12) return
@@ -115,17 +136,16 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
       if (file.name == "." || file.name == "..") return@forEach
       val child = join(path, file.name)
       if (file.isDirectory) scanFtpDirectory(client, child, result, depth + 1)
-      else if (isBook(file.name)) result.add(Entry(file.name, child, file.size, false))
+      else if (isBook(file.name)) result.add(Entry(file.name, child, file.size, false, file.timestamp?.timeInMillis))
     }
   }
 
   private fun downloadFtp(endpoint: String, remotePath: String, username: String, password: String, target: File) {
-    val uri = URI(endpoint); val client = FTPClient()
-    client.connect(uri.host, if (uri.port > 0) uri.port else 21)
-    if (!client.login(username.ifBlank { "anonymous" }, password.ifBlank { "anonymous@" })) throw IllegalArgumentException("FTP 登录失败")
-    client.enterLocalPassiveMode(); client.setFileType(org.apache.commons.net.ftp.FTP.BINARY_FILE_TYPE)
-    target.outputStream().use { output -> if (!client.retrieveFile(remotePath, output)) throw IllegalArgumentException("FTP 文件下载失败") }
-    client.logout(); client.disconnect()
+    withFtp(endpoint, username, password) { client, _ ->
+      target.outputStream().use { output ->
+        if (!client.retrieveFile(remotePath, output)) throw IllegalArgumentException("FTP 文件下载失败")
+      }
+    }
   }
 
   private class SmbConnection(val client: SMBClient, val share: DiskShare) : AutoCloseable {
