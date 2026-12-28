@@ -116,9 +116,10 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
       if (!client.login(username.ifBlank { "anonymous" }, password.ifBlank { "anonymous@" })) throw IllegalArgumentException("FTP 登录失败")
       client.enterLocalPassiveMode()
       client.setFileType(org.apache.commons.net.ftp.FTP.BINARY_FILE_TYPE)
-      return action(client, uri)
-    } finally {
+      val result = action(client, uri)
       if (client.isConnected) runCatching { client.logout() }
+      return result
+    } finally {
       runCatching { client.disconnect() }
     }
   }

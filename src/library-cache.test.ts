@@ -1,17 +1,22 @@
 import * as FileSystem from 'expo-file-system';
-import { acquireChapterLocal, listSeries } from './library';
+import { Platform } from 'react-native';
+import { acquireChapterLocal, listSeries, refreshAllLibraries } from './library';
 import { isCacheLeased } from './data/cache-leases';
 import { trimSourceCacheToLimit } from './cache';
 import type { StoredChapter } from './domain/models';
 
 const mockFiles = new Map<string, number>();
 const mockRows = jest.fn();
+const mockList = jest.fn();
 const mockFirst = jest.fn(async () => ({ type: 'ftp', endpoint: 'ftp://test' }));
 const mockRun = jest.fn(async () => undefined);
 jest.mock('./data/database', () => ({
+  initializeDatabase: async () => undefined,
   getLibraryDatabase: async () => ({ getAllAsync: mockRows, getFirstAsync: mockFirst, runAsync: mockRun }),
 }));
-jest.mock('./protocols', () => ({ createRemoteSourceAdapter: () => ({}) }));
+jest.mock('./protocols', () => ({
+  createRemoteSourceAdapter: () => ({ connect: async () => {}, list: mockList, disconnect: async () => {} }),
+}));
 jest.mock('./data/remote-download', () => ({
   downloadRemoteFile: async ({ targetUri }: { targetUri: string }) => { mockFiles.set(targetUri, 3 * 1024 ** 3); },
 }));
@@ -23,6 +28,23 @@ jest.mock('expo-file-system', () => ({
   deleteAsync: jest.fn(async (uri: string) => { mockFiles.delete(uri); }),
   readAsStringAsync: jest.fn(async () => '{}'),
 }));
+
+it('reports credential and FTP login failures separately when refreshing remote sources', async () => {
+  const credentials = '无法读取已保存的远程凭据，请重新保存账号和密码。';
+  mockRows.mockResolvedValueOnce([
+    { id: 1, type: 'smb', name: 'NAS', endpoint: 'smb://test/share', enabled: 1 },
+    { id: 2, type: 'ftp', name: 'FTP', endpoint: 'ftp://test', enabled: 1 },
+  ]).mockResolvedValueOnce([]);
+  mockList.mockRejectedValueOnce(new Error(credentials)).mockRejectedValueOnce(new Error('FTP 登录失败'));
+  const onError = jest.fn();
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    await refreshAllLibraries(undefined, onError);
+  } finally {
+    platform.restore();
+  }
+  expect(onError.mock.calls).toEqual([['NAS · ' + credentials], ['FTP · FTP 登录失败']]);
+});
 
 it('preserves the manual author and its tag during explicit local metadata refresh', async () => {
   jest.clearAllMocks();

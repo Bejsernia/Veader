@@ -377,13 +377,15 @@ export async function refreshAllLibraries(
         }
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        const detail = reason.includes('STATUS_LOGON_FAILURE')
-          ? '登录失败，请检查用户名和密码'
-          : reason.includes('STATUS_ACCESS_DENIED')
-            ? '没有读取目录的权限'
-            : /STATUS_BAD_NETWORK_NAME|STATUS_OBJECT_PATH_NOT_FOUND|STATUS_OBJECT_NAME_NOT_FOUND/.test(reason)
-              ? '找不到共享目录，请检查共享名和路径'
-              : '刷新失败，请检查网络和服务器目录';
+        const detail = reason.includes('无法读取已保存的远程凭据') || reason.includes('FTP 登录失败')
+          ? reason
+          : reason.includes('STATUS_LOGON_FAILURE')
+            ? '登录失败，请检查用户名和密码'
+            : reason.includes('STATUS_ACCESS_DENIED')
+              ? '没有读取目录的权限'
+              : /STATUS_BAD_NETWORK_NAME|STATUS_OBJECT_PATH_NOT_FOUND|STATUS_OBJECT_NAME_NOT_FOUND/.test(reason)
+                ? '找不到共享目录，请检查共享名和路径'
+                : '刷新失败，请检查网络和服务器目录';
         onRemoteError?.(source.name + ' · ' + detail);
       }
       finally { await adapter.disconnect().catch(() => undefined); }
