@@ -18,6 +18,7 @@ import {
 import type { EpubComic } from '../content';
 import { clearEpubSession } from '../epub-native';
 import { getDocumentReader } from '../platform/nativeContracts';
+import { retainSmbChapter } from '../data/smb-reading';
 import { acquireCacheLease } from '../data/cache-leases';
 import { invalidatePageCacheUri, schedulePageCacheTrim, trimSourceCacheToLimit } from '../cache';
 
@@ -93,6 +94,7 @@ export const contentLoader: ContentLoader = {
     const book = bookFromLocator(locator);
     const native = getDocumentReader();
     const releaseSource = acquireCacheLease(book.localUri);
+    const releaseSmb = retainSmbChapter(book.localUri);
     let nativeSessionId: string | undefined;
     let comic: EpubComic;
     try {
@@ -106,6 +108,7 @@ export const contentLoader: ContentLoader = {
           : await loadPdfComic(book);
     } catch (error) {
       releaseSource();
+      releaseSmb();
       if (nativeSessionId && native?.closeSession) await native.closeSession(nativeSessionId).catch(() => undefined);
       throw error;
     }
@@ -173,7 +176,7 @@ export const contentLoader: ContentLoader = {
             finally {
               retained.forEach(release => release()); retained.clear(); releaseSource();
               schedulePageCacheTrim();
-              if (book.remotePath) void trimSourceCacheToLimit().catch(console.warn);
+              if (book.remotePath && !book.localUri.startsWith('smb-')) void trimSourceCacheToLimit().catch(console.warn);
             }
           }
         })();

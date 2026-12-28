@@ -96,3 +96,10 @@
 - Android 14 project emulator, 2400 × 1080 at 420 dpi. Checked the rail, shelf, categories, recent reading, statistics, split detail, reader, chapter directory, menus and both settings layouts. Tested all six color pairs, a cold restart and light and dark mode. Verified a seek from page 66 to 84 and back, then rotated to portrait at page 66.
 - Android resized the available layout when the keyboard opened. Confirmed the navigation rail hides while space is limited and returns after dismissal. Tested the shelf query fuji and settings query FTP.
 - TypeScript with unused checks and Jest passed (36 suites, 142 tests). Verified the local Android APK signature.
+
+## Android SMB reading and offline shelf
+
+- The Android 14 emulator indexed 21 remote series alongside three local series. The shelf and recent reading were available after restarting with airplane mode enabled. A previously cached EPUB page was readable offline. Network access was restored afterward.
+- The original whole-file path took about 50.6 seconds to display a 382-page EPUB. Reopening after the 256 MB source limit evicted the archive took over 50 seconds. With range reads, the same volume opened at page 2 in about 8.3 seconds during indexing. A cached reopen was observed at 4.9 seconds and a later build at 7.25 seconds. These are approximate tap-to-screenshot times and include emulator and capture overhead.
+- Verified EPUB page changes and a jump to page 231, plus rendering a 101-page SMB PDF through page 4. The remote source cache reported 0 KB. The index and thumbnails are stored independently of the page cache. SMB MOBI needs a live sample for end-to-end testing.
+- TypeScript and Jest passed (37 suites, 146 tests). APK signature verified. The project emulator was left open.

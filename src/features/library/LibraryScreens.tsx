@@ -20,6 +20,7 @@ import { tagRepository } from '../../data/tag-repository';
 import type { LibrarySeries, LibraryTag, ReadingStatsSummary, StoredChapter } from '../../domain/models';
 import { BookCover } from '../../ui/components/book-cover';
 import { FloatingPanel, PanelHeader } from '../../ui/components/floating-panel';
+import { Notice } from '../../ui/components/notice';
 import { Button } from '../../ui/components/button';
 import { ChapterRow } from '../../ui/components/chapter-row';
 import { EmptyState } from '../../ui/components/empty-state';
@@ -42,6 +43,7 @@ import { SeriesCard, compactAuthor, formatReadingDuration } from '../shared/libr
 function SeriesLibrary({
   series,
   importing,
+  refreshError,
   refreshLibraries,
   openSeries,
   continueSeries,
@@ -49,6 +51,7 @@ function SeriesLibrary({
 }: {
   series: LibrarySeries[];
   importing: boolean;
+  refreshError?: string;
   refreshLibraries: () => void;
   openSeries: (value: LibrarySeries) => void;
   continueSeries: (value: LibrarySeries) => void;
@@ -159,6 +162,7 @@ function SeriesLibrary({
                 )}
               </>
             )}
+            {!searching && !!refreshError && <Notice message={refreshError} error />}
             {!searching && featured && (
               <ContinueReading series={featured} onPress={() => continueSeries(featured)} />
             )}

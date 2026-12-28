@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   DimensionValue,
+  findNodeHandle,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -13,6 +14,7 @@ import {
   ViewStyle,
   useWindowDimensions,
 } from 'react-native';
+import { setModalNavigationBar } from '../../platform/system-bars';
 import { IconButton } from './icon-button';
 import Animated, {
   cancelAnimation,
@@ -138,7 +140,8 @@ type Props = {
 // The modal itself never slides. Position the menu in window coordinates, and
 // leave scrolling and keyboard avoidance to the centered form variant.
 export function FloatingPanel({ visible, onClose, children, style, maxHeight = '92%', anchor }: Props) {
-  const { tokens, reducedMotion } = useTheme();
+  const { tokens, reducedMotion, isDark } = useTheme();
+  const modal = useRef<Modal>(null);
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
   const lastAnchor = useRef(anchor);
@@ -202,6 +205,13 @@ export function FloatingPanel({ visible, onClose, children, style, maxHeight = '
     },
     [progress],
   );
+  const syncBars = () => {
+    if (Platform.OS === 'android')
+      setModalNavigationBar(findNodeHandle(modal.current), tokens.colors.background, isDark);
+  };
+  useEffect(() => {
+    if (visible && shown.current) syncBars();
+  }, [visible, isDark, tokens.colors.background]);
   const shift = placement ? (placement.up ? 8 : -8) : 12;
   const panelStyle = useAnimatedStyle(() => ({
     opacity: progress.value,
@@ -215,12 +225,14 @@ export function FloatingPanel({ visible, onClose, children, style, maxHeight = '
   if (!present) return null;
   return (
     <Modal
+      ref={modal}
       visible={present}
       transparent
       animationType="none"
       onRequestClose={onClose}
       onShow={() => {
         shown.current = true;
+        syncBars();
         if (visibleRef.current)
           progress.value = reducedMotion ? 1 : withTiming(1, { duration, easing: motionEasing });
       }}

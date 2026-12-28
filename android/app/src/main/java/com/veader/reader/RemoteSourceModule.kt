@@ -2,15 +2,19 @@ package com.veader.reader
 
 import android.net.Uri
 import com.facebook.react.bridge.*
+import com.facebook.react.module.annotations.ReactModule
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.msfscc.FileAttributes
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.smbj.SMBClient
+import com.hierynomus.smbj.SmbConfig
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
+import com.hierynomus.smbj.share.File as SmbFile
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.share.DiskShare
-import com.hierynomus.smbj.share.File as SmbFile
 import org.apache.commons.net.ftp.FTPClient
 import java.io.File
 import java.io.FileOutputStream
@@ -26,6 +30,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 
 /** FTP and SMB2/3 are implemented here; JavaScript only receives plain entries. */
+@ReactModule(name = "RemoteSource")
 class RemoteSourceModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "RemoteSource"
 
@@ -51,7 +56,7 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
       val entries = if (type.equals("ftp", true)) scanFtp(endpoint, credentials.first, credentials.second) else scanSmb(endpoint, credentials.first, credentials.second)
       val result = Arguments.createArray()
       entries.forEach { entry ->
-        val map = Arguments.createMap(); map.putString("name", entry.name); map.putString("path", entry.path); map.putDouble("size", entry.size.toDouble()); map.putBoolean("directory", entry.directory); result.pushMap(map)
+        val map = Arguments.createMap(); map.putString("name", entry.name); map.putString("path", entry.path); map.putDouble("size", entry.size.toDouble()); map.putBoolean("directory", entry.directory); entry.modifiedAt?.let { map.putDouble("modifiedAt", it.toDouble()) }; result.pushMap(map)
       }
       promise.resolve(result)
     } catch (error: Exception) { promise.reject("REMOTE_SCAN_FAILED", error.message, error) }
@@ -69,7 +74,7 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
     } catch (error: Exception) { promise.reject("REMOTE_DOWNLOAD_FAILED", error.message, error) }
   }
 
-  private data class Entry(val name: String, val path: String, val size: Long, val directory: Boolean)
+  private data class Entry(val name: String, val path: String, val size: Long, val directory: Boolean, val modifiedAt: Long? = null)
 
   private fun resolveCredentials(endpoint: String, username: String, password: String): Pair<String, String> {
     if (username.isNotBlank() || password.isNotBlank()) return username to password
@@ -123,32 +128,189 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
     client.logout(); client.disconnect()
   }
 
-  private fun scanSmb(endpoint: String, username: String, password: String): List<Entry> {
-    val target = parseSmb(endpoint); val client = SMBClient(); val result = mutableListOf<Entry>(); val connection = client.connect(target.host)
-    val session = connection.authenticate(AuthenticationContext(username, password.toCharArray(), "")); val share = session.connectShare(target.share) as DiskShare
-    try { scanSmbDirectory(share, target.path, result, 0) } finally { share.close(); session.close(); connection.close(); client.close() }
-    return result
+  private class SmbConnection(val client: SMBClient, val share: DiskShare) : AutoCloseable {
+    override fun close() {
+      try { share.close() } finally { client.close() }
+    }
   }
+
+  private fun connectSmb(endpoint: String, username: String, password: String): SmbConnection {
+    val target = parseSmb(endpoint)
+    val credentials = if (username.isBlank() && password.isEmpty()) AuthenticationContext.guest()
+      else AuthenticationContext(username, password.toCharArray(), "")
+    val client = SMBClient(SmbConfig.builder().withReadBufferSize(1024 * 1024).withTimeout(20, TimeUnit.SECONDS).build())
+    try {
+      val session = client.connect(target.host).authenticate(credentials)
+      return SmbConnection(client, session.connectShare(target.share) as DiskShare)
+    } catch (error: Exception) {
+      client.close()
+      throw error
+    }
+  }
+
+  private fun <T> withSmbShare(
+    endpoint: String, username: String, password: String, work: (DiskShare, String) -> T
+  ): T = connectSmb(endpoint, username, password).use { work(it.share, parseSmb(endpoint).path) }
+
+  private fun openFile(share: DiskShare, remotePath: String): SmbFile = share.openFile(
+    remotePath.trimStart('/').replace('/', '\\'), EnumSet.of(AccessMask.GENERIC_READ),
+    EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL), SMB2ShareAccess.ALL,
+    SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)
+  )
+
+  private fun scanSmb(endpoint: String, username: String, password: String): List<Entry> =
+    withSmbShare(endpoint, username, password) { share, path ->
+      val result = mutableListOf<Entry>()
+      scanSmbDirectory(share, path, result, 0)
+      result
+    }
 
   private fun scanSmbDirectory(share: DiskShare, path: String, result: MutableList<Entry>, depth: Int) {
     if (depth > 12) return
-    share.list(path).forEach { item ->
+    share.list(path.trimStart('/').replace('/', '\\')).forEach { item ->
       val name = item.fileName
       if (name == "." || name == "..") return@forEach
       val child = join(path, name)
       val directory = (item.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value) != 0L
       if (directory) scanSmbDirectory(share, child, result, depth + 1)
-      else if (isBook(name)) result.add(Entry(name, child, item.endOfFile, false))
+      else if (isBook(name)) result.add(Entry(name, child, item.endOfFile, false, item.lastWriteTime.toEpoch(TimeUnit.MILLISECONDS)))
     }
   }
 
   private fun downloadSmb(endpoint: String, remotePath: String, username: String, password: String, target: File) {
-    val parsed = parseSmb(endpoint); val client = SMBClient(); val connection = client.connect(parsed.host)
-    val session = connection.authenticate(AuthenticationContext(username, password.toCharArray(), "")); val share = session.connectShare(parsed.share) as DiskShare
+    withSmbShare(endpoint, username, password) { share, _ ->
+      openFile(share, remotePath).use { file ->
+        target.outputStream().use { output -> file.read(output) }
+      }
+    }
+  }
+
+  private val readerWorker = Executors.newSingleThreadExecutor()
+  private val indexWorker = Executors.newSingleThreadExecutor()
+  private val readers = mutableMapOf<String, SmbEpub>()
+  private var indexConnection: SmbConnection? = null
+  private var indexEndpoint: String? = null
+
+  private fun archive(uri: String, indexing: Boolean): SmbEpub {
+    return SmbEpub(context.filesDir, digest(uri)) { openChannel(uri, indexing) }
+  }
+
+  internal fun openChannel(uri: String, indexing: Boolean): SmbZipChannel {
+    val parsed = Uri.parse(uri)
+    val endpoint = requireNotNull(parsed.getQueryParameter("endpoint"))
+    val path = requireNotNull(parsed.getQueryParameter("path"))
+    val version = requireNotNull(parsed.getQueryParameter("version"))
+    val (user, password) = resolveCredentials(endpoint, "", "")
+    val connection = if (indexing) {
+      if (indexEndpoint != endpoint || indexConnection == null) {
+        indexConnection?.close()
+        indexConnection = connectSmb(endpoint, user, password)
+        indexEndpoint = endpoint
+      }
+      requireNotNull(indexConnection)
+    } else connectSmb(endpoint, user, password)
     try {
-      val file: SmbFile = share.openFile(remotePath, EnumSet.of(AccessMask.GENERIC_READ), EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL), SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE))
-      file.inputStream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }; file.close()
-    } finally { share.close(); session.close(); connection.close(); client.close() }
+      val file = openFile(connection.share, path)
+      try {
+        val channel = SmbZipChannel(file) {
+          try { file.close() } finally { if (!indexing) connection.close() }
+        }
+        check(version == channel.version || version == "${channel.size()}:0") { "远程文件已更新，请刷新漫画源" }
+        return channel
+      } catch (error: Exception) {
+        file.close()
+        throw error
+      }
+    } catch (error: Exception) {
+      if (!indexing) connection.close()
+      throw error
+    }
+  }
+
+  @ReactMethod
+  fun indexSmbDocument(uri: String, format: String, cover: Boolean, promise: Promise) {
+    indexWorker.execute {
+      try {
+        val reader = requireNotNull(context.getNativeModule(DocumentReaderModule::class.java))
+        promise.resolve(reader.indexRemote(uri, format, cover))
+      } catch (error: Exception) {
+        runCatching { indexConnection?.close() }
+        indexConnection = null
+        promise.reject("SMB_INDEX_FAILED", error.message, error)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun indexSmbEpub(uri: String, cover: Boolean, promise: Promise) {
+    indexWorker.execute {
+      try {
+        archive(uri, true).use { promise.resolve(it.metadata(cover, false)) }
+      } catch (error: Exception) {
+        runCatching { indexConnection?.close() }
+        indexConnection = null
+        promise.reject("SMB_INDEX_FAILED", error.message, error)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun finishSmbIndex() {
+    indexWorker.execute {
+      runCatching { indexConnection?.close() }
+      indexConnection = null
+      indexEndpoint = null
+    }
+  }
+
+  @ReactMethod
+  fun readSmbEpub(uri: String, promise: Promise) {
+    readerWorker.execute {
+      try {
+        val book = readers.getOrPut(uri) { archive(uri, false) }
+        promise.resolve(book.metadata(false, true))
+      } catch (error: Exception) {
+        runCatching { readers.remove(uri)?.close() }
+        promise.reject("SMB_EPUB_FAILED", error.message, error)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun extractSmbPages(uri: String, entries: ReadableArray, directory: String, names: ReadableArray, promise: Promise) {
+    readerWorker.execute {
+      try {
+        val book = readers.getOrPut(uri) { archive(uri, false) }
+        val target = File(requireNotNull(Uri.parse(directory).path))
+        require(entries.size() == names.size())
+        for (i in 0 until entries.size()) {
+          book.extract(requireNotNull(entries.getString(i)), target, requireNotNull(names.getString(i)))
+        }
+        promise.resolve(null)
+      } catch (error: Exception) {
+        runCatching { readers.remove(uri)?.close() }
+        promise.reject("SMB_PAGE_FAILED", error.message, error)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun closeSmbEpub(uri: String) {
+    readerWorker.execute {
+      runCatching { readers.remove(uri)?.close() }
+      if (uri.startsWith("smb-document://")) context.getNativeModule(DocumentReaderModule::class.java)?.closeRemote(uri)
+    }
+  }
+
+  override fun invalidate() {
+    finishSmbIndex()
+    indexWorker.shutdown()
+    readerWorker.execute {
+      readers.values.forEach { runCatching { it.close() } }
+      readers.clear()
+    }
+    readerWorker.shutdown()
+    super.invalidate()
   }
 
   private data class SmbTarget(val host: String, val share: String, val path: String)

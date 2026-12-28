@@ -459,9 +459,9 @@ export function CacheSettings({ back }: { back: () => void }) {
   const clear = (kind: CacheKind) => run(() => cacheManager.clear(kind), '清理完成；正在使用的文件会保留。');
   return (
     <Screen scroll contentStyle={{ paddingHorizontal: 14 }}>
-      <ScreenHeader style={{ marginHorizontal: 12 }} title="缓存" back={back} />
+      <ScreenHeader style={{ marginHorizontal: 16 }} title="缓存" back={back} />
       <SettingsGroup>
-        <View style={{ paddingVertical: 16, gap: 6 }}>
+        <View style={{ paddingTop: 16, paddingBottom: 12, gap: 6 }}>
           <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>总占用</Text>
           <Text
             style={[tokens.typography.display, { color: tokens.colors.text, fontVariant: ['tabular-nums'] }]}
@@ -496,13 +496,13 @@ export function CacheSettings({ back }: { back: () => void }) {
             )}
           </View>
         </View>
-        <View style={{ gap: 12, paddingVertical: 16 }}>
+        <View style={{ gap: 12, paddingTop: 8, paddingBottom: 16 }}>
           {(
             [
               ['页面缓存', usage?.page, tokens.colors.primary],
               ['远程源文件', usage?.source, tokens.colors.accent],
               [
-                '临时封面与其他',
+                '其他临时文件',
                 usage ? usage.cover + usage.other + usage.session : undefined,
                 tokens.colors.mutedText,
               ],
@@ -517,7 +517,7 @@ export function CacheSettings({ back }: { back: () => void }) {
                 style={[
                   tokens.typography.supporting,
                   {
-                    maxWidth: '48%',
+                    minWidth: 92,
                     textAlign: 'right',
                     color: tokens.colors.mutedText,
                     fontVariant: ['tabular-nums'],
@@ -531,38 +531,42 @@ export function CacheSettings({ back }: { back: () => void }) {
         </View>
       </SettingsGroup>
       <SectionHeader compact title="缓存额度" />
-      <TextField
-        label="页面缓存上限（MB）"
-        value={pageLimit}
-        onChangeText={(v) => {
-          setMessage('');
-          setPageLimit(v);
-        }}
-        keyboardType="number-pad"
-        editable={ready && !busy}
-        error={pageError}
-      />
-      <TextField
-        label="远程源文件上限（MB）"
-        value={sourceLimit}
-        onChangeText={(v) => {
-          setMessage('');
-          setSourceLimit(v);
-        }}
-        keyboardType="number-pad"
-        editable={ready && !busy}
-        error={sourceError}
-      />
-      <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginBottom: 16 }]}>
-        保存后按上限清理缓存。正在阅读的文件暂时保留，关闭后再回收。
-      </Text>
+      <SettingsGroup>
+        <View style={{ paddingTop: 16 }}>
+          <TextField
+            label="页面缓存上限（MB）"
+            value={pageLimit}
+            onChangeText={(v) => {
+              setMessage('');
+              setPageLimit(v);
+            }}
+            keyboardType="number-pad"
+            editable={ready && !busy}
+            error={pageError}
+          />
+          <TextField
+            label="远程源文件上限（MB）"
+            value={sourceLimit}
+            onChangeText={(v) => {
+              setMessage('');
+              setSourceLimit(v);
+            }}
+            keyboardType="number-pad"
+            editable={ready && !busy}
+            error={sourceError}
+          />
+          <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText, marginBottom: 16 }]}>
+            清理缓存会保留书架、封面和阅读历史。正在使用的文件会暂时保留。
+          </Text>
+          <Button
+            label="保存缓存上限"
+            onPress={save}
+            disabled={!ready || !!pageError || !!sourceError || busy}
+          />
+        </View>
+      </SettingsGroup>
+      <SectionHeader compact title="清理" />
       <View style={{ gap: 12 }}>
-        <Button
-          label="保存缓存上限"
-          onPress={save}
-          disabled={!ready || !!pageError || !!sourceError || busy}
-        />
-        <SectionHeader compact title="清理" />
         <Button
           label="清理页面缓存"
           icon="trash-outline"

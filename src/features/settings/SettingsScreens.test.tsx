@@ -37,10 +37,10 @@ jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('reac
 jest.mock('../../data/cache-manager', () => ({
   cacheManager: {
     getBreakdown: jest.fn(async () => ({ page: 0, source: 0, cover: 0, other: 0, session: 0, total: 0 })),
-    getPageLimitMb: jest.fn(async () => 512),
-    getSourceLimitMb: jest.fn(async () => 2048),
+    getPageLimitMb: jest.fn(async () => 256),
+    getSourceLimitMb: jest.fn(async () => 256),
     setPageLimitMb: jest.fn(async () => 256),
-    setSourceLimitMb: jest.fn(async () => 2048),
+    setSourceLimitMb: jest.fn(async () => 256),
     clear: jest.fn(),
   },
 }));
@@ -80,15 +80,15 @@ it('shows the Veader entry and the author GitHub link without about copy', () =>
 it('keeps cache edits as drafts, rejects invalid limits and saves only on explicit action', async () => {
   const screen = render(<CacheSettings back={jest.fn()} />);
   const field = screen.getByLabelText('页面缓存上限（MB）');
-  await waitFor(() => expect(field.props.value).toBe('512'));
+  await waitFor(() => expect(field.props.value).toBe('256'));
   fireEvent.changeText(field, '2');
   expect(cacheManager.setPageLimitMb).not.toHaveBeenCalled();
   fireEvent.press(screen.getByLabelText('保存缓存上限'));
   expect(cacheManager.setPageLimitMb).not.toHaveBeenCalled();
-  fireEvent.changeText(field, '256');
+  fireEvent.changeText(field, '384');
   fireEvent.press(screen.getByLabelText('保存缓存上限'));
-  await waitFor(() => expect(cacheManager.setSourceLimitMb).toHaveBeenCalledWith(2048));
-  expect(cacheManager.setPageLimitMb).toHaveBeenCalledWith(256);
+  await waitFor(() => expect(cacheManager.setSourceLimitMb).toHaveBeenCalledWith(256));
+  expect(cacheManager.setPageLimitMb).toHaveBeenCalledWith(384);
 });
 
 it('emits a single preference patch and exposes the selected choice', () => {
@@ -111,7 +111,7 @@ it('emits a single preference patch and exposes the selected choice', () => {
 it('exposes the selected color pair and lets users choose a different theme', () => {
   const screen = render(<AppearancePage back={jest.fn()} />);
   expect(screen.getByLabelText('紫色与松石绿').props.accessibilityState.checked).toBe(true);
-  fireEvent.press(screen.getByLabelText('蓝色与琥珀橙'));
+  fireEvent.press(screen.getByLabelText('钴蓝与金黄'));
   expect(mockSetPalette).toHaveBeenCalledWith('blue');
 });
 

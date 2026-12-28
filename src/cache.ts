@@ -3,8 +3,7 @@ import { selectLruFilesToTrim } from './data/cache-policy';
 import { hasCacheLeaseUnder, isCacheLeased } from './data/cache-leases';
 
 const settingsUri = () => `${FileSystem.documentDirectory}veader-settings.json`;
-const DEFAULT_LIMIT_MB = 512;
-const DEFAULT_SOURCE_LIMIT_MB = 2048;
+const DEFAULT_LIMIT_MB = 256;
 
 type CacheSettings = { pageCacheLimitMb?: number; sourceCacheLimitMb?: number };
 type CacheFile = { uri: string; size: number; modified: number };
@@ -129,7 +128,7 @@ export async function getSourceCacheSizeBytes() {
 
 export async function getSourceCacheLimitMb() {
   const settings = await readSettings();
-  return Math.max(128, Math.min(8192, Math.round(settings.sourceCacheLimitMb ?? DEFAULT_SOURCE_LIMIT_MB)));
+  return Math.max(128, Math.min(8192, Math.round(settings.sourceCacheLimitMb ?? DEFAULT_LIMIT_MB)));
 }
 
 export async function setSourceCacheLimitMb(value: number) {

@@ -4,11 +4,12 @@ import * as FileSystem from 'expo-file-system';
 import * as SQLite from 'expo-sqlite';
 import { Platform } from 'react-native';
 import { epubEntryFromUri, extractEpubPage, scanEpub } from './epub-native';
-import { getDocumentReader, getFolderPicker, getSafScanner } from './platform/nativeContracts';
+import { getDocumentReader, getFolderPicker, getRemoteSource, getSafScanner } from './platform/nativeContracts';
 import { createRemoteSourceAdapter } from './protocols';
 import { trimSourceCacheToLimit, withPageCacheWrite } from './cache';
 import { acquireCacheLease } from './data/cache-leases';
 import { getLibraryDatabase, initializeDatabase } from './data/database';
+import { smbChapterUri, supportsSmbReading, waitForSmbIdle } from './data/smb-reading';
 import { downloadRemoteFile } from './data/remote-download';
 import { buildRemoteCatalog } from './data/remote-catalog';
 import { saveProgressTransaction } from './data/progress-transaction';
@@ -37,6 +38,7 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
     FROM series s LEFT JOIN chapters c ON c.series_id = s.id GROUP BY s.id ORDER BY s.updated_at DESC`);
   if (!options.fast) {
     for (const row of rows) {
+      if (/^(smb|ftp):/i.test(String(row.source_uri))) continue;
       await restoreSeriesCover(row, db);
       if (options.refreshMetadata || !String(row.author ?? '').trim()) {
         const firstChapter = await db.getFirstAsync<any>('SELECT local_uri, original_name, format FROM chapters WHERE series_id = ? ORDER BY chapter_number, original_name LIMIT 1', row.id);
@@ -251,7 +253,11 @@ export async function configureLibraryRoot(): Promise<LibrarySeries[]> {
   return listSeries({ refreshMetadata: true });
 }
 
-export async function refreshAllLibraries(sourceId?: number): Promise<LibrarySeries[]> {
+export async function refreshAllLibraries(
+  sourceId?: number,
+  onRemoteError?: (message: string) => void,
+  onMetadata?: () => void,
+): Promise<LibrarySeries[]> {
   await initializeLibrary();
   if (Platform.OS !== 'android') {
     const picker = getFolderPicker();
@@ -325,29 +331,111 @@ export async function refreshAllLibraries(sourceId?: number): Promise<LibrarySer
         const entries = await adapter.list('');
         // Remote refresh creates an index only. The catalog never calls download.
         const catalog = buildRemoteCatalog(source, entries);
-        const db = await getDatabase(); const now = Date.now(); const seenSeriesUris = new Set<string>(); const seenChapterUris = new Set<string>(); let seriesCount = 0;
-        for (const group of catalog.series) {
-          const sourceUri = `${source.endpoint}#series=${encodeURIComponent(group.name)}`; seenSeriesUris.add(sourceUri);
-          const existing = await db.getFirstAsync<any>('SELECT id, cover_uri FROM series WHERE source_uri = ?', sourceUri);
-          const seriesId = existing ? Number(existing.id) : Number((await db.runAsync('INSERT INTO series(title, source_id, source_uri, created_at, updated_at) VALUES(?, ?, ?, ?, ?)', cleanSeriesTitle(group.name), source.id, sourceUri, now, now)).lastInsertRowId);
-          if (existing) await db.runAsync('UPDATE series SET source_id = ?, title = ?, updated_at = ? WHERE id = ?', source.id, cleanSeriesTitle(group.name), now, seriesId);
-          let chapterNumber = 1;
-          for (const entry of group.chapters) {
-            seenChapterUris.add(entry.locator);
-            await importRemoteChapter(source, entry.locator, entry, entry.format, seriesId, chapterNumber++);
+        const db = await getDatabase();
+        const now = Date.now();
+        const seenSeriesUris = new Set<string>();
+        const seenChapterUris = new Set<string>();
+        const previous = await db.getAllAsync<any>('SELECT * FROM chapters WHERE source_id = ?', source.id);
+        const chapters = new Map(previous.map(row => [row.remote_path, row]));
+        const prefix = `${source.endpoint}#series=`;
+        const stored = await db.getAllAsync<any>('SELECT id, source_uri, source_id FROM series WHERE source_id = ? OR substr(source_uri, 1, ?) = ?', source.id, prefix.length, prefix);
+        const byUri = new Map(stored.map(row => [row.source_uri, row]));
+        await runTransaction(db, async () => {
+          for (const group of catalog.series) {
+            const sourceUri = `${source.endpoint}#series=${encodeURIComponent(group.name)}`;
+            seenSeriesUris.add(sourceUri);
+            const existing = byUri.get(sourceUri);
+            const seriesId = existing ? Number(existing.id) : Number((await db.runAsync(
+              'INSERT INTO series(title, source_id, source_uri, created_at, updated_at) VALUES(?, ?, ?, ?, ?)',
+              cleanSeriesTitle(group.name), source.id, sourceUri, now, now,
+            )).lastInsertRowId);
+            if (!existing || existing.source_id !== source.id) {
+              await db.runAsync('UPDATE series SET source_id = ? WHERE id = ?', source.id, seriesId);
+            }
+            for (const [index, entry] of group.chapters.entries()) {
+              seenChapterUris.add(entry.locator);
+              const old = chapters.get(entry.path);
+              if (old && old.series_id === seriesId && old.content_fingerprint === entry.fingerprint && old.chapter_number === index + 1) continue;
+              if (old && old.content_fingerprint !== entry.fingerprint && index === 0) {
+                await db.runAsync("UPDATE series SET cover_uri = NULL WHERE id = ? AND cover_uri LIKE '%/covers/smb-%'", seriesId);
+              }
+              await importRemoteChapter(source, entry.locator, entry, entry.format, seriesId, index + 1, old);
+            }
           }
-          seriesCount++;
+          for (const item of previous) {
+            if (item.remote_path && !seenChapterUris.has(item.remote_locator ?? item.local_uri)) await db.runAsync('DELETE FROM chapters WHERE id = ?', item.id);
+          }
+          for (const item of stored) {
+            if (item.source_uri.startsWith(`${source.endpoint}#series=`) && !seenSeriesUris.has(item.source_uri)) {
+              await db.runAsync('DELETE FROM series WHERE id = ?', item.id);
+            }
+          }
+          await saveSource(source.type, source.name, source.endpoint, catalog.series.length);
+        });
+        if (source.type === 'smb' && supportsSmbReading()) {
+          void hydrateSmbMetadata(source, onMetadata).catch(console.warn);
         }
-        const oldChapters = await db.getAllAsync<any>('SELECT c.id, c.local_uri, s.source_uri FROM chapters c JOIN series s ON s.id = c.series_id');
-        for (const item of oldChapters) if (typeof item.source_uri === 'string' && item.source_uri.startsWith(`${source.endpoint}#series=`) && !seenChapterUris.has(item.local_uri)) await db.runAsync('DELETE FROM chapters WHERE id = ?', item.id);
-        const oldSeries = await db.getAllAsync<any>('SELECT id, source_uri FROM series');
-        for (const item of oldSeries) if (typeof item.source_uri === 'string' && item.source_uri.startsWith(`${source.endpoint}#series=`) && !seenSeriesUris.has(item.source_uri)) await db.runAsync('DELETE FROM series WHERE id = ?', item.id);
-        await saveSource(source.type, source.name, source.endpoint, seriesCount);
-      } catch (error) { console.warn('远程漫画源刷新失败', source.endpoint, error); }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        const detail = reason.includes('STATUS_LOGON_FAILURE')
+          ? '登录失败，请检查用户名和密码'
+          : reason.includes('STATUS_ACCESS_DENIED')
+            ? '没有读取目录的权限'
+            : /STATUS_BAD_NETWORK_NAME|STATUS_OBJECT_PATH_NOT_FOUND|STATUS_OBJECT_NAME_NOT_FOUND/.test(reason)
+              ? '找不到共享目录，请检查共享名和路径'
+              : '刷新失败，请检查网络和服务器目录';
+        onRemoteError?.(source.name + ' · ' + detail);
+      }
       finally { await adapter.disconnect().catch(() => undefined); }
     }
   }
   return listSeries({ refreshMetadata: true });
+}
+
+// The catalog is published first. Enrich the shelf without blocking opening a book.
+let indexGeneration = 0;
+async function hydrateSmbMetadata(source: StoredSource, onMetadata?: () => void) {
+  const native = getRemoteSource();
+  if (!native?.indexSmbEpub) return;
+  const generation = ++indexGeneration;
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<any>(`SELECT c.id, c.series_id, c.remote_path, c.content_fingerprint,
+      c.chapter_number, c.page_count, c.format, s.cover_uri, s.author, s.author_source
+    FROM chapters c JOIN series s ON s.id = c.series_id
+    WHERE c.source_id = ? ORDER BY c.chapter_number, c.series_id`, source.id);
+  try {
+    for (const row of rows) {
+      if (generation !== indexGeneration) return;
+      const first = row.chapter_number === 1;
+      const withCover = first && (!row.cover_uri || row.cover_uri.includes('/covers/smb-'));
+      if (!supportsSmbReading(row.format) || (row.page_count && (!first || row.cover_uri))) continue;
+      await waitForSmbIdle();
+      if (generation !== indexGeneration) return;
+      try {
+        const uri = smbChapterUri(source.endpoint, row.remote_path, row.content_fingerprint, row.format);
+        const data = row.format === 'epub'
+          ? await native.indexSmbEpub(uri, withCover)
+          : await native.indexSmbDocument!(uri, row.format, withCover);
+        if (generation !== indexGeneration) return;
+        const current = await db.getFirstAsync<any>('SELECT id FROM chapters WHERE id = ? AND content_fingerprint = ?', row.id, row.content_fingerprint);
+        if (!current) continue;
+        if (data.pageCount !== row.page_count) {
+          await db.runAsync('UPDATE chapters SET page_count = ? WHERE id = ? AND content_fingerprint = ?', data.pageCount, row.id, row.content_fingerprint);
+        }
+        if (first && data.author && row.author_source !== 'manual' && data.author !== row.author) {
+          await syncAuthorTag(row.series_id, data.author, false);
+        }
+        if (withCover && data.coverUri && data.coverUri !== row.cover_uri) {
+          await db.runAsync('UPDATE series SET cover_uri = ? WHERE id = ? AND cover_uri IS ?', data.coverUri, row.series_id, row.cover_uri);
+        }
+        if (first && (data.coverUri !== row.cover_uri || data.author !== row.author)) onMetadata?.();
+      } catch (error) {
+        console.warn('SMB 元数据读取失败', String(error));
+      }
+    }
+  } finally {
+    if (generation === indexGeneration) native.finishSmbIndex?.();
+  }
 }
 
 async function remoteCacheTarget(sourceId: number, remotePath: string, format: BookFormat) {
@@ -364,32 +452,36 @@ async function remoteCacheTargetForFingerprint(sourceId: number, remotePath: str
   return base.slice(0, -suffix.length) + '-' + safeFingerprint + suffix;
 }
 
-async function importRemoteChapter(source: StoredSource, locator: string, entry: { name: string; path: string; size?: number; modifiedAt?: number }, format: BookFormat, seriesId: number, chapterNumber: number): Promise<StoredChapter> {
+async function importRemoteChapter(
+  source: StoredSource, locator: string, entry: { name: string; path: string; size?: number; modifiedAt?: number },
+  format: BookFormat, seriesId: number, chapterNumber: number, existing?: any,
+) {
   const db = await getDatabase();
-  const existing = await db.getFirstAsync<any>('SELECT * FROM chapters WHERE series_id = ? AND remote_path = ?', seriesId, entry.path);
   const now = Date.now();
   const title = entry.name.replace(/\.(epub|mobi|pdf)$/i, '');
   const fingerprint = String(entry.size ?? 0) + ':' + String(entry.modifiedAt ?? 0);
   if (existing) {
-    await db.runAsync("UPDATE chapters SET source_id = ?, chapter_number = ?, chapter_title = ?, format = ?, local_uri = ?, remote_locator = ?, remote_size = ?, remote_modified_at = ?, content_fingerprint = ?, scan_status = 'indexed', updated_at = ? WHERE id = ?", source.id, chapterNumber, title, format, locator, locator, entry.size ?? null, entry.modifiedAt ?? null, fingerprint, now, existing.id);
-    return (await listChapters(seriesId)).find(chapter => chapter.id === existing.id)!;
+    const unchanged = existing.content_fingerprint === fingerprint;
+    await db.runAsync("UPDATE chapters SET source_id = ?, chapter_number = ?, chapter_title = ?, format = ?, local_uri = ?, remote_locator = ?, remote_size = ?, remote_modified_at = ?, content_fingerprint = ?, scan_status = 'indexed', page_count = ?, updated_at = ? WHERE id = ?", source.id, chapterNumber, title, format, locator, locator, entry.size ?? null, entry.modifiedAt ?? null, fingerprint, unchanged ? existing.page_count : null, now, existing.id);
+    return;
   }
-  const result = await db.runAsync("INSERT INTO chapters(series_id, source_id, chapter_number, chapter_title, format, local_uri, remote_locator, remote_path, remote_size, remote_modified_at, content_fingerprint, scan_status, original_name, file_size, added_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexed', ?, 0, ?, ?)", seriesId, source.id, chapterNumber, title, format, locator, locator, entry.path, entry.size ?? null, entry.modifiedAt ?? null, fingerprint, entry.name, now, now);
-  return {
-    id: Number(result.lastInsertRowId), seriesId, chapterNumber, chapterTitle: title, title, author: '', format,
-    localUri: locator, originalName: entry.name, fileSize: 0, coverUri: null, progress: 0, currentLocation: null,
-    addedAt: now, updatedAt: now, sourceId: source.id, remotePath: entry.path, remoteLocator: locator, remoteSize: entry.size, remoteModifiedAt: entry.modifiedAt,
-    contentFingerprint: fingerprint, scanStatus: 'indexed',
-  };
+  await db.runAsync(
+    "INSERT INTO chapters(series_id, source_id, chapter_number, chapter_title, format, local_uri, remote_locator, remote_path, remote_size, remote_modified_at, content_fingerprint, scan_status, original_name, file_size, added_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexed', ?, 0, ?, ?)",
+    seriesId, source.id, chapterNumber, title, format, locator, locator, entry.path, entry.size ?? null, entry.modifiedAt ?? null, fingerprint, entry.name, now, now,
+  );
 }
 
 export async function acquireChapterLocal(chapter: StoredChapter): Promise<{ chapter: StoredChapter; release: () => void }> {
   if (!chapter.remotePath || !chapter.sourceId) return { chapter, release: () => undefined };
   const db = await getDatabase();
-  const source = await db.getFirstAsync<any>('SELECT * FROM sources WHERE id = ?', chapter.sourceId);
+  const source = await db.getFirstAsync<any>('SELECT type, endpoint FROM sources WHERE id = ?', chapter.sourceId);
   if (!source || (source.type !== 'ftp' && source.type !== 'smb')) throw new Error('远程来源不存在');
-  const adapter = createRemoteSourceAdapter(source.type as 'ftp' | 'smb');
   const fingerprint = chapter.contentFingerprint || String(chapter.remoteSize ?? 0) + ':' + String(chapter.remoteModifiedAt ?? 0);
+  if (source.type === 'smb' && supportsSmbReading(chapter.format)) {
+    const uri = smbChapterUri(source.endpoint, chapter.remotePath, fingerprint, chapter.format);
+    return { chapter: { ...chapter, localUri: uri }, release: () => undefined };
+  }
+  const adapter = createRemoteSourceAdapter(source.type as 'ftp' | 'smb');
   const target = await remoteCacheTargetForFingerprint(chapter.sourceId, chapter.remotePath, chapter.format, fingerprint);
   const releaseTarget = acquireCacheLease(target);
   const releaseTemporary = acquireCacheLease(target + '.part');

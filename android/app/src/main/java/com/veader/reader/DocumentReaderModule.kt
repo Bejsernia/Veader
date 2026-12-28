@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.net.Uri
 import com.facebook.react.bridge.*
+import com.facebook.react.module.annotations.ReactModule
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -13,7 +14,14 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.channels.FileChannel
+import java.nio.channels.SeekableByteChannel
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.ProxyFileDescriptorCallback
+import android.os.storage.StorageManager
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.MessageDigest
 import android.os.ParcelFileDescriptor
 import android.graphics.pdf.PdfRenderer
@@ -22,12 +30,20 @@ import android.provider.OpenableColumns
 import java.util.UUID
 
 /** Native, bounded page operations. Original books always stay at their granted URI. */
+@ReactModule(name = "DocumentReader")
 class DocumentReaderModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "DocumentReader"
 
   /** Stable cross-platform contract. Legacy format-specific methods remain as aliases. */
   @ReactMethod
   fun getInfo(uri: String, format: String?, promise: Promise) {
+    if (isRemote(uri)) {
+      worker.execute {
+        try { promise.resolve(remoteIndex(uri, requireNotNull(format), false, false)) }
+        catch (e: Exception) { promise.reject("SMB_DOCUMENT_INFO", e.message, e) }
+      }
+      return
+    }
     when (format?.lowercase()) {
       "pdf" -> getPdfInfo(uri, promise)
       "mobi" -> getMobiInfo(uri, promise)
@@ -48,6 +64,13 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
     val targetWidth = if (input.hasKey("targetWidth")) input.getInt("targetWidth") else 1200
     if (uri.isNullOrBlank() || pageIndex < 0) {
       promise.reject("INVALID_PAGE", "页面参数无效")
+      return
+    }
+    if (isRemote(uri)) {
+      worker.execute {
+        if (format == "pdf") renderPdfPage(uri, pageIndex, targetWidth, promise)
+        else renderMobiPage(uri, pageIndex, targetWidth, promise)
+      }
       return
     }
     when (format) {
@@ -93,23 +116,27 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
         promise.resolve(Uri.fromFile(output).toString())
         return
       }
-      openPdf(uri).use { descriptor ->
-        PdfRenderer(descriptor).use { renderer ->
-          if (pageIndex !in 0 until renderer.pageCount) throw IllegalArgumentException("PDF page index out of range")
-          renderer.openPage(pageIndex).use { page ->
-            val ratio = page.height.toFloat() / page.width.toFloat()
-            val width = safeWidth
-            val height = (width * ratio).toInt().coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bitmap.eraseColor(Color.WHITE)
-            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            publishBitmap(output, bitmap, Bitmap.CompressFormat.PNG)
-            bitmap.recycle()
-          }
-        }
+      if (isRemote(uri)) {
+        val renderer = pdfReaders.getOrPut(uri) { remotePdf(uri, false) }
+        renderPdf(renderer, pageIndex, safeWidth, output, false)
+      } else {
+        PdfRenderer(openPdf(uri)).use { renderPdf(it, pageIndex, safeWidth, output, false) }
       }
       promise.resolve(Uri.fromFile(output).toString())
     } catch (error: Exception) { promise.reject("PDF_RENDER_FAILED", error.message, error) }
+  }
+
+  private fun renderPdf(renderer: PdfRenderer, pageIndex: Int, width: Int, output: File, cover: Boolean) {
+    require(pageIndex in 0 until renderer.pageCount)
+    renderer.openPage(pageIndex).use { page ->
+      val height = (width * page.height.toFloat() / page.width).toInt().coerceIn(1, 8192)
+      val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      try {
+        bitmap.eraseColor(Color.WHITE)
+        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        publishBitmap(output, bitmap, if (cover) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG)
+      } finally { bitmap.recycle() }
+    }
   }
 
   /** Reads only the MOBI/PalmDB header and image record table. The book body is never
@@ -144,26 +171,35 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
         promise.resolve(Uri.fromFile(output).toString())
         return
       }
-      withChannel(uri) { channel ->
-        val index = readMobiIndex(channel)
-        if (recordIndex !in index.imageRecords) throw IllegalArgumentException("MOBI 图片页不存在")
-        val position = index.recordOffsets[recordIndex]
-        val end = if (recordIndex + 1 < index.recordOffsets.size) index.recordOffsets[recordIndex + 1] else channel.size()
-        val length = end - position
-        if (position < 0 || length <= 0 || length > 32L * 1024L * 1024L) throw IllegalArgumentException("MOBI 图片记录无效")
-        val bytes = readChannel(channel, position, length.toInt())
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("MOBI 图片无法解码")
-        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, safeWidth) }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: throw IllegalArgumentException("MOBI 图片无法解码")
-        if (!output.exists() || output.length() == 0L) {
-          publishBitmap(output, bitmap, Bitmap.CompressFormat.JPEG)
+      if (isRemote(uri)) {
+        val (channel, index) = mobiReaders.getOrPut(uri) {
+          val source = channel(uri, false)
+          try { source to readMobiIndex(source) } catch (error: Exception) { source.close(); throw error }
         }
-        bitmap.recycle()
-        promise.resolve(Uri.fromFile(output).toString())
+        renderMobi(channel, index, recordIndex, safeWidth, output)
+      } else {
+        withChannel(uri) { channel -> renderMobi(channel, readMobiIndex(channel), recordIndex, safeWidth, output) }
       }
+      promise.resolve(Uri.fromFile(output).toString())
     } catch (error: Exception) { promise.reject("MOBI_RENDER_FAILED", error.message, error) }
+  }
+
+  private fun renderMobi(channel: SeekableByteChannel, index: MobiIndex, recordIndex: Int, safeWidth: Int, output: File) {
+    if (recordIndex !in index.imageRecords) throw IllegalArgumentException("MOBI 图片页不存在")
+    val position = index.recordOffsets[recordIndex]
+    val end = if (recordIndex + 1 < index.recordOffsets.size) index.recordOffsets[recordIndex + 1] else channel.size()
+    val length = end - position
+    if (position < 0 || length <= 0 || length > 32L * 1024L * 1024L) throw IllegalArgumentException("MOBI 图片记录无效")
+    val bytes = readChannel(channel, position, length.toInt())
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("MOBI 图片无法解码")
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, safeWidth) }
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: throw IllegalArgumentException("MOBI 图片无法解码")
+    if (!output.exists() || output.length() == 0L) {
+      publishBitmap(output, bitmap, Bitmap.CompressFormat.JPEG)
+    }
+    bitmap.recycle()
   }
 
   @ReactMethod
@@ -197,6 +233,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   }
 
   private fun sourceVersion(uri: String): String {
+    if (isRemote(uri)) return uri
     val parsed = Uri.parse(uri)
     if (parsed.scheme == "file") {
       val file = File(parsed.path ?: throw IllegalArgumentException("无效文件路径"))
@@ -220,6 +257,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   }
 
   private fun publishBitmap(output: File, bitmap: Bitmap, format: Bitmap.CompressFormat) {
+    output.parentFile?.mkdirs()
     val temporary = File.createTempFile(output.name, ".part", output.parentFile)
     try {
       FileOutputStream(temporary).use { stream ->
@@ -229,6 +267,101 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       }
       if (!temporary.renameTo(output)) throw IllegalStateException("页面缓存发布失败")
     } finally { temporary.delete() }
+  }
+
+  private fun isRemote(uri: String) = uri.startsWith("smb-document://")
+  private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+  private val proxyDelegate = lazy { HandlerThread("Veader-SMB-PDF").apply { start() } }
+  private val proxyThread by proxyDelegate
+  private val pdfReaders = mutableMapOf<String, PdfRenderer>()
+  private val mobiReaders = mutableMapOf<String, Pair<SmbZipChannel, MobiIndex>>()
+
+  private fun channel(uri: String, indexing: Boolean): SmbZipChannel =
+    requireNotNull(context.getNativeModule(RemoteSourceModule::class.java)).openChannel(uri, indexing)
+
+  private fun remotePdf(uri: String, indexing: Boolean): PdfRenderer {
+    check(Build.VERSION.SDK_INT >= 26)
+    val channel = channel(uri, indexing)
+    val descriptor = try {
+      val manager = requireNotNull(context.getSystemService(StorageManager::class.java))
+      manager.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, object : ProxyFileDescriptorCallback() {
+        override fun onGetSize() = channel.size()
+        override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
+          val bytes = ByteBuffer.wrap(data, 0, size)
+          channel.position(offset)
+          while (bytes.hasRemaining() && channel.read(bytes) > 0) { }
+          return bytes.position()
+        }
+        override fun onRelease() { channel.close() }
+      }, Handler(proxyThread.looper))
+    } catch (error: Exception) {
+      channel.close()
+      throw error
+    }
+    return try { PdfRenderer(descriptor) } catch (error: Exception) {
+      descriptor.close()
+      throw error
+    }
+  }
+
+  private fun remoteIndex(uri: String, format: String, cover: Boolean, indexing: Boolean): WritableMap {
+    val key = digest(uri)
+    val index = File(File(context.filesDir, "smb-index"), "$key.json")
+    val thumbnail = File(File(context.filesDir, "covers"), "smb-$key.jpg")
+    var data = if (index.isFile) runCatching { JSONObject(index.readText()) }.getOrNull() else null
+    if (data == null || (cover && !thumbnail.isFile)) {
+      val result = JSONObject()
+      if (format == "pdf") {
+        remotePdf(uri, indexing).use { renderer ->
+          result.put("pageCount", renderer.pageCount)
+          if (cover && renderer.pageCount > 0) renderPdf(renderer, 0, 420, thumbnail, true)
+        }
+      } else {
+        channel(uri, indexing).use { source ->
+          val mobi = readMobiIndex(source)
+          result.put("pageCount", mobi.imageRecords.size).put("imageRecords", JSONArray(mobi.imageRecords))
+            .put("author", mobi.author).put("title", mobi.title)
+          if (cover) renderMobi(source, mobi, mobi.imageRecords.first(), 420, thumbnail)
+        }
+      }
+      index.parentFile?.mkdirs()
+      val temp = File.createTempFile("index-", ".part", index.parentFile)
+      try { temp.writeText(result.toString()); check(temp.renameTo(index)) } finally { temp.delete() }
+      data = result
+    }
+    val map = Arguments.createMap()
+    map.putInt("pageCount", data.getInt("pageCount"))
+    map.putString("author", data.optString("author"))
+    map.putString("title", data.optString("title"))
+    if (thumbnail.isFile) map.putString("coverUri", Uri.fromFile(thumbnail).toString())
+    val records = data.optJSONArray("imageRecords")
+    if (records != null) {
+      val pages = Arguments.createArray()
+      for (i in 0 until records.length()) pages.pushInt(records.getInt(i))
+      map.putArray("imageRecords", pages)
+    }
+    return map
+  }
+
+  internal fun indexRemote(uri: String, format: String, cover: Boolean) = remoteIndex(uri, format, cover, true)
+
+  internal fun closeRemote(uri: String) {
+    worker.execute {
+      runCatching { pdfReaders.remove(uri)?.close() }
+      runCatching { mobiReaders.remove(uri)?.first?.close() }
+    }
+  }
+
+  override fun invalidate() {
+    worker.execute {
+      pdfReaders.values.forEach { runCatching { it.close() } }
+      mobiReaders.values.forEach { runCatching { it.first.close() } }
+      pdfReaders.clear()
+      mobiReaders.clear()
+    }
+    worker.shutdown()
+    if (proxyDelegate.isInitialized()) proxyThread.quitSafely()
+    super.invalidate()
   }
 
   private fun openPdf(uri: String): ParcelFileDescriptor {
@@ -250,7 +383,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
     val author: String,
   )
 
-  private fun <T> withChannel(uri: String, block: (FileChannel) -> T): T {
+  private fun <T> withChannel(uri: String, block: (SeekableByteChannel) -> T): T {
     val parsed = Uri.parse(uri)
     if (parsed.scheme == "file") return RandomAccessFile(parsed.path ?: throw IllegalArgumentException("无效文件路径"), "r").use { block(it.channel) }
     val descriptor = context.contentResolver.openFileDescriptor(parsed, "r") ?: throw IllegalArgumentException("无法随机读取文件")
@@ -259,7 +392,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
     } finally { descriptor.close() }
   }
 
-  private fun readChannel(channel: FileChannel, position: Long, length: Int): ByteArray {
+  private fun readChannel(channel: SeekableByteChannel, position: Long, length: Int): ByteArray {
     val output = ByteArray(length)
     val buffer = ByteBuffer.wrap(output)
     channel.position(position)
@@ -267,7 +400,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
     return output
   }
 
-  private fun readMobiIndex(channel: FileChannel): MobiIndex {
+  private fun readMobiIndex(channel: SeekableByteChannel): MobiIndex {
     val fileSize = channel.size()
     if (fileSize < 78) throw IllegalArgumentException("MOBI 文件过小")
     val header = readChannel(channel, 0, 78)
@@ -294,7 +427,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
     return MobiIndex(offsets, imageRecords, metadata.first, metadata.second)
   }
 
-  private fun readMobiMetadata(channel: FileChannel, record0: Long, fileSize: Long): Pair<String, String> {
+  private fun readMobiMetadata(channel: SeekableByteChannel, record0: Long, fileSize: Long): Pair<String, String> {
     if (record0 + 120 > fileSize) return "" to ""
     val mobi = readChannel(channel, record0 + 16, 104)
     if (String(mobi, 0, 4, Charsets.US_ASCII) != "MOBI") return "" to ""

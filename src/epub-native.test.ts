@@ -9,7 +9,12 @@ const mockIndexes = new Map<string, string>();
 const mockPrepare = jest.fn(async () => 'file:///cache/archive.zip');
 const mockExtract = jest.fn();
 const mockRelease = jest.fn(async () => undefined);
+const mockRemoteRead = jest.fn(async () => ({ pages: ['remote.jpg'] }));
+const mockRemoteExtract = jest.fn(async (_uri: string, _entries: string[], directory: string, filenames: string[]) => {
+  filenames.forEach(name => mockFiles.add(directory + name));
+});
 jest.mock('./platform/nativeContracts', () => ({
+  getRemoteSource: () => ({readSmbEpub: mockRemoteRead, extractSmbPages: mockRemoteExtract}),
   getSafScanner: () => ({ epubVersion: mockVersion, scanEpub: mockScan, prepareEpubSession: mockPrepare, extractEpubEntriesFromSession: mockExtract, releaseEpubSession: mockRelease }),
 }));
 jest.mock('./cache', () => ({ trimCacheToLimit: jest.fn(async () => undefined), withPageCacheWrite: (work: () => Promise<unknown>) => work() }));
@@ -83,6 +88,25 @@ it('reuses a nonempty page across sessions and repairs zero-byte hits', async ()
     expect(mockExtract).toHaveBeenCalledTimes(2);
   } finally { jest.useRealTimers(); }
 });
+
+it('reads a remote page once across sessions without preparing a full local archive', async () => {
+  jest.useFakeTimers();
+  try {
+    const uri = 'smb-epub://archive?version=1';
+    const index = await scanEpub(uri);
+    expect(index.pages).toHaveLength(1);
+    const request = extractEpubPage(uri, 'remote.jpg', 'reader-smb');
+    await jest.runAllTimersAsync();
+    const target = await request;
+    await clearEpubSession('reader-smb');
+    const next = extractEpubPage(uri, 'remote.jpg', 'reader-smb-next');
+    await jest.runAllTimersAsync();
+    expect(await next).toBe(target);
+    expect(mockRemoteExtract).toHaveBeenCalledTimes(1);
+    await clearEpubSession('reader-smb-next');
+  } finally { jest.useRealTimers(); }
+});
+
 it('reuses a persisted index after restart and rebuilds changed or corrupt metadata', async () => {
   const uri = 'content://test/restart';
   clearEpubMetadataCache();

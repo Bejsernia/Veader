@@ -286,8 +286,8 @@ export function DocumentReader({
       contentLoader.open(contentLocatorFromBook(target), { sessionId: chapterSessionId, targetWidth });
     const controller = new ReaderController({
       targetWidth,
-      prefetchDistance: 3,
-      concurrency: 2,
+      prefetchDistance: book.remotePath ? 2 : 3,
+      concurrency: book.remotePath ? 1 : 2,
       openChapter: openContentChapter,
       takePreloadedChapter: (target) => chapterPrefetcher.take(target),
     });
@@ -410,7 +410,7 @@ export function DocumentReader({
         .then(() =>
           Promise.all(
             candidates.map(async ({ chapter, edge }) => {
-              if (!chapter || !active) return;
+              if (!chapter || !active || chapter.remotePath) return;
               const acquired = await libraryRepository.acquireChapterLocal(chapter);
               try {
                 if (!active) return;

@@ -3,7 +3,8 @@ import { XMLParser } from 'fast-xml-parser';
 import JSZip from 'jszip';
 import { Platform } from 'react-native';
 import { withPageCacheWrite } from './cache';
-import { getSafScanner } from './platform/nativeContracts';
+import { isSmbEpub } from './data/smb-reading';
+import { getRemoteSource, getSafScanner } from './platform/nativeContracts';
 
 export type ScannedEpub = {
   fingerprint?: string;
@@ -104,6 +105,7 @@ function saveEpubIndex(directory: string, path: string, data: string) {
 }
 
 async function sourceFingerprint(sourceUri: string, refresh = false) {
+  if (isSmbEpub(sourceUri)) return sourceUri;
   const cached = fingerprintCache.get(sourceUri);
   if (!refresh && cached && Date.now() - cached.checkedAt < 2000) return cached.value;
   // An unversioned provider must not reuse pages from an earlier open.
@@ -191,7 +193,10 @@ async function flushPageQueue(queueKey: string) {
       if (cancelledSessions.has(sessionId)) throw new Error('Reader session closed');
       await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
       const scanner = getSafScanner();
-      if (Platform.OS === 'android' && scanner?.prepareEpubSession && scanner?.extractEpubEntriesFromSession && (sessionId.startsWith('reader-') || sessionId.startsWith('prefetch-'))) {
+      const remote = isSmbEpub(missing[0]!.sourceUri) ? getRemoteSource() : undefined;
+      if (isSmbEpub(missing[0]!.sourceUri) && remote?.extractSmbPages) {
+        await remote.extractSmbPages(missing[0]!.sourceUri, missing.map(item => item.entry), targetDir, missing.map(item => item.fileName));
+      } else if (Platform.OS === 'android' && scanner?.prepareEpubSession && scanner?.extractEpubEntriesFromSession && (sessionId.startsWith('reader-') || sessionId.startsWith('prefetch-'))) {
         const archiveKey = 'archive-' + stableKey(missing[0]!.sourceUri + '\n' + missing[0]!.fingerprint);
         let archive = archiveSessions.get(archiveKey);
         if (!archive) {
@@ -271,8 +276,9 @@ export function epubEntryFromUri(value: string) {
 
 async function scanEpubSource(sourceUri: string, fingerprint: string): Promise<ScannedEpub> {
   const scanner = getSafScanner();
-  if (Platform.OS === 'android' && scanner?.scanEpub) {
-    const result = await scanner.scanEpub(sourceUri);
+  const remote = isSmbEpub(sourceUri) ? getRemoteSource() : undefined;
+  if (isSmbEpub(sourceUri) || (Platform.OS === 'android' && scanner?.scanEpub)) {
+    const result = isSmbEpub(sourceUri) ? await remote!.readSmbEpub!(sourceUri) : await scanner!.scanEpub!(sourceUri);
     const pages = Array.isArray(result.pages) ? result.pages : [];
     return {
       title: String(result.title ?? ''),

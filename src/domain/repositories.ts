@@ -6,7 +6,7 @@ export interface LibraryRepository {
   getChapter(seriesId: number, chapterId: number): Promise<StoredChapter | undefined>;
   listChapters(seriesId: number): Promise<StoredChapter[]>;
   configureRoot(): Promise<LibrarySeries[]>;
-  refreshAll(): Promise<LibrarySeries[]>;
+  refreshAll(onRemoteError?: (message: string) => void, onMetadata?: () => void): Promise<LibrarySeries[]>;
   refreshSource(sourceId: number): Promise<RefreshResult>;
   acquireChapterLocal(chapter: StoredChapter): Promise<{ chapter: StoredChapter; release: () => void }>;
   recordContentInfo(chapterId: number, pageCount: number, status?: 'ready' | 'error'): Promise<void>;

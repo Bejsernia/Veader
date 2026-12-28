@@ -38,7 +38,7 @@ export const libraryRepository: LibraryRepository = {
     return listChapters(seriesId);
   },
   configureRoot: configureLibraryRoot,
-  refreshAll: refreshAllLibraries,
+  refreshAll: (onRemoteError, onMetadata) => refreshAllLibraries(undefined, onRemoteError, onMetadata),
   acquireChapterLocal,
   recordContentInfo: recordChapterContentInfo,
   setSeriesCover,

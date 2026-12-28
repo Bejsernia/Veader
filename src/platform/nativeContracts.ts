@@ -47,7 +47,22 @@ export type FolderPickerModule = {
   releaseFolder?: (directoryUri: string) => Promise<void>;
 };
 
+export type RemoteEpubIndex = {
+  title: string;
+  author: string;
+  direction: string;
+  pages: string[];
+  pageCount: number;
+  coverUri?: string;
+};
+
 export type RemoteSourceModule = {
+  indexSmbDocument?: (uri: string, format: string, cover: boolean) => Promise<Omit<RemoteEpubIndex, 'pages' | 'direction'>>;
+  indexSmbEpub?: (uri: string, cover: boolean) => Promise<Omit<RemoteEpubIndex, 'pages'>>;
+  finishSmbIndex?: () => void;
+  readSmbEpub?: (uri: string) => Promise<RemoteEpubIndex>;
+  extractSmbPages?: (uri: string, entries: string[], directory: string, filenames: string[]) => Promise<void>;
+  closeSmbEpub?: (uri: string) => void;
   scan?: (type: 'ftp' | 'smb', endpoint: string, username?: string, password?: string) => Promise<Array<{ name: string; path: string; size?: number; modifiedAt?: number; directory?: boolean }>>;
   download?: (type: 'ftp' | 'smb', endpoint: string, remotePath: string, username: string | undefined, password: string | undefined, localUri: string) => Promise<void>;
   saveCredentials?: (endpoint: string, username: string, password: string) => Promise<void>;

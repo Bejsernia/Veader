@@ -339,7 +339,7 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
                 onChangeText={setAddress}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder={kind === 'SMB' ? 'smb://服务器/共享目录' : 'ftp://服务器/目录'}
+                placeholder={kind === 'SMB' ? 'smb://服务器/共享名/目录' : 'ftp://服务器/目录'}
               />
               <Button
                 label="保存漫画源"

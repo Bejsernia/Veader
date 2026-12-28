@@ -21,7 +21,7 @@ it('upgrades old preferences and merges overlapping appearance and reader writes
     savePalette('green'),
     saveReaderPreferences({ crop: true }),
     saveThemeMode('dark'),
-    savePalette('orange'),
+    savePalette('blue'),
     savePalette('slate'),
   ]);
   expect(await loadAppearance()).toEqual({ mode: 'dark', palette: 'slate' });
@@ -30,7 +30,7 @@ it('upgrades old preferences and merges overlapping appearance and reader writes
 
 it('preserves the explicit legacy orange choice and falls back for invalid palettes', async () => {
   mockStored = '{"accentMode":"orange"}';
-  expect((await loadAppearance()).palette).toBe('orange');
+  expect((await loadAppearance()).palette).toBe('slate');
   mockStored = '{"palette":"constructor"}';
   expect((await loadAppearance()).palette).toBe('green');
 });

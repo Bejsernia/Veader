@@ -27,10 +27,9 @@ function luminance(hex: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 it.each([true, false])('keeps all palette combinations readable, dark=%s', (dark) => {
-  const a = themeFor(dark, 'orange'),
-    b = themeFor(dark, 'green');
-  expect(a.colors.primary).toBe(b.colors.primary);
-  expect(a.colors.accent).not.toEqual(b.colors.accent);
+  const pairs = Object.values(palettes);
+  expect(new Set(pairs.map(pair => pair.primary)).size).toBe(pairs.length);
+  expect(new Set(pairs.map(pair => pair.accent)).size).toBe(pairs.length);
   for (const id of Object.keys(palettes) as Palette[]) {
     const c = themeFor(dark, id).colors;
     for (const [fg, bg] of [

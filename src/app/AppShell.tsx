@@ -18,6 +18,7 @@ import { chapterPrefetcher } from '../reader/chapter-prefetcher';
 export type LibraryFeatureProps = {
   series: LibrarySeries[];
   importing: boolean;
+  refreshError?: string;
   refreshLibraries: () => void | Promise<void>;
   openSeries: (series: LibrarySeries) => void | Promise<void>;
   continueSeries: (series: LibrarySeries) => void | Promise<void>;
@@ -85,6 +86,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const [selectedStored, setSelectedStored] = useState<StoredBook>();
   const [readerInitialPosition, setReaderInitialPosition] = useState<'start' | 'end'>();
   const [importing, setImporting] = useState(false);
+  const [refreshError, setRefreshError] = useState('');
   const [libraryReady, setLibraryReady] = useState(false);
   const [series, setSeries] = useState<LibrarySeries[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<LibrarySeries>();
@@ -194,8 +196,16 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const refreshLibraries = async () => {
     setImporting(true);
     try {
-      await libraryRepository.refreshAll();
-      await refreshBooks(true);
+      setRefreshError('');
+      const errors: string[] = [];
+      await libraryRepository.refreshAll(
+        message => errors.push(message),
+        () => void refreshBooks().catch(console.warn),
+      );
+      setRefreshError(errors.join('\n'));
+      await refreshBooks();
+    } catch {
+      setRefreshError('漫画源刷新失败，请稍后重试。');
     } finally {
       setImporting(false);
     }
@@ -346,10 +356,14 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     <features.Library
       series={series}
       importing={importing}
+      refreshError={refreshError}
       refreshLibraries={refreshLibraries}
       openSeries={openSeries}
       continueSeries={continueSeries}
-      openSources={() => setScreen('sources')}
+      openSources={() => {
+        setRefreshError('');
+        setScreen('sources');
+      }}
     />
   ) : tab === 'categories' ? (
     <features.Categories series={series} openSeries={openSeries} />

@@ -54,6 +54,9 @@ function seriesNameFor(source: StoredSource, path: string) {
   return parts.length > 1 ? parts[parts.length - 2]! : source.name;
 }
 
+// Construct the locale-aware comparator once, outside the per-chapter sorting loop.
+const compareNames = new Intl.Collator(undefined, { numeric: true }).compare;
+
 export function buildRemoteCatalog(source: StoredSource, entries: RemoteCatalogEntry[]): RemoteCatalog {
   const groups = new Map<string, RemoteChapterCandidate[]>();
   for (const entry of entries) {
@@ -79,11 +82,11 @@ export function buildRemoteCatalog(source: StoredSource, entries: RemoteCatalogE
   }
 
   const series = [...groups.entries()]
-    .sort(([left], [right]) => left.localeCompare(right, undefined, { numeric: true }))
+    .sort(([left], [right]) => compareNames(left, right))
     .map(([name, chapters]) => ({
       key: `${source.id}:${name}`,
       name,
-      chapters: chapters.sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true })),
+      chapters: chapters.sort((left, right) => compareNames(left.name, right.name)),
     }));
   return { sourceId: source.id, series, chapters: series.flatMap(item => item.chapters) };
 }

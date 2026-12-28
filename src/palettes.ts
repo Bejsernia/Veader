@@ -1,11 +1,10 @@
-// Keep the two original identifiers so existing preferences load directly.
 export const palettes = {
   green: { label: '紫色与松石绿', primary: 'violet', accent: 'green' },
-  orange: { label: '紫色与琥珀橙', primary: 'violet', accent: 'orange' },
-  blue: { label: '蓝色与琥珀橙', primary: 'blue', accent: 'orange' },
   slate: { label: '灰色与琥珀橙', primary: 'slate', accent: 'orange' },
-  forest: { label: '森林绿与金色', primary: 'forest', accent: 'gold' },
-  rose: { label: '玫瑰红与湖蓝', primary: 'rose', accent: 'aqua' },
+  blue: { label: '钴蓝与金黄', primary: 'blue', accent: 'gold' },
+  teal: { label: '深青与珊瑚红', primary: 'teal', accent: 'coral' },
+  ink: { label: '墨黑与玫瑰粉', primary: 'ink', accent: 'pink' },
+  wine: { label: '酒红与青蓝', primary: 'wine', accent: 'cyan' },
 } as const;
 export type Palette = keyof typeof palettes;
 export const defaultPalette: Palette = 'green';

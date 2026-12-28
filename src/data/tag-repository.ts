@@ -53,14 +53,14 @@ export async function listTagsWithSources() {
   return rows.map(row => mapTag(row, String(row.sources ?? '').split(',').filter(Boolean) as TagRelationSource[]));
 }
 
-export async function syncAuthorTag(seriesId: number, author: string) {
+export async function syncAuthorTag(seriesId: number, author: string, touch = true) {
   const db = await getLibraryDatabase();
   await runTransaction(db, async () => {
     await db.runAsync("DELETE FROM series_tags WHERE series_id = ? AND source = 'metadata'", seriesId);
     if (isUnknownAuthor(author)) return;
     const tag = await ensureTag(db, author, 'author');
     await db.runAsync("INSERT OR IGNORE INTO series_tags(series_id, tag_id, source, created_at) VALUES(?, ?, 'metadata', ?)", seriesId, tag.id, Date.now());
-    await db.runAsync("UPDATE series SET author = ?, author_source = 'metadata', updated_at = ? WHERE id = ?", author.trim(), Date.now(), seriesId);
+    await db.runAsync("UPDATE series SET author = ?, author_source = 'metadata', updated_at = COALESCE(?, updated_at) WHERE id = ?", author.trim(), touch ? Date.now() : null, seriesId);
   });
 }
 

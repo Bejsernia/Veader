@@ -134,14 +134,17 @@ const primaries = {
   violet: ['#6747D8', '#B39AFF', '#EBE4FF', '#30264A', '#5935B5', '#D8C9FF'],
   blue: ['#2363CF', '#87B5FF', '#DFEBFF', '#182F50', '#174DAB', '#C0D8FF'],
   slate: ['#505C6D', '#B3BFCE', '#E5EAF0', '#2B323B', '#3F4B5D', '#DDE5ED'],
-  forest: ['#16734E', '#82D6A7', '#DDF3E6', '#19382C', '#155D42', '#BAEACF'],
-  rose: ['#B33C62', '#FF97B5', '#FCE4EC', '#482431', '#992D50', '#FFC6D7'],
+  teal: ['#006B70', '#62CED0', '#D5F1F1', '#153637', '#005457', '#B0E6E7'],
+  ink: ['#26292E', '#E1E4E9', '#E8EAED', '#303238', '#202328', '#F1F3F6'],
+  wine: ['#8B304C', '#E98FA8', '#F7E5EB', '#40202C', '#792540', '#FFC3D4'],
 };
 const accents = {
   green: ['#087362', '#68D6B2', '#D9F4EA', '#163A33', '#087362', '#68D6B2'],
   orange: ['#C65F10', '#FFAC62', '#FFEBD9', '#442B1B', '#A44B0B', '#FFAC62'],
   gold: ['#AC7200', '#F7C762', '#FFF0CC', '#403115', '#885900', '#F7C762'],
-  aqua: ['#137C99', '#6FD3ED', '#DBF3FB', '#183840', '#10647D', '#6FD3ED'],
+  coral: ['#C1433B', '#FF9385', '#FFE7E2', '#452522', '#A2342A', '#FF9385'],
+  pink: ['#BA487C', '#F39AC4', '#FCE9F2', '#412333', '#963561', '#F39AC4'],
+  cyan: ['#157D9B', '#77D2EC', '#DFF4F9', '#17313C', '#0D607A', '#77D2EC'],
 };
 export function themeFor(dark: boolean, palette: Palette): ThemeTokens {
   const base = dark ? darkTokens : lightTokens;

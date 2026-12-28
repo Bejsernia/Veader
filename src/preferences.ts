@@ -51,7 +51,7 @@ export async function loadAppearance() {
   const { themeMode, palette, accentMode } = await readPreferences();
   return {
     mode: themeMode ?? 'dark',
-    palette: isPalette(palette) ? palette : accentMode === 'orange' ? ('orange' as const) : defaultPalette,
+    palette: isPalette(palette) ? palette : (palette ?? accentMode) === 'orange' ? ('slate' as const) : defaultPalette,
   };
 }
 
