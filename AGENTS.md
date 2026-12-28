@@ -59,6 +59,7 @@ npm run build:apk
 
 8. 需求、范围和验收变更先更新 `docs/SPEC.md`。技术取舍追加 `docs/DECISIONS.md`，状态、证据与未完成项同步更新 `docs/STATUS.md`、`docs/TASKS.md` 和 `docs/HANDOFF.md`。保留旧决策。无代码、提交或实测依据的结论写“待确认”，附核验方法。
 9. `docs/` 当前由 Git 忽略。交接时提供本地文档路径。提交前检查暂存区，混合改动按补丁暂存。发布、推送和合并须有对应授权。
+10. 控制 token 与截图开销：默认优先用单测、`uiautomator dump`、`logcat`、`dumpsys gfxinfo/meminfo`、`am start -W` 等文本证据验证；仅在视觉/布局/美学/动效验收或文本无法定位时才截图，集中在最终关键节点一次看清，避免在调试循环里反复截全屏图来回比对。
 
 ## 禁区
 
