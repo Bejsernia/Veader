@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, type GestureTouchEvent, type GestureStateManager } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   runOnJS,
@@ -28,6 +28,7 @@ type Props = {
   first: boolean;
   last: boolean;
   vertical: boolean;
+  onTap: (x: number, y: number) => void;
   onEdge: (movement: number) => void;
   onZoomChange: (zoomed: boolean) => void;
   children: React.ReactNode;
@@ -41,6 +42,7 @@ export function ZoomablePage({
   first,
   last,
   vertical,
+  onTap,
   onEdge,
   onZoomChange,
   children,
@@ -60,6 +62,23 @@ export function ZoomablePage({
       y.value = 0;
     }
   }, [active, zoomed, scale, x, y]);
+
+  const resetZoom = () => {
+    'worklet';
+    if (reducedMotion) {
+      x.value = 0;
+      y.value = 0;
+      scale.value = 1;
+      runOnJS(onZoomChange)(false);
+      return;
+    }
+    const config = { duration, easing: motionEasing };
+    x.value = withTiming(0, config);
+    y.value = withTiming(0, config);
+    scale.value = withTiming(1, config, finished => {
+      if (finished) runOnJS(onZoomChange)(false);
+    });
+  };
 
   // The detector stays in viewport coordinates while the image transforms.
   const pinching = useSharedValue(false);
@@ -86,14 +105,40 @@ export function ZoomablePage({
     .onFinalize(() => {
       if (!pinching.value) return;
       pinching.value = false;
-      if (scale.value < 1.04) {
-        const config = { duration, easing: motionEasing };
-        scale.value = withTiming(1, config);
-        x.value = withTiming(0, config);
-        y.value = withTiming(0, config);
-        runOnJS(onZoomChange)(false);
-      }
+      if (scale.value < 1.04) resetZoom();
     });
+  const rejectMultipleTouches = (event: GestureTouchEvent, manager: GestureStateManager) => {
+    'worklet';
+    if (event.numberOfTouches > 1) manager.fail();
+  };
+  const tap = () => Gesture.Tap().maxDuration(350).maxDistance(10).onTouchesDown(rejectMultipleTouches);
+  const doubleTap = tap()
+    .enabled(active)
+    .numberOfTaps(2)
+    .maxDelay(220)
+    .onEnd((event, success) => {
+      if (!success || pinching.value) return;
+      cancelAnimation(x);
+      cancelAnimation(y);
+      cancelAnimation(scale);
+      if (scale.value >= 1.04) {
+        resetZoom();
+        return;
+      }
+      const nextX = clamp(width / 2 - event.x, limit(width, 2));
+      const nextY = clamp(height / 2 - event.y, limit(height, 2));
+      const config = { duration, easing: motionEasing };
+      x.value = reducedMotion ? nextX : withTiming(nextX, config);
+      y.value = reducedMotion ? nextY : withTiming(nextY, config);
+      scale.value = reducedMotion ? 2 : withTiming(2, config);
+      runOnJS(onZoomChange)(true);
+    });
+  const singleTap = tap()
+    .enabled(active && !zoomed)
+    .onEnd((event, success) => {
+      if (success && !pinching.value) runOnJS(onTap)(event.x, event.y);
+    });
+  const taps = Gesture.Exclusive(doubleTap, singleTap);
   const pan = Gesture.Pan()
     .enabled(active && zoomed)
     .maxPointers(1)
@@ -133,7 +178,7 @@ export function ZoomablePage({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],
   }));
   return (
-    <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, edge)}>
+    <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, edge, taps)}>
       <Animated.View style={{ width, height, overflow: 'hidden' }}>
         <Animated.View style={[{ width, height, alignItems: 'center', justifyContent: 'center' }, transform]}>
           {children}

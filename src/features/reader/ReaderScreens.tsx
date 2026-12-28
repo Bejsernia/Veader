@@ -1,4 +1,5 @@
 import { ReaderMenu } from './ReaderMenu';
+import { spreadLayout } from '../../reader/spread-layout';
 import { pageAtOffset } from '../../reader/seek-position';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -129,6 +130,7 @@ export function DocumentReader({
     volume = true,
     pageMode = 'single',
     doubleOrder = 'natural',
+    doubleCoverSolo = true,
   } = { ...globalSettings, ...bookOverrides };
   const [currentPage, setCurrentPage] = useState(0);
   const currentPageRef = useRef(0);
@@ -183,7 +185,8 @@ export function DocumentReader({
       void flushProgress().catch(console.warn);
     };
   }, []);
-  const pagerKey = `${width}:${height}:${readingDirection}:${pageMode}:${doubleOrder}`;
+  const doublePage = pageMode === 'double';
+  const pagerKey = `${width}:${height}:${readingDirection}:${pageMode}:${doubleOrder}:${doubleCoverSolo}`;
   const pagerKeyRef = useRef(pagerKey);
   const scrollGestureRef = useRef(false);
   if (pagerKeyRef.current !== pagerKey) {
@@ -438,7 +441,7 @@ export function DocumentReader({
     // interrupts FlatList's native smooth-scroll animation after every tap.
     onZoomChange(false);
     setCurrentPage(committedPageRef.current);
-  }, [comic, pageMode, doubleOrder, readingDirection, width, height]);
+  }, [comic, pageMode, doubleOrder, doubleCoverSolo, readingDirection, width, height]);
   const persistProgress = (progress: number, location: string) => {
     if (lastProgress.current.location !== location || lastProgress.current.progress !== progress)
       lastProgress.current = { progress, location };
@@ -485,26 +488,17 @@ export function DocumentReader({
       console.warn,
     );
   };
-  const displayPages = useMemo<ReaderDisplayPage[]>(() => {
-    if (!comic) return [];
-    const pages = readingDirection === 'rtl' ? [...comic.pages].reverse() : comic.pages;
-    return pages.map((page) => ({ page }));
-  }, [comic, readingDirection]);
+  const layout = useMemo(
+    () => spreadLayout(comic?.pages.length ?? 0, readingDirection, doublePage, doubleCoverSolo),
+    [comic, readingDirection, doublePage, doubleCoverSolo],
+  );
+  const { toGroup } = layout;
   const displayGroups = useMemo(() => {
-    if (pageMode === 'single') return displayPages.map((page) => [page]);
-    const groups: ReaderDisplayPage[][] = [];
-    for (let index = 0; index < displayPages.length; index += 2) {
-      const group = displayPages.slice(index, index + 2);
-      if (doubleOrder === 'reverse') group.reverse();
-      groups.push(group);
-    }
-    return groups;
-  }, [displayPages, pageMode, doubleOrder]);
-  const toDisplay = (actual: number) =>
-    readingDirection === 'rtl' && comic ? comic.pages.length - 1 - actual : actual;
-  const toActual = (display: number) =>
-    readingDirection === 'rtl' && comic ? comic.pages.length - 1 - display : display;
-  const toGroup = (actual: number) => Math.floor(toDisplay(actual) / (pageMode === 'single' ? 1 : 2));
+    if (!comic) return [];
+    return Array.from({ length: layout.groupCount }, (_, group) =>
+      layout.pages(group, doubleOrder).map(index => ({ page: comic.pages[index]! })),
+    );
+  }, [comic, layout, doubleOrder]);
   const changeChapter = (delta: -1 | 1) => {
     const target = chapterIndex < 0 ? undefined : ordered[chapterIndex + delta];
     if (!target || !onSelectChapter || chapterTransitionRef.current) return;
@@ -545,14 +539,15 @@ export function DocumentReader({
     pageChanged(safe);
   };
   const turn = (delta: -1 | 1) => {
-    if (!comic || zoomedRef.current || chapterDirectory || settings) return;
+    if (!comic || zoomedRef.current || menu || chapterDirectory || settings) return;
     goTo(
       turnTarget(
         committedPageRef.current,
         delta,
         comic.pages.length,
         readingDirection,
-        pageMode === 'double',
+        doublePage,
+        doubleCoverSolo,
       ),
     );
   };
@@ -583,14 +578,19 @@ export function DocumentReader({
         gestureStartPageRef.current,
         comic.pages.length,
         24,
-        pageMode === 'double',
+        doublePage,
+        doubleCoverSolo,
       );
       if (delta) changeChapter(delta);
-      return;
     }
-    if (Math.hypot(dx, dy) > 10 || Date.now() - start.time > 350 || scrollGestureRef.current) return;
+  };
+  // Only the exclusive single-tap recognizer may turn pages or change the menu.
+  // FlatList touch releases still handle outward swipes at chapter boundaries.
+  const handleTap = (x: number, y: number) => {
+    if (zoomedRef.current || scrollGestureRef.current || pagerKeyRef.current !== pagerKey) return;
+    const vertical = readingDirection === 'vertical';
     const delta = tapZones
-      ? tapDelta(vertical ? start.y : start.x, vertical ? height : width, readingDirection)
+      ? tapDelta(vertical ? y : x, vertical ? height : width, readingDirection)
       : 0;
     if (failedPages.has(committedPageRef.current) && !delta && !menu) return;
     if (menu || !delta) {
@@ -646,10 +646,12 @@ export function DocumentReader({
             committedPageRef.current,
             comic.pages.length,
             24,
-            pageMode === 'double',
+            doublePage,
+            doubleCoverSolo,
           );
           if (delta) changeChapter(delta);
         }}
+        onTap={handleTap}
         onZoomChange={onZoomChange}
       >
         <View
@@ -745,29 +747,32 @@ export function DocumentReader({
             !menu
               ? undefined
               : (event) => {
-                  if (seekingPageRef.current !== undefined || pagerKeyRef.current !== pagerKey) return;
+                  // Initial layout and rotation also emit scroll events. Only a user
+                  // drag may preview another spread, never replace a restored page.
+                  if (
+                    !scrollGestureRef.current ||
+                    seekingPageRef.current !== undefined ||
+                    pagerKeyRef.current !== pagerKey ||
+                    sliderDraggingRef.current
+                  ) return;
                   const axis = readingDirection === 'vertical' ? height : width;
                   const offset =
                     readingDirection === 'vertical'
                       ? event.nativeEvent.contentOffset.y
                       : event.nativeEvent.contentOffset.x;
-                  const groupIndex = Math.max(
-                    0,
-                    Math.min(displayGroups.length - 1, Math.round(offset / Math.max(1, axis))),
-                  );
-                  const firstDisplayIndex = groupIndex * (pageMode === 'single' ? 1 : 2);
-                  // Update the menu while the native pager is moving, but do not
-                  // persist progress or start decoding from this transient preview.
-                  // The settled page is committed in onMomentumScrollEnd.
-                  const previewPage = displayPages[firstDisplayIndex]
-                    ? toActual(firstDisplayIndex)
-                    : undefined;
-                  if (sliderDraggingRef.current) return;
-                  if (previewPage !== undefined && previewPage !== currentPageRef.current) {
-                    currentPageRef.current = previewPage;
+                  // Preview only. A settled scroll or explicit seek owns the saved page.
+                  const previewPage = pageAtOffset({
+                    offset, extent: axis, pageCount: comic.pages.length,
+                    direction: readingDirection, doublePage, doubleCoverSolo,
+                  });
+                  if (previewPage === undefined) return;
+                  const committed = committedPageRef.current;
+                  const page = toGroup(previewPage) === toGroup(committed) ? committed : previewPage;
+                  if (page !== currentPageRef.current) {
+                    currentPageRef.current = page;
                     // Only render a preview while the menu is visible. A closed-menu
                     // swipe stays on the native pager path and avoids JS interruptions.
-                    setCurrentPage(previewPage);
+                    setCurrentPage(page);
                   }
                 }
           }
@@ -815,10 +820,17 @@ export function DocumentReader({
               extent: readingDirection === 'vertical' ? height : width,
               pageCount: comic.pages.length,
               direction: readingDirection,
-              doublePage: pageMode === 'double',
+              doublePage,
+              doubleCoverSolo,
               target: seekingPageRef.current,
             });
-            if (settled !== undefined && settled !== committedPageRef.current) pageChanged(settled);
+            if (settled === undefined) return;
+            const committed = committedPageRef.current;
+            if (toGroup(settled) !== toGroup(committed)) pageChanged(settled);
+            else if (currentPageRef.current !== committed) {
+              currentPageRef.current = committed;
+              setCurrentPage(committed);
+            }
           }}
         />
       </View>
@@ -828,6 +840,9 @@ export function DocumentReader({
         currentPage={currentPage}
         readingDirection={readingDirection}
         notch={notch}
+        pageMode={pageMode}
+        doubleCoverSolo={doubleCoverSolo}
+        onToggleDoubleCoverSolo={() => updatePreferences({ doubleCoverSolo: !doubleCoverSolo })}
         sliderDraggingRef={sliderDraggingRef}
         back={back}
         openDirectory={() => (chapters.length ? setChapterDirectory(true) : void back())}
@@ -898,7 +913,9 @@ export function DocumentReader({
             )}
           </View>
           <ReaderSettingsFields
-            value={{ readingDirection, smooth, pageMode, doubleOrder, crop, tapZones, dark, notch, volume }}
+            value={{
+              readingDirection, smooth, pageMode, doubleCoverSolo, doubleOrder, crop, tapZones, dark, notch, volume,
+            }}
             onChange={updatePreferences}
           />
         </ScrollView>

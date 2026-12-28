@@ -23,41 +23,10 @@ jest.mock('expo-haptics', () => ({
 jest.mock('react-native-gesture-handler', () => {
   const React = require('react');
   const ReactNative = require('react-native');
-  const chain = () => ({
-    enabled() {
-      return this;
-    },
-    maxPointers() {
-      return this;
-    },
-    onStart() {
-      return this;
-    },
-    onFinalize() {
-      return this;
-    },
-    failOffsetY() {
-      return this;
-    },
-    activeOffsetY() {
-      return this;
-    },
-    failOffsetX() {
-      return this;
-    },
-    activeOffsetX() {
-      return this;
-    },
-    onUpdate() {
-      return this;
-    },
-    onEnd() {
-      return this;
-    },
-  });
+  const { GestureObjects } = require('react-native-gesture-handler/lib/commonjs/handlers/gestures/gestureObjects');
   return {
     GestureHandlerRootView: ReactNative.View,
     GestureDetector: ({ children }) => React.createElement(ReactNative.View, null, children),
-    Gesture: { Pan: chain, Pinch: chain, Simultaneous: (...gestures) => gestures },
+    Gesture: GestureObjects,
   };
 });

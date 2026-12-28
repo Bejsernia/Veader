@@ -1,3 +1,5 @@
+import { spreadLayout } from './spread-layout';
+
 export type ReaderDirection = 'ltr' | 'rtl' | 'vertical';
 
 /**
@@ -12,26 +14,26 @@ export function chapterBoundaryDelta(
   pageCount: number,
   threshold = 24,
   doublePage = false,
+  doubleCoverSolo = true,
 ): -1 | 0 | 1 {
   if (!Number.isFinite(movement) || Math.abs(movement) < threshold || pageCount <= 0) return 0;
   const delta = (direction === 'rtl' ? movement > 0 : movement < 0) ? 1 : -1;
-  const target = turnTarget(currentPage, delta, pageCount, direction, doublePage);
+  const target = turnTarget(currentPage, delta, pageCount, direction, doublePage, doubleCoverSolo);
   return target < 0 ? -1 : target >= pageCount ? 1 : 0;
 }
 
-/** Move one displayed spread. RTL pairs are assembled from the end of the book. */
+/** Move one spread in reading order, even when the saved page is its second page. */
 export function turnTarget(
   page: number,
   delta: -1 | 1,
   count: number,
   direction: ReaderDirection,
   doublePage: boolean,
+  doubleCoverSolo = true,
 ) {
-  const size = doublePage ? 2 : 1;
-  const rtl = direction === 'rtl';
-  const display = rtl ? count - 1 - page : page;
-  const target = (Math.floor(display / size) + (rtl ? -delta : delta)) * size;
-  return rtl ? count - 1 - target : target;
+  const layout = spreadLayout(count, direction, doublePage, doubleCoverSolo);
+  const step = direction === 'rtl' ? -delta : delta;
+  return layout.firstPage(layout.toGroup(page) + step);
 }
 
 export function tapDelta(coordinate: number, extent: number, direction: ReaderDirection) {

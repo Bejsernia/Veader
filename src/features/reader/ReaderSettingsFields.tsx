@@ -74,12 +74,25 @@ export function ReaderSettingsFields({
             onChange={(pageMode) => onChange({ pageMode })}
           />
           {value.pageMode === 'double' && (
+            <SettingsRow
+              title="封面单独成页"
+              description="开启为 1 | 2-3 | 4-5，关闭为 1-2 | 3-4"
+              control={
+                <Toggle
+                  accessibilityLabel="封面单独成页"
+                  value={value.doubleCoverSolo ?? true}
+                  onValueChange={doubleCoverSolo => onChange({ doubleCoverSolo })}
+                />
+              }
+            />
+          )}
+          {value.pageMode === 'double' && (
             <ChoiceField
               label="双页顺序"
               value={value.doubleOrder ?? 'natural'}
               options={[
-                { value: 'natural', label: '奇数在前' },
-                { value: 'reverse', label: '偶数在前' },
+                { value: 'natural', label: '阅读顺序' },
+                { value: 'reverse', label: '反转顺序' },
               ]}
               onChange={(doubleOrder) => onChange({ doubleOrder })}
             />

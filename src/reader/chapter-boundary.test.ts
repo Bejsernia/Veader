@@ -20,22 +20,20 @@ describe.each(['ltr', 'rtl', 'vertical'] as const)('%s paging', (direction) => {
   it('turns by a complete spread and crosses each end only once', () => {
     for (const count of [1, 2, 3, 10, 11, 198, 199]) {
       for (const double of [false, true]) {
-        let page = 0;
-        const groups: number[] = [];
-        while (page < count && groups.length <= count) {
-          groups.push(page);
-          const next = turnTarget(page, 1, count, direction, double);
-          expect(next).toBeGreaterThan(page);
-          page = next;
-        }
-        expect(groups).toHaveLength(Math.ceil(count / (double ? 2 : 1)));
-        const forward = direction === 'rtl' ? 60 : -60;
-        expect(chapterBoundaryDelta(forward, direction, groups[groups.length - 1]!, count, 24, double)).toBe(
-          1,
-        );
-        for (let i = 1; i < groups.length; i++) {
-          const previous = turnTarget(groups[i]!, -1, count, direction, double);
-          expect(turnTarget(previous, 1, count, direction, double)).toBe(groups[i]);
+        for (const solo of [true, false]) {
+          const forward = direction === 'rtl' ? 60 : -60;
+          const starts = [0];
+          for (let page = double && solo ? 1 : double ? 2 : 1; page < count; page += double ? 2 : 1)
+            starts.push(page);
+          starts.forEach((start, group) => {
+            const end = starts[group + 1] ?? count;
+            for (let page = start; page < end; page++) {
+              expect(turnTarget(page, 1, count, direction, double, solo)).toBe(end);
+              expect(turnTarget(page, -1, count, direction, double, solo)).toBe(starts[group - 1] ?? -1);
+              expect(chapterBoundaryDelta(forward, direction, page, count, 24, double, solo)).toBe(end === count ? 1 : 0);
+              expect(chapterBoundaryDelta(-forward, direction, page, count, 24, double, solo)).toBe(group === 0 ? -1 : 0);
+            }
+          });
         }
       }
     }

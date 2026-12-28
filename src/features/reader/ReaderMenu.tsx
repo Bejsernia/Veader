@@ -7,6 +7,7 @@ import type { EpubComic } from '../../content';
 import type { ReaderDirection } from '../../reader/chapter-boundary';
 import { controlTrack } from '../../ui/components/control-track';
 import { IconButton } from '../../ui/components/icon-button';
+import { PressableScale } from '../../ui/components/pressable-scale';
 import { motionEasing } from '../../ui/motion';
 import { useScreenStyles } from '../../ui/screen-styles';
 import { useTheme, readerAppearance } from '../../ui/theme';
@@ -17,6 +18,9 @@ type Props = {
   currentPage: number;
   readingDirection: ReaderDirection;
   notch: boolean;
+  pageMode?: 'single' | 'double';
+  doubleCoverSolo?: boolean;
+  onToggleDoubleCoverSolo?: () => void;
   sliderDraggingRef: React.MutableRefObject<boolean>;
   back: () => void;
   openDirectory: () => void;
@@ -29,6 +33,9 @@ export function ReaderMenu({
   currentPage,
   readingDirection,
   notch,
+  pageMode,
+  doubleCoverSolo = true,
+  onToggleDoubleCoverSolo,
   sliderDraggingRef,
   back,
   openDirectory,
@@ -87,6 +94,7 @@ export function ReaderMenu({
   const page = sliderPage ?? currentPage;
   const last = Math.max(1, comic.pages.length - 1);
   const inverted = readingDirection === 'rtl';
+  const showPairing = pageMode === 'double' && !!onToggleDoubleCoverSolo;
   return (
     <>
       <Animated.View
@@ -198,7 +206,7 @@ export function ReaderMenu({
         <View
           style={[
             styles.quickActions,
-            wide && { width: Math.min(248, 192 * Math.max(1, fontScale)), marginLeft: 8 },
+            wide && { width: showPairing ? 248 : Math.min(248, 192 * Math.max(1, fontScale)), marginLeft: 8 },
           ]}
         >
           <IconButton
@@ -219,6 +227,26 @@ export function ReaderMenu({
               {comic.pages.length}
             </Text>
           </Text>
+          {showPairing && (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel={doubleCoverSolo
+                ? '双页配对，封面单独成页，切换为第 1、2 页配对'
+                : '双页配对，第 1、2 页配对，切换为封面单独成页'}
+              accessibilityState={{ selected: doubleCoverSolo }}
+              onPress={onToggleDoubleCoverSolo}
+              style={{ width: 68, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 22 }}
+            >
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                maxFontSizeMultiplier={1.25}
+                style={{ fontSize: 13, fontWeight: '600', color: doubleCoverSolo ? tokens.colors.accentText : menuPrimary }}
+              >
+                {doubleCoverSolo ? '1|2-3' : '1-2|3-4'}
+              </Text>
+            </PressableScale>
+          )}
           <IconButton name="options-outline" label="详细设置" color={menuPrimary} onPress={openSettings} />
         </View>
       </Animated.View>

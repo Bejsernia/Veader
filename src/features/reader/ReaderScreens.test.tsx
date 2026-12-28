@@ -1,6 +1,8 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Alert, AppState, FlatList } from 'react-native';
+import { Alert, AppState, DeviceEventEmitter, FlatList } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { ZoomablePage } from './ZoomablePage';
 import NativeSlider from '@react-native-community/slider';
 import { ReaderMenu } from './ReaderMenu';
 import { DocumentReader } from './ReaderScreens';
@@ -9,6 +11,7 @@ import { readerSettingsRepository } from '../../data/reader-settings-repository'
 import type { StoredBook } from '../../domain/models';
 
 const mockWindow = { width: 375, height: 800, scale: 1, fontScale: 1 };
+let mockReducedMotion = true;
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
   __esModule: true,
   default: () => mockWindow,
@@ -17,7 +20,7 @@ jest.mock('../../ui/theme', () => ({
   ...jest.requireActual('../../ui/theme'),
   useTheme: () => ({
     isDark: false,
-    reducedMotion: true,
+    reducedMotion: mockReducedMotion,
     tokens: jest.requireActual('../../ui/theme').lightTokens,
   }),
 }));
@@ -43,13 +46,22 @@ jest.mock('../../data/reader-settings-repository', () => ({
   readerSettingsRepository: {
     loadGlobal: jest.fn(async () => ({ smooth: false })),
     loadBookOverrides: async () => ({}),
-    saveBookOverride: async () => undefined,
+    saveBookOverride: jest.fn(async () => undefined),
   },
 }));
 jest.mock('../../data/stats-repository', () => ({ statsRepository: {} }));
 jest.mock('../../platform/system-bars', () => ({ setNavigationBarAppearance: jest.fn() }));
 jest.mock('../../platform/volume-keys', () => ({ setVolumeKeyPagingEnabled: jest.fn() }));
 jest.mock('../../reader/chapter-prefetcher', () => ({ chapterPrefetcher: { take: async () => undefined } }));
+
+// Jest has no native viewport, so FlatList can omit the restored cell.
+function tap(screen: ReturnType<typeof render>, x: number, y: number) {
+  const pager = screen.UNSAFE_getByType(FlatList);
+  const index = pager.props.initialScrollIndex;
+  const cell = pager.props.renderItem({ item: pager.props.data[index], index });
+  expect(cell.props.active).toBe(true);
+  act(() => cell.props.onTap(x, y));
+}
 
 const book = {
   id: 1,
@@ -61,6 +73,8 @@ const book = {
 } as StoredBook;
 beforeEach(() => {
   jest.clearAllMocks();
+  mockReducedMotion = true;
+  mockWindow.fontScale = 1;
   mockWindow.width = 375;
   mockWindow.height = 800;
   jest.spyOn(AppState, 'addEventListener').mockImplementation(() => ({ remove: jest.fn() }));
@@ -140,7 +154,7 @@ it.each([
     );
     const screen = render(element);
     await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(0.7, 'epub:7'));
-    const group = Math.floor((readingDirection === 'rtl' ? 3 : 7) / (pageMode === 'double' ? 2 : 1));
+    const group = pageMode === 'double' ? (readingDirection === 'rtl' ? 1 : 4) : readingDirection === 'rtl' ? 3 : 7;
     for (const [width, height] of [
       [800, 375],
       [375, 800],
@@ -173,9 +187,7 @@ it('flushes on background and waits for saving before returning; save failure ke
   await act(async () => progressListener('background'));
   expect(onProgress).toHaveBeenLastCalledWith(0.4, 'epub:4');
   // Opening the menu exposes the reader's return action.
-  const pager = screen.UNSAFE_getByType(FlatList);
-  fireEvent(pager, 'touchStart', { nativeEvent: { pageX: 180, pageY: 200 } });
-  fireEvent(pager, 'touchEnd');
+  tap(screen, 180, 200);
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   onProgress.mockRejectedValueOnce(new Error('disk busy'));
   fireEvent.press(screen.getByLabelText('返回作品'));
@@ -252,9 +264,8 @@ it.each(
     touch('touchStart', { ...start, touches: [{}, {}] });
     touch('touchEnd', start);
     expect(onProgress).toHaveBeenCalledTimes(1);
-    touch('touchStart', start);
-    touch('touchEnd', start);
-    expect(onProgress).toHaveBeenLastCalledWith(0.6, 'epub:6');
+    tap(screen, start.pageX, start.pageY);
+    expect(onProgress).toHaveBeenLastCalledWith(0.5, 'epub:5');
     screen.unmount();
   },
 );
@@ -332,3 +343,117 @@ it.each(['ltr', 'rtl', 'vertical'] as const)(
     expect(seek).toHaveBeenCalledWith(10);
   },
 );
+
+it.each(['ltr', 'rtl'] as const)('re-pairs %s at the exact saved page without reopening', async readingDirection => {
+  jest.mocked(readerSettingsRepository.loadGlobal).mockResolvedValue({ pageMode: 'double', readingDirection });
+  const onProgress = jest.fn();
+  const element = <DocumentReader book={book} onProgress={onProgress} back={jest.fn()} />;
+  const screen = render(element);
+  await waitFor(() => expect(onProgress).toHaveBeenCalledWith(0.4, 'epub:4'));
+  tap(screen, 180, 200);
+  const pager = screen.UNSAFE_getByType(FlatList);
+  const indices = (group: { page: { index: number } }[]) => group.map(item => item.page.index);
+  expect(indices(pager.props.data[pager.props.initialScrollIndex])).toEqual(readingDirection === 'rtl' ? [4, 3] : [3, 4]);
+  const oldScroll = pager.props.onScroll;
+  const origin = pager.props.initialScrollIndex;
+  const offset = (group: number) => ({ nativeEvent: { contentOffset: { x: group * 375, y: 0 } } });
+  act(() => oldScroll(offset(origin)));
+  expect(screen.getByLabelText('第 5 页，共 11 页')).toBeTruthy();
+  fireEvent(pager, 'scrollBeginDrag');
+  act(() => oldScroll(offset(origin + (readingDirection === 'rtl' ? -1 : 1))));
+  expect(screen.getByLabelText('第 6 页，共 11 页')).toBeTruthy();
+  act(() => oldScroll(offset(origin)));
+  expect(screen.getByLabelText('第 5 页，共 11 页')).toBeTruthy();
+  fireEvent(pager, 'momentumScrollEnd', offset(origin));
+  fireEvent.press(screen.getByLabelText(/双页配对，封面单独成页/));
+  expect(readerSettingsRepository.saveBookOverride).toHaveBeenCalledWith(book.id, 'doubleCoverSolo', false);
+  expect(screen.getByText('1-2|3-4')).toBeTruthy();
+  const paired = screen.UNSAFE_getByType(FlatList);
+  expect(paired.props.initialScrollIndex).toBe(readingDirection === 'rtl' ? 3 : 2);
+  expect(indices(paired.props.data[paired.props.initialScrollIndex])).toEqual(readingDirection === 'rtl' ? [5, 4] : [4, 5]);
+  act(() => oldScroll({ nativeEvent: { contentOffset: { x: 0, y: 0 } } }));
+  expect(screen.getByLabelText('第 5 页，共 11 页')).toBeTruthy();
+  mockWindow.width = 800;
+  mockWindow.height = 375;
+  mockWindow.fontScale = 1.6;
+  screen.rerender(React.cloneElement(element));
+  expect(screen.UNSAFE_getByType(FlatList).props.initialScrollIndex).toBe(readingDirection === 'rtl' ? 3 : 2);
+  fireEvent.press(screen.getByLabelText(/双页配对，第 1、2 页配对/));
+  expect(screen.getByText('1|2-3')).toBeTruthy();
+  const restored = screen.UNSAFE_getByType(FlatList);
+  act(() => restored.props.onScroll({ nativeEvent: { contentOffset: { x: origin * 800, y: 0 } } }));
+  expect(screen.getByLabelText('第 5 页，共 11 页')).toBeTruthy();
+  expect(onProgress).toHaveBeenCalledTimes(1);
+  expect(contentLoader.open).toHaveBeenCalledTimes(1);
+  screen.unmount();
+});
+
+it('hides pairing in single mode and blocks volume paging only while the menu is open', async () => {
+  const onProgress = jest.fn();
+  const screen = render(<DocumentReader book={book} onProgress={onProgress} back={jest.fn()} />);
+  await waitFor(() => expect(onProgress).toHaveBeenCalledTimes(1));
+  tap(screen, 180, 200);
+  expect(screen.queryByLabelText(/双页配对/)).toBeNull();
+  act(() => {
+    DeviceEventEmitter.emit('veaderVolumeKey', 'up');
+    DeviceEventEmitter.emit('veaderVolumeKey', 'down');
+  });
+  expect(onProgress).toHaveBeenCalledTimes(1);
+  tap(screen, 180, 200);
+  act(() => DeviceEventEmitter.emit('veaderVolumeKey', 'down'));
+  expect(onProgress).toHaveBeenLastCalledWith(0.5, 'epub:5');
+  screen.unmount();
+});
+
+it('keeps raw tap releases out of paging and menu actions when double tapping', async () => {
+  const onProgress = jest.fn();
+  const screen = render(<DocumentReader book={book} onProgress={onProgress} back={jest.fn()} />);
+  await waitFor(() => expect(onProgress).toHaveBeenCalledTimes(1));
+  const pager = screen.UNSAFE_getByType(FlatList);
+  for (const x of [340, 180]) {
+    for (let i = 0; i < 2; i++) {
+      const event = { nativeEvent: { pageX: x, pageY: 250 } };
+      fireEvent(pager, 'touchStart', event);
+      fireEvent(pager, 'touchEnd', event);
+    }
+    expect(screen.queryByLabelText('阅读进度')).toBeNull();
+    expect(onProgress).toHaveBeenCalledTimes(1);
+  }
+  screen.unmount();
+});
+
+it.each([true, false])('prioritizes double tap and restores zoom with reduced motion=%s', reducedMotion => {
+  mockReducedMotion = reducedMotion;
+  const animation = jest.requireMock('react-native-reanimated');
+  const timing = jest.spyOn(animation, 'withTiming');
+  const onTap = jest.fn();
+  const onZoomChange = jest.fn();
+  const screen = render(
+    <ZoomablePage width={375} height={800} active zoomed={false} first={false} last={false}
+      vertical={false} onTap={onTap} onZoomChange={onZoomChange} onEdge={jest.fn()}>
+      {null}
+    </ZoomablePage>,
+  );
+  const gesture = screen.UNSAFE_getByType(GestureDetector).props.gesture;
+  gesture.prepare();
+  const [double, single] = gesture.toGestureArray().filter(
+    (item: ReturnType<typeof Gesture.Tap>) => item.handlerName === 'TapGestureHandler',
+  );
+  expect(double.config.numberOfTaps).toBe(2);
+  expect(single.config.requireToFail).toContain(double);
+  const point = { x: 300, y: 250 };
+  const fail = jest.fn();
+  single.handlers.onTouchesDown({ numberOfTouches: 2 }, { fail });
+  double.handlers.onTouchesDown({ numberOfTouches: 2 }, { fail });
+  expect(fail).toHaveBeenCalledTimes(2);
+  single.handlers.onEnd(point, false);
+  double.handlers.onEnd(point, true);
+  double.handlers.onEnd(point, true);
+  expect(timing.mock.calls.map(call => call[0])).toEqual(reducedMotion ? [] : [-112.5, 150, 2, 0, 0, 1]);
+  timing.mockRestore();
+  expect(onZoomChange.mock.calls).toEqual([[true], [false]]);
+  expect(onTap).not.toHaveBeenCalled();
+  single.handlers.onEnd(point, true);
+  expect(onTap).toHaveBeenCalledWith(300, 250);
+  screen.unmount();
+});

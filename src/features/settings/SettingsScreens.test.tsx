@@ -104,8 +104,14 @@ it('emits a single preference patch and exposes the selected choice', () => {
   expect(screen.queryByLabelText('页面布局：双页')).toBeNull();
   expect(change).toHaveBeenCalledWith({ pageMode: 'double' });
   expect(screen.queryByText('双页顺序')).toBeNull();
+  expect(screen.queryByLabelText('封面单独成页')).toBeNull();
   screen.rerender(<ReaderSettingsFields value={{ pageMode: 'double' }} onChange={change} />);
   expect(screen.getByText('双页顺序')).toBeTruthy();
+  expect(screen.getByLabelText('封面单独成页').props.value).toBe(true);
+  fireEvent(screen.getByLabelText('封面单独成页'), 'valueChange', false);
+  expect(change).toHaveBeenCalledWith({ doubleCoverSolo: false });
+  screen.rerender(<ReaderSettingsFields value={{ pageMode: 'double', doubleCoverSolo: false }} onChange={change} />);
+  expect(screen.getByLabelText('封面单独成页').props.value).toBe(false);
 });
 
 it('exposes the selected color pair and lets users choose a different theme', () => {

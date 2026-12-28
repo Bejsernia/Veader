@@ -12,6 +12,7 @@ export type ReaderPreferences = {
   notch?: boolean;
   volume?: boolean;
   pageMode?: 'single' | 'double';
+  doubleCoverSolo?: boolean;
   doubleOrder?: 'natural' | 'reverse';
 };
 type Preferences = {
