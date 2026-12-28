@@ -14,8 +14,6 @@ import { downloadRemoteFile } from './data/remote-download';
 import { buildRemoteCatalog } from './data/remote-catalog';
 import { saveProgressTransaction } from './data/progress-transaction';
 import { listSeriesTagsForIds, syncAuthorTag } from './data/tag-repository';
-import { downloadBangumiCover, removeBangumiCover } from './data/bangumi-repository';
-import { getBangumiSubject } from './data/bangumi';
 import { catalogTitle, parseCatalog } from './data/bangumi-catalog';
 import type { BookFormat, LibrarySeries, StoredChapter, StoredSource } from './domain/models';
 export type { BookFormat, LibrarySeries, StoredBook, StoredChapter, StoredSource } from './domain/models';
@@ -160,30 +158,6 @@ export async function setSeriesCover(seriesId: number, coverUri: string, manual 
     WHERE id = ? AND (? = 1 OR (cover_source = 'local' AND cover_uri IS NULL))`,
     persistentUri, manual ? 'manual' : 'local', seriesId, manual ? 1 : 0);
   return persistentUri;
-}
-
-export async function clearSeriesCover(series: LibrarySeries) {
-  const db = await getDatabase();
-  let restored: string | undefined;
-  if (series.bangumi && !series.bangumi.coverUri) {
-    const subject = await getBangumiSubject(series.bangumi.id, new AbortController().signal);
-    if (subject.coverUri) restored = await downloadBangumiCover(series.id, subject.coverUri);
-  }
-  try {
-    await runTransaction(db, async () => {
-      const result = await db.runAsync(`UPDATE series SET cover_uri = NULL, cover_source = 'cleared'
-        WHERE id = ? AND cover_uri IS ? AND (SELECT subject_id FROM bangumi_matches WHERE series_id = ?) IS ?`,
-        series.id, series.localCoverUri ?? null, series.id, series.bangumi?.id ?? null);
-      if (result.changes !== 1) throw new Error('作品已更新，请重新打开后再试');
-      if (restored) {
-        const saved = await db.runAsync('UPDATE bangumi_matches SET cover_uri = ? WHERE series_id = ? AND cover_uri IS NULL', restored, series.id);
-        if (saved.changes !== 1) throw new Error('封面已更新，请重新打开后再试');
-      }
-    });
-  } catch (error) {
-    await removeBangumiCover(restored);
-    throw error;
-  }
 }
 
 async function persistCoverUri(seriesId: number, coverUri: string) {

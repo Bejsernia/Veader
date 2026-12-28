@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { BangumiPanel } from './BangumiPanel';
 import { applyBangumi } from '../../data/bangumi-repository';
 import { searchBangumi, getBangumiSubject, getBangumiCatalog } from '../../data/bangumi';
@@ -13,7 +13,7 @@ jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({
 jest.mock('../../platform/system-bars', () => ({ setModalNavigationBar: jest.fn() }));
 jest.mock('../../ui/components/book-cover', () => ({ BookCover: () => null }));
 jest.mock('../../data/bangumi', () => ({ ...jest.requireActual('../../data/bangumi'), searchBangumi: jest.fn(), getBangumiSubject: jest.fn(), getBangumiCatalog: jest.fn() }));
-jest.mock('../../data/bangumi-repository', () => ({ ...jest.requireActual('../../data/bangumi-repository'), applyBangumi: jest.fn() }));
+jest.mock('../../data/bangumi-repository', () => ({ ...jest.requireActual('../../data/bangumi-repository'), applyBangumi: jest.fn(), storeBangumiCatalog: jest.fn() }));
 
 const series = { id: 1, title: '海贼王', author: '手动作者', coverUri: null, tags: [] } as unknown as LibrarySeries;
 const subject = {
@@ -24,8 +24,70 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(searchBangumi).mockResolvedValue([subject]);
   jest.mocked(getBangumiSubject).mockResolvedValue(subject);
-  jest.mocked(getBangumiCatalog).mockResolvedValue({ entries: [{ kind: 'volume', number: 1, title: 'ONE PIECE (1)' }], incomplete: false });
+  jest.mocked(getBangumiCatalog).mockResolvedValue({ entries: [{ kind: 'volume', number: 1, title: 'ONE PIECE (1)' }], incomplete: false, volumeError: false, episodeError: false });
   jest.mocked(applyBangumi).mockResolvedValue(undefined);
+});
+
+it('opens a candidate immediately and lets the user apply without waiting for the catalog', async () => {
+  jest.mocked(getBangumiCatalog).mockReturnValueOnce(new Promise(() => {}));
+  const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={jest.fn()} />);
+  fireEvent.press(page.getByLabelText('搜索 Bangumi'));
+  fireEvent.press(await page.findByLabelText('选择 航海王 3510'));
+  expect(page.getByText('正在加载卷册与章节…')).toBeTruthy();
+  fireEvent.press(page.getByLabelText('一键应用'));
+  await waitFor(() => expect(applyBangumi).toHaveBeenCalledTimes(1));
+});
+
+it('does not discard the candidate or repeat the search when its details fail', async () => {
+  jest.mocked(getBangumiSubject).mockRejectedValueOnce(new Error('查询超时'));
+  const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={jest.fn()} />);
+  fireEvent.press(page.getByLabelText('搜索 Bangumi'));
+  fireEvent.press(await page.findByLabelText('选择 航海王 3510'));
+  const retry = await page.findByLabelText('查询超时 · 重试详情');
+  await act(async () => { fireEvent.press(retry); });
+  expect(page.getByLabelText('一键应用')).toBeTruthy();
+  expect(searchBangumi).toHaveBeenCalledTimes(1);
+});
+
+it('can return from an ID preview and change the search without getting stuck in a loading state', async () => {
+  const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={jest.fn()} />);
+  fireEvent.changeText(page.getByLabelText('书名、作者、Bangumi 链接或 ID'), '3510');
+  fireEvent.press(page.getByLabelText('搜索 Bangumi'));
+  fireEvent.press(await page.findByLabelText('返回搜索'));
+  expect(page.getByLabelText('书名、作者、Bangumi 链接或 ID').props.editable).toBe(true);
+  fireEvent.press(page.getByLabelText('选择 航海王 3510'));
+  expect(page.getByLabelText('一键应用')).toBeTruthy();
+  expect(searchBangumi).toHaveBeenCalledTimes(1);
+  expect(getBangumiSubject).not.toHaveBeenCalled();
+});
+
+it('lets the user select the first results while the author lookup is still pending', async () => {
+  jest.mocked(searchBangumi).mockImplementationOnce(async (_query, _signal, _author, onInitial) => {
+    onInitial?.([subject]);
+    return new Promise(() => {});
+  });
+  const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={jest.fn()} />);
+  fireEvent.press(page.getByLabelText('搜索 Bangumi'));
+  const candidate = await page.findByLabelText('选择 航海王 3510');
+  await act(async () => { fireEvent.press(candidate); });
+  expect(page.getByLabelText('一键应用')).toBeTruthy();
+  expect(jest.mocked(searchBangumi).mock.calls[0]![1].aborted).toBe(true);
+});
+
+it('shows twelve volumes at a time and does not mark a complete volume list as partial', async () => {
+  jest.mocked(getBangumiCatalog).mockResolvedValueOnce({
+    entries: Array.from({ length: 26 }, (_, index) => ({ kind: 'volume', number: index + 1, title: '单行本 ' + (index + 1) })),
+    incomplete: true, volumeError: false, episodeError: true,
+  });
+  const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={jest.fn()} />);
+  fireEvent.press(page.getByLabelText('搜索 Bangumi'));
+  fireEvent.press(await page.findByLabelText('选择 航海王 3510'));
+  fireEvent.press(await page.findByLabelText('卷册与章节'));
+  expect(page.queryByText('部分目录未能加载')).toBeNull();
+  expect(page.queryByText('单行本 13')).toBeNull();
+  fireEvent.press(page.getByLabelText('显示更多 · 剩余 14 项'));
+  expect(page.getByText('单行本 13')).toBeTruthy();
+  expect(page.queryByText('单行本 25')).toBeNull();
 });
 
 it('prefills search, previews volume names and applies the selected metadata in one tap', async () => {

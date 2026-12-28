@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system';
 import { Platform } from 'react-native';
-import { acquireChapterLocal, clearSeriesCover, listChapters, listSeries, refreshAllLibraries } from './library';
+import { acquireChapterLocal, listChapters, listSeries, refreshAllLibraries } from './library';
 import { isCacheLeased } from './data/cache-leases';
 import { trimSourceCacheToLimit } from './cache';
 import type { StoredChapter } from './domain/models';
@@ -83,15 +83,12 @@ it('reads an offline Bangumi match without replacing the original metadata or to
   expect(paused?.bangumi).toBeUndefined();
 });
 
-it('protects uploads, restores the cached Bangumi cover after clearing and preserves the default placeholder', async () => {
+it('prefers manual uploads and preserves legacy cleared covers on refresh', async () => {
   const row = { id: 1, title: '鱼', author: '作者', author_source: 'manual', cover_uri: 'file:///manual.jpg', cover_source: 'manual',
     subject_id: 6540, match_cover: 'file:///bangumi.jpg' };
   mockRows.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
   const [book] = await listSeries({ fast: true });
   expect(book?.coverUri).toBe(row.cover_uri);
-  mockRun.mockResolvedValueOnce({ changes: 1 } as never);
-  await clearSeriesCover(book!);
-  expect(mockRun).toHaveBeenCalledWith(expect.stringContaining("cover_source = 'cleared'"), 1, row.cover_uri, 1, 6540);
   mockRows.mockResolvedValueOnce([
     { ...row, cover_source: 'cleared', cover_uri: null },
     { id: 2, title: '无匹配', cover_source: 'cleared', cover_uri: null, author_source: 'manual' },

@@ -12,6 +12,7 @@ export function TagChip({
   onPress,
   onRemove,
   locked = false,
+  link = false,
 }: {
   label: string;
   author?: boolean;
@@ -19,9 +20,10 @@ export function TagChip({
   onPress?: () => void;
   onRemove?: () => void;
   locked?: boolean;
+  link?: boolean;
 }) {
   const { tokens } = useTheme();
-  const foreground = selected ? tokens.colors.onSelectedContainer : tokens.colors.mutedText;
+  const foreground = link ? tokens.colors.accentText : selected ? tokens.colors.onSelectedContainer : tokens.colors.mutedText;
   const content = (
     <>
       <Ionicons name={author ? 'person-outline' : 'pricetag-outline'} size={16} color={foreground} />
@@ -39,14 +41,14 @@ export function TagChip({
     minHeight: onPress || onRemove ? 48 : 32,
     maxWidth: '100%' as const,
     borderRadius: tokens.radius.pill,
-    backgroundColor: selected ? tokens.colors.selectedContainer : tokens.colors.elevated,
+    backgroundColor: link ? tokens.colors.accentSurface : selected ? tokens.colors.selectedContainer : tokens.colors.elevated,
   };
   if (onPress)
     return (
       <PressableScale
-        accessibilityRole="checkbox"
+        accessibilityRole={link ? 'button' : 'checkbox'}
         accessibilityLabel={label}
-        accessibilityState={{ checked: selected }}
+        accessibilityState={link ? undefined : { checked: selected }}
         onPress={onPress}
         style={[style, { borderWidth: 1, borderColor: selected ? tokens.colors.primary : 'transparent' }]}
       >

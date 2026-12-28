@@ -2,6 +2,7 @@ import { defaultPalette, isPalette, Palette } from './palettes';
 import * as FileSystem from 'expo-file-system';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
+export type BangumiLanguage = 'system' | 'zh' | 'ja';
 
 export type ReaderPreferences = {
   readingDirection?: 'ltr' | 'rtl' | 'vertical';
@@ -17,6 +18,7 @@ export type ReaderPreferences = {
 };
 type Preferences = {
   autoBangumi?: boolean;
+  bangumiLanguage?: BangumiLanguage;
   palette?: Palette;
   accentMode?: string;
   themeMode?: ThemeMode;
@@ -66,6 +68,14 @@ export async function loadAutoBangumi() {
 }
 
 export const saveAutoBangumi = (autoBangumi: boolean) => updatePreferences({ autoBangumi });
+
+export async function loadBangumiLanguage(): Promise<BangumiLanguage> {
+  await pending;
+  const { bangumiLanguage } = await readPreferences();
+  return bangumiLanguage === 'zh' || bangumiLanguage === 'ja' ? bangumiLanguage : 'system';
+}
+
+export const saveBangumiLanguage = (bangumiLanguage: BangumiLanguage) => updatePreferences({ bangumiLanguage });
 
 export async function loadReaderPreferences(): Promise<ReaderPreferences> {
   await pending;

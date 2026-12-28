@@ -2,9 +2,11 @@ import { FlashList } from '@shopify/flash-list';
 import React from 'react';
 import { FlatList } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { SeriesLibrary } from './library/LibraryScreens';
+import { SeriesLibrary, SeriesDetail } from './library/LibraryScreens';
+import type { LibrarySeries, LibraryTag } from '../domain/models';
 import { CategoriesScreen } from './categories/CategoriesScreen';
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }),
 }));
 const mockWindow = { width: 375, height: 800, scale: 1, fontScale: 1 };
@@ -79,6 +81,23 @@ it('opens the category editor from inside the selected category', async () => {
   fireEvent.press(screen.getByLabelText('打开分类测试分类'));
   fireEvent.press(screen.getByLabelText('编辑分类'));
   expect(screen.getByLabelText('分类名称').props.value).toBe('测试分类');
+});
+
+it('opens matching categories directly from detail author and topic links', async () => {
+  const author: LibraryTag = { id: 12, name: '作者甲', kind: 'author', sources: ['bangumi'] };
+  const topic: LibraryTag = { id: 13, name: '悬疑', kind: 'general', sources: ['bangumi'] };
+  const book = { id: 1, title: '作品', author: author.name, tags: [author, topic], currentChapterId: null } as LibrarySeries;
+  const openCategory = jest.fn();
+  const detail = render(<SeriesDetail series={book} chapters={[]} back={jest.fn()} openChapter={jest.fn()}
+    continueReading={jest.fn()} uploadCover={jest.fn()} openCategory={openCategory} />);
+  fireEvent.press(detail.getByText(author.name));
+  expect(openCategory).toHaveBeenCalledWith(author);
+  fireEvent.press(detail.getByLabelText(topic.name));
+  expect(openCategory).toHaveBeenCalledWith(topic);
+  detail.unmount();
+  const category = render(<CategoriesScreen series={[book, { ...book, id: 2, tags: [] }]} openSeries={jest.fn()} initialTag={topic} />);
+  expect(await category.findByText('1 部作品')).toBeTruthy();
+  expect(category.UNSAFE_getByType(FlatList).props.data).toEqual([book]);
 });
 
 it.each([0, 3, 100, 1000])('keeps %i books in a virtualized searchable library', (count) => {

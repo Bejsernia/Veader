@@ -21,7 +21,8 @@ import { CacheBreakdown, CacheKind, cacheManager } from '../../data/cache-manage
 import { readerSettingsRepository } from '../../data/reader-settings-repository';
 import type { ReaderPreferences } from '../../preferences';
 import type { ThemeMode } from '../../preferences';
-import { loadAutoBangumi, saveAutoBangumi } from '../../preferences';
+import { loadAutoBangumi, saveAutoBangumi, loadBangumiLanguage, saveBangumiLanguage, type BangumiLanguage } from '../../preferences';
+import { ChoiceField } from '../../ui/components/choice-field';
 import { Button } from '../../ui/components/button';
 import { IconButton } from '../../ui/components/icon-button';
 import { Screen } from '../../ui/components/screen';
@@ -67,7 +68,13 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
   const [query, setQuery] = useState('');
   const [autoMatch, setAutoMatch] = useState<boolean>();
   const [savingMatch, setSavingMatch] = useState(false);
-  useEffect(() => { void loadAutoBangumi().then(setAutoMatch); }, []);
+  const [language, setLanguage] = useState<BangumiLanguage>('system');
+  useEffect(() => {
+    let active = true;
+    void loadAutoBangumi().then(value => { if (active) setAutoMatch(value); });
+    void loadBangumiLanguage().then(value => { if (active && value !== 'system') setLanguage(value); });
+    return () => { active = false; };
+  }, []);
   const changeAutoMatch = async (enabled: boolean) => {
     setSavingMatch(true);
     try {
@@ -89,7 +96,7 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
     dark: 'moon-outline',
   } as const;
   const term = query.trim().toLowerCase();
-  const showAutoMatch = !term || 'bangumi 自动匹配 元数据 作品信息 刮削'.includes(term);
+  const showAutoMatch = !term || 'bangumi 自动匹配 元数据 作品信息 刮削 搜索语言 中文 日文'.includes(term);
   const matches = destinations.filter((item) => (item.title + ' ' + item.terms).toLowerCase().includes(term));
   const groups = term
     ? [matches]
@@ -179,9 +186,16 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
       )}
       {showAutoMatch && (
         <SettingsGroup>
-          <SettingsRow title="Bangumi 自动匹配" description="联网查询作品名，匹配后应用作者、标签和封面，保留手动封面。"
-            control={<Toggle accessibilityLabel="Bangumi 自动匹配" value={!!autoMatch}
+          <SettingsRow title="Bangumi 自动匹配" description="联网查询作品名，应用封面、作者、题材标签和简介，保留手动封面。"
+            control={<Toggle accent accessibilityLabel="Bangumi 自动匹配" value={!!autoMatch}
               disabled={autoMatch === undefined || savingMatch} onValueChange={changeAutoMatch} />}
+          />
+          <ChoiceField label="Bangumi 搜索语言" value={language}
+            options={[{ value: 'system', label: '跟随系统' }, { value: 'zh', label: '中文优先' }, { value: 'ja', label: '日文优先' }]}
+            onChange={value => {
+              void saveBangumiLanguage(value).then(() => setLanguage(value))
+                .catch(() => Alert.alert('设置保存失败', '请稍后重试'));
+            }}
           />
         </SettingsGroup>
       )}

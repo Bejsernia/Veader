@@ -1,6 +1,8 @@
 import {
   loadAppearance,
   loadAutoBangumi,
+  loadBangumiLanguage,
+  saveBangumiLanguage,
   saveAutoBangumi,
   loadReaderPreferences,
   saveThemeMode,
@@ -40,7 +42,9 @@ it('preserves the explicit legacy orange choice and falls back for invalid palet
 it('requires explicit consent for automatic lookup and persists it alongside reader preferences', async () => {
   mockStored = '{"reader":{"volume":true}}';
   expect(await loadAutoBangumi()).toBe(false);
-  await Promise.all([saveAutoBangumi(true), saveReaderPreferences({ crop: true })]);
+  expect(await loadBangumiLanguage()).toBe('system');
+  await Promise.all([saveAutoBangumi(true), saveReaderPreferences({ crop: true }), saveBangumiLanguage('ja')]);
+  expect(await loadBangumiLanguage()).toBe('ja');
   expect(await loadAutoBangumi()).toBe(true);
   expect(await loadReaderPreferences()).toEqual({ volume: true, crop: true });
 });

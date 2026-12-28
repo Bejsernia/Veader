@@ -1,10 +1,13 @@
 import type { LibrarySeries } from '../domain/models';
+import { loadBangumiLanguage, type BangumiLanguage } from '../preferences';
 import { episodeList, volumeList, type CatalogEntry, type Episode, type Volume } from './bangumi-catalog';
 
 export type BangumiSubject = {
   id: number;
   title: string;
   originalTitle: string;
+  chineseTitle?: string;
+  volumeCount?: number;
   author: string;
   version: string;
   manga: boolean;
@@ -59,12 +62,29 @@ export function subjectId(input: string) {
   return id;
 }
 
+export function preferredLanguage(value: BangumiLanguage, locale = Intl.DateTimeFormat().resolvedOptions().locale) {
+  return value === 'system' ? (/^ja(?:[-_]|$)/i.test(locale) ? 'ja' : 'zh') : value;
+}
+
+class TemporaryFailure extends Error {}
+
 async function request<T>(path: string, signal: AbortSignal, keyword?: string): Promise<T> {
+  for (const timeout of [7000, 5000]) {
+    try {
+      return await requestOnce<T>(path, signal, timeout, keyword);
+    } catch (error) {
+      if (signal.aborted || !(error instanceof TemporaryFailure) || timeout === 5000) throw error;
+    }
+  }
+  throw new Error('查询失败，请稍后重试');
+}
+
+async function requestOnce<T>(path: string, signal: AbortSignal, timeoutMs: number, keyword?: string): Promise<T> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   if (signal.aborted) throw new Error('已取消');
   signal.addEventListener('abort', stop);
-  const timeout = setTimeout(stop, 12000);
+  const timeout = setTimeout(stop, timeoutMs);
   try {
     const response = await fetch('https://api.bgm.tv/v0/' + path, {
       method: keyword ? 'POST' : 'GET',
@@ -78,11 +98,14 @@ async function request<T>(path: string, signal: AbortSignal, keyword?: string): 
     });
     if (response.status === 404) throw new Error('未找到该条目，请检查链接或 ID');
     if (response.status === 429) throw new Error('查询过于频繁，请稍后再试');
+    if (response.status === 408 || response.status >= 500) throw new TemporaryFailure('Bangumi 暂时不可用，请稍后重试');
     if (!response.ok) throw new Error('Bangumi 暂时不可用，请稍后重试');
     return await response.json() as T;
   } catch (error) {
-    if (controller.signal.aborted) throw new Error(signal.aborted ? '已取消' : '查询超时，请稍后重试');
-    if (error instanceof TypeError || error instanceof SyntaxError) throw new Error('无法获取作品资料，请检查网络后重试');
+    if (signal.aborted) throw new Error('已取消');
+    if (controller.signal.aborted) throw new TemporaryFailure('查询超时，请稍后重试');
+    if (error instanceof TypeError) throw new TemporaryFailure('无法获取作品资料，请检查网络后重试');
+    if (error instanceof SyntaxError) throw new Error('Bangumi 返回的资料格式异常');
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -90,7 +113,7 @@ async function request<T>(path: string, signal: AbortSignal, keyword?: string): 
   }
 }
 
-function parseSubject(item: Subject, people: Person[] = []): BangumiSubject {
+function parseSubject(item: Subject, language: 'zh' | 'ja', people: Person[] = []): BangumiSubject {
   if (item.type !== 1 || !Number.isSafeInteger(item.id) || item.id < 1 || !item.name?.trim()) {
     throw new Error('请选择有效的书籍条目');
   }
@@ -99,10 +122,11 @@ function parseSubject(item: Subject, people: Person[] = []): BangumiSubject {
     const value = item.infobox?.find(entry => entry.key === role)?.value;
     return names.length ? names : typeof value === 'string' ? [value] : [];
   });
-  const title = item.name_cn?.trim() || item.name.trim();
+  const chineseTitle = item.name_cn?.trim();
+  const title = language === 'zh' && chineseTitle ? chineseTitle : item.name.trim();
   const platform = item.platform || '书籍';
-  const edition = /小说|小説/.test(platform + title + item.name) ? '小说'
-    : /合集|全集|收录|収録|complete|傑作集|短篇集|短編集|总集篇|総集編/i.test(title + item.name) ? '合集'
+  const edition = /小说|小説/.test(platform + chineseTitle + item.name) ? '小说'
+    : /合集|全集|收录|収録|complete|傑作集|短篇集|短編集|总集篇|総集編/i.test(chineseTitle + item.name) ? '合集'
     : item.series ? '系列' : '单行本或分册';
   const cover = item.images?.common ?? item.image;
   const publisher = item.infobox?.find(field => field.key === '出版社')?.value;
@@ -115,6 +139,7 @@ function parseSubject(item: Subject, people: Person[] = []): BangumiSubject {
     id: item.id,
     title,
     originalTitle: item.name.trim(),
+    chineseTitle, volumeCount: item.volumes,
     details,
     author: [...new Set(creators.map(name => name.trim()).filter(Boolean))].join('、'),
     version: platform + ' · ' + edition,
@@ -126,15 +151,27 @@ function parseSubject(item: Subject, people: Person[] = []): BangumiSubject {
 }
 
 export async function getBangumiSubject(id: number, signal: AbortSignal) {
-  const subject = await request<Subject>('subjects/' + id, signal);
+  const [subject, language] = await Promise.all([request<Subject>('subjects/' + id, signal), loadBangumiLanguage()]);
   if (subject.type !== 1 || subject.id !== id) throw new Error('此条目不是书籍，请选择漫画条目');
-  const people = await request<Person[]>('subjects/' + id + '/persons', signal);
-  return parseSubject(subject, people);
+  const preferred = preferredLanguage(language);
+  const detail = parseSubject(subject, preferred);
+  // Most manga already carry the author roles in the infobox. Only collections can lack them.
+  if (detail.author) return detail;
+  try {
+    const people = await request<Person[]>('subjects/' + id + '/persons', signal);
+    return parseSubject(subject, preferred, people);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return detail;
+  }
 }
 
-export async function getBangumiCatalog(id: number, signal: AbortSignal) {
+export async function getBangumiCatalog(id: number, signal: AbortSignal, onVolumes?: (entries: CatalogEntry[]) => void) {
   const [volumes, episodes] = await Promise.allSettled([
-    request<Volume[]>('subjects/' + id + '/subjects', signal).then(volumeList),
+    request<Volume[]>('subjects/' + id + '/subjects', signal).then(volumeList).then(entries => {
+      if (!signal.aborted) onVolumes?.(entries);
+      return entries;
+    }),
     (async () => {
       const entries: CatalogEntry[] = [];
       let offset = 0;
@@ -152,24 +189,27 @@ export async function getBangumiCatalog(id: number, signal: AbortSignal) {
   if (signal.aborted) throw new Error('已取消');
   return {
     entries: [...(volumes.status === 'fulfilled' ? volumes.value : []), ...(episodes.status === 'fulfilled' ? episodes.value : [])],
+    volumeError: volumes.status === 'rejected',
+    episodeError: episodes.status === 'rejected',
     incomplete: volumes.status === 'rejected' || episodes.status === 'rejected',
   };
 }
 
-export async function searchBangumi(input: string, signal: AbortSignal, author = '') {
+export async function searchBangumi(input: string, signal: AbortSignal, author = '', onInitial?: (items: BangumiSubject[]) => void) {
   const id = subjectId(input);
   if (id) return [await getBangumiSubject(id, signal)];
   const keyword = input.trim();
   if (!keyword) throw new Error('请输入作品名、作者或条目 ID');
   const result = await request<{ data: Subject[] }>('search/subjects?limit=10', signal, keyword);
   if (!Array.isArray(result.data)) throw new Error('搜索结果异常，请稍后重试');
-  const candidates = result.data.filter(item => item.type === 1).map(item => parseSubject(item));
+  const language = preferredLanguage(await loadBangumiLanguage());
+  const candidates = result.data.filter(item => item.type === 1).map(item => parseSubject(item, language));
   const authorNames = authors(author);
-  if (!authorNames.length) return candidates;
   const byId = new Map(candidates.map(item => [item.id, item]));
   const authored = new Set<number>();
   const original = normalized(keyword);
-  if (!candidates.some(item => [item.title, item.originalTitle].some(name => normalized(name) === original))) {
+  if (authorNames.length && !candidates.some(item => namesOf(item).includes(original))) {
+    if (!signal.aborted && candidates.length) onInitial?.(candidates);
     try {
       const people = await request<{ data: { id: number; name: string }[] }>('search/persons?limit=5', signal, authorNames[0]);
       const person = people.data.find(item => authors(item.name)[0] === authorNames[0]);
@@ -178,7 +218,7 @@ export async function searchBangumi(input: string, signal: AbortSignal, author =
         for (const work of works) {
           if (work.type !== 1 || !roles.includes(work.staff ?? '')) continue;
           if (work.staff === '作者') authored.add(work.id);
-          const item = byId.get(work.id) ?? parseSubject(work);
+          const item = byId.get(work.id) ?? parseSubject(work, language);
           byId.set(work.id, { ...item, author: item.author || person.name });
         }
       }
@@ -188,11 +228,12 @@ export async function searchBangumi(input: string, signal: AbortSignal, author =
   }
   const letters = [...new Set(original)];
   const score = (item: BangumiSubject) => {
-    const names = [item.title, item.originalTitle].map(normalized);
+    const names = namesOf(item);
     const exact = names.includes(original);
     const authorMatch = authors(item.author).some(name => authorNames.includes(name));
     const overlap = letters.filter(ch => names.some(name => name.includes(ch))).length;
     return (exact ? 100 : 0) + (authorMatch ? 30 : 0) + (item.manga ? 4 : 0) + (authored.has(item.id) ? 15 : 0)
+      + (language === 'zh' && item.chineseTitle ? 3 : 0)
       + (names.some(name => name.includes(original)) ? 10 : 0) + 10 * overlap / original.length
       - (item.version.includes('小说') ? 30 : item.version.includes('合集') ? 12 : 0);
   };
@@ -202,6 +243,10 @@ export async function searchBangumi(input: string, signal: AbortSignal, author =
 
 function normalized(value: string) {
   return value.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+}
+
+function namesOf(item: BangumiSubject) {
+  return [item.title, item.originalTitle, item.chineseTitle ?? ''].map(normalized);
 }
 
 function authors(value: string) {
@@ -214,13 +259,12 @@ export async function identifyBangumi(series: LibrarySeries, signal: AbortSignal
   const localAuthors = authors(series.author);
   if (!title || !localAuthors.length || /[\\/]|https?:/i.test(title)) return;
   const candidates = await searchBangumi(title, signal);
-  const exact = candidates.filter(item => item.manga && [item.title, item.originalTitle].some(name => normalized(name) === normalized(title)));
+  const exact = candidates.filter(item => item.manga && namesOf(item).includes(normalized(title)));
   if (exact.length !== 1) return;
   const subject = await getBangumiSubject(exact[0]!.id, signal);
-  if (!subject.manga || ![subject.title, subject.originalTitle].some(name => normalized(name) === normalized(title))) return;
+  if (!subject.manga || !namesOf(subject).includes(normalized(title))) return;
   const names = authors(subject.author);
   if (names.length === localAuthors.length && names.every((name, i) => name === localAuthors[i])) {
-    const catalog = await getBangumiCatalog(subject.id, signal);
-    return { ...subject, catalog: catalog.entries };
+    return subject;
   }
 }

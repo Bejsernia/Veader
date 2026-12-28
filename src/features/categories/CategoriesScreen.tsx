@@ -24,7 +24,12 @@ import { useTheme } from '../../ui/theme';
 import { IconButton } from '../../ui/components/icon-button';
 import { SeriesCard } from '../shared/library-ui';
 
-type Props = { series: LibrarySeries[]; openSeries: (series: LibrarySeries) => void };
+type Props = {
+  series: LibrarySeries[];
+  openSeries: (series: LibrarySeries) => void;
+  initialTag?: LibraryTag;
+  onExitTag?: () => void;
+};
 type DisplayCategory = Category & { automatic?: boolean };
 
 function TagChip({ tag, selected, onPress }: { tag: LibraryTag; selected?: boolean; onPress?: () => void }) {
@@ -122,7 +127,7 @@ function CollectionTile({
     </PressableScale>
   );
 }
-export function CategoriesScreen({ series, openSeries }: Props) {
+export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: Props) {
   const { styles, categoryStyles, pageLayoutStyles, categoryUiStyles } = useScreenStyles();
   const { width, fontScale } = useTabLayout();
   const grid = getGridLayout(width, fontScale);
@@ -132,11 +137,18 @@ export function CategoriesScreen({ series, openSeries }: Props) {
   const tileWidth = Math.floor((contentWidth - 12 * (columns - 1)) / columns);
   const [categories, setCategories] = useState<Category[]>([]);
   const [tags, setTags] = useState<LibraryTag[]>([]);
-  const [selected, setSelected] = useState<DisplayCategory>();
+  const [selected, setSelected] = useState<DisplayCategory | undefined>(() => initialTag ? {
+    id: -initialTag.id, name: initialTag.name, tags: [initialTag], bookCount: 0,
+    createdAt: 0, updatedAt: 0, automatic: true,
+  } : undefined);
+  const closeCategory = () => {
+    setSelected(undefined);
+    onExitTag?.();
+  };
   useEffect(() => {
     if (!selected) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setSelected(undefined);
+      closeCategory();
       return true;
     });
     return () => subscription.remove();
@@ -219,7 +231,9 @@ export function CategoriesScreen({ series, openSeries }: Props) {
     () =>
       selected
         ? series.filter((item) =>
-            selected.tags.some((tag) => item.tags.some((itemTag) => itemTag.id === tag.id)),
+            selected.tags.some((tag) => tag.id === 0
+              ? item.author === tag.name
+              : item.tags.some((itemTag) => itemTag.id === tag.id)),
           )
         : [],
     [selected, series],
@@ -274,7 +288,7 @@ export function CategoriesScreen({ series, openSeries }: Props) {
           <View>
             <ScreenHeader
               title={selected.name}
-              back={() => setSelected(undefined)}
+              back={closeCategory}
               trailing={
                 !selected.automatic && (
                   <IconButton name="create-outline" label="编辑分类" onPress={() => openEditor(selected)} />

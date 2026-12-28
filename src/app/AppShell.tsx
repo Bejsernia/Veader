@@ -7,7 +7,7 @@ import { ActivityIndicator, Alert, BackHandler, StatusBar, StyleSheet, Text, Vie
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AppScreen as Screen, AppTab as Tab } from './navigation';
 import { appTabs } from './navigation';
-import type { LibrarySeries, ReadingStatsSummary, StoredBook, StoredChapter } from '../domain/models';
+import type { LibrarySeries, LibraryTag, ReadingStatsSummary, StoredBook, StoredChapter } from '../domain/models';
 import { libraryRepository } from '../data/library-repository';
 import { matchShelf } from '../data/bangumi-repository';
 import { progressRepository } from '../data/progress-repository';
@@ -50,6 +50,8 @@ export type FeatureComponents = {
   Library: React.ComponentType<LibraryFeatureProps>;
   Categories: React.ComponentType<{
     series: LibrarySeries[];
+    initialTag?: LibraryTag;
+    onExitTag?: () => void;
     openSeries: (series: LibrarySeries) => void | Promise<void>;
   }>;
   Recent: React.ComponentType<RecentFeatureProps>;
@@ -61,7 +63,7 @@ export type FeatureComponents = {
     openChapter: (chapter: StoredChapter) => void | Promise<void>;
     continueReading: () => void | Promise<void>;
     uploadCover: () => void | Promise<void>;
-    clearCover: () => Promise<void>;
+    openCategory: (tag: LibraryTag) => void;
     onSeriesChanged?: () => void | Promise<void>;
   }>;
   DocumentReader: React.ComponentType<ReaderFeatureProps>;
@@ -76,6 +78,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const { isDark, tokens } = useTheme();
   const { railWidth, bottomSpace } = useTabLayout();
   const [tab, setTab] = useState<Tab>('library');
+  const [categoryTag, setCategoryTag] = useState<LibraryTag>();
   const [screen, setScreen] = useState<Screen>('main');
   const previousScreen = useRef(screen);
   const transition =
@@ -95,6 +98,8 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const [libraryReady, setLibraryReady] = useState(false);
   const [series, setSeries] = useState<LibrarySeries[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<LibrarySeries>();
+  const selectedId = useRef<number>();
+  selectedId.current = selectedSeries?.id;
   const [seriesChapters, setSeriesChapters] = useState<StoredChapter[]>([]);
   const [statsSummary, setStatsSummary] = useState<ReadingStatsSummary>();
   const sourceRelease = useRef<(() => void) | undefined>();
@@ -301,11 +306,12 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const refreshSelectedSeries = async () => {
     const shelf = await libraryRepository.listSeries();
     setSeries(shelf);
-    if (!selectedSeries) return;
+    if (!selectedSeries || selectedId.current !== selectedSeries.id) return;
     const updated = shelf.find((item) => item.id === selectedSeries.id);
     if (updated) {
       setSelectedSeries(updated);
-      setSeriesChapters(await libraryRepository.listChapters(updated.id));
+      const chapters = await libraryRepository.listChapters(updated.id);
+      if (selectedId.current === updated.id) setSeriesChapters(chapters);
     }
   };
   if (screen === 'document' && selectedStored) {
@@ -379,9 +385,10 @@ export function AppShell({ features }: { features: FeatureComponents }) {
         openChapter={openChapter}
         continueReading={() => continueSeries(selectedSeries)}
         onSeriesChanged={refreshSelectedSeries}
-        clearCover={async () => {
-          await libraryRepository.clearSeriesCover(selectedSeries);
-          await refreshSelectedSeries();
+        openCategory={tag => {
+          setCategoryTag(tag);
+          setTab('categories');
+          setScreen('main');
         }}
         uploadCover={() =>
           libraryRepository
@@ -426,7 +433,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       }}
     />
   ) : tab === 'categories' ? (
-    <features.Categories series={series} openSeries={openSeries} />
+    <features.Categories series={series} openSeries={openSeries} initialTag={categoryTag} onExitTag={() => setCategoryTag(undefined)} />
   ) : tab === 'recent' ? (
     <features.Recent
       series={series}
@@ -466,7 +473,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
           activeIcon: item.icon.replace(/-outline$/, '') as typeof item.icon,
         }))}
         value={tab}
-        onChange={(key) => setTab(key as Tab)}
+        onChange={(key) => { setCategoryTag(undefined); setTab(key as Tab); }}
       />
       {openingNotice}
     </SafeAreaView>

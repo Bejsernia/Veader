@@ -4,7 +4,7 @@ import { ActivityIndicator, StyleProp, Text, TextStyle, View, ViewStyle } from '
 import { useTheme } from '../theme';
 import { PressableScale } from './pressable-scale';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent';
 
 export function Button({
   label,
@@ -32,6 +32,7 @@ export function Button({
       ? tokens.colors.primary
       : variant === 'danger'
         ? tokens.colors.dangerContainer
+        : variant === 'accent' ? tokens.colors.accentSurface
         : variant === 'secondary'
           ? tokens.colors.selectedContainer
           : 'transparent';
@@ -40,7 +41,7 @@ export function Button({
       ? tokens.colors.onPrimary
       : variant === 'danger'
         ? tokens.colors.danger
-        : tokens.colors.primary;
+        : variant === 'accent' ? tokens.colors.accentText : tokens.colors.primary;
   return (
     <PressableScale
       accessibilityRole="button"

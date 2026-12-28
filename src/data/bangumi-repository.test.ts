@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system';
 import { applyBangumi, defaultFields, matchShelf } from './bangumi-repository';
-import { identifyBangumi } from './bangumi';
+import { getBangumiCatalog, identifyBangumi } from './bangumi';
 import { loadAutoBangumi } from '../preferences';
 import type { LibrarySeries } from '../domain/models';
 
@@ -15,7 +15,7 @@ const mockDb = {
 };
 jest.mock('./database', () => ({ getLibraryDatabase: async () => mockDb }));
 jest.mock('../preferences', () => ({ loadAutoBangumi: jest.fn() }));
-jest.mock('./bangumi', () => ({ ...jest.requireActual('./bangumi'), identifyBangumi: jest.fn() }));
+jest.mock('./bangumi', () => ({ ...jest.requireActual('./bangumi'), identifyBangumi: jest.fn(), getBangumiCatalog: jest.fn() }));
 jest.mock('expo-file-system', () => ({
   documentDirectory: 'file:///docs/',
   EncodingType: { Base64: 'base64' },
@@ -100,5 +100,21 @@ it('replaces only previous Bangumi fields and cover on a confirmed rematch', asy
   await applyBangumi(old, subject, fields);
   expect(mockRun.mock.calls[0][2]).toBe(3510);
   expect(mockDelete).toHaveBeenCalledWith(coverUri, { idempotent: true });
+  expect(mockDelete).not.toHaveBeenCalledWith(series.coverUri, expect.anything());
+});
+
+it('applies all available automatic fields before any pending catalog and keeps the local cover on unlink', async () => {
+  jest.mocked(loadAutoBangumi).mockResolvedValueOnce(true);
+  jest.mocked(identifyBangumi).mockResolvedValueOnce(subject);
+  jest.mocked(getBangumiCatalog).mockReturnValueOnce(new Promise(() => {}));
+  const refresh = jest.fn();
+  await matchShelf([series], new Set(), new AbortController().signal, refresh);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  const saved = mockRun.mock.calls[0];
+  expect(saved.slice(1, 9)).toEqual([7, 3510, 0, 'ONE PIECE', null, '尾田栄一郎', expect.stringContaining('bangumi-covers/'), '简介']);
+  const matched = { ...series, bangumi: { id: 3510, manual: false, originalTitle: 'ONE PIECE' } };
+  mockFirst.mockResolvedValueOnce({ ...current, matched: 7, subject_id: 3510, external_cover: saved[7] });
+  await applyBangumi(matched, undefined);
+  expect(mockDelete).toHaveBeenCalledWith(saved[7], { idempotent: true });
   expect(mockDelete).not.toHaveBeenCalledWith(series.coverUri, expect.anything());
 });

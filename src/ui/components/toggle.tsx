@@ -7,7 +7,7 @@ import { useTheme } from '../theme';
 
 // Leave dragging, cancellation and screen-reader interaction to the native switch.
 // The track and thumb are purely visual and share one animation clock.
-export function Toggle(props: SwitchProps & { accessibilityLabel: string }) {
+export function Toggle({ accent, ...props }: SwitchProps & { accessibilityLabel: string; accent?: boolean }) {
   const { tokens, reducedMotion, isDark } = useTheme();
   const value = props.value ? 1 : 0;
   const progress = useSharedValue(value);
@@ -17,7 +17,7 @@ export function Toggle(props: SwitchProps & { accessibilityLabel: string }) {
       : withTiming(value, { duration: tokens.motion.normal, easing: motionEasing });
   }, [value, reducedMotion, progress, tokens.motion.normal]);
   const off = isDark ? '#555459' : '#C4C5CC';
-  const on = tokens.colors.primary;
+  const on = accent ? tokens.colors.accent : tokens.colors.primary;
   const track = useAnimatedStyle(() => ({ opacity: progress.value }));
   const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: 20 * progress.value }] }));
   return (

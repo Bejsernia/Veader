@@ -1,7 +1,8 @@
 import * as FileSystem from 'expo-file-system';
 import type { LibrarySeries } from '../domain/models';
 import { loadAutoBangumi } from '../preferences';
-import { BANGUMI_AGENT, identifyBangumi, type BangumiSubject } from './bangumi';
+import { BANGUMI_AGENT, getBangumiCatalog, getBangumiSubject, identifyBangumi, type BangumiSubject } from './bangumi';
+import type { CatalogEntry } from './bangumi-catalog';
 import { getLibraryDatabase } from './database';
 import { isUnknownAuthor, replaceBangumiTags } from './tag-repository';
 import { runTransaction } from './transaction-queue';
@@ -53,7 +54,17 @@ type Current = {
   subject_id: number | null;
   matched: number | null;
   external_cover: string | null;
+  catalog_json?: string;
 };
+
+export async function storeBangumiCatalog(seriesId: number, subjectId: number, entries: CatalogEntry[]) {
+  if (!entries.length) return;
+  const db = await getLibraryDatabase();
+  await runTransaction(db, async () => {
+    await db.runAsync('UPDATE bangumi_matches SET catalog_json = ? WHERE series_id = ? AND subject_id = ?',
+      JSON.stringify(entries), seriesId, subjectId);
+  });
+}
 
 export async function applyBangumi(
   series: LibrarySeries,
@@ -64,12 +75,19 @@ export async function applyBangumi(
   const db = await getLibraryDatabase();
   const automatic = !!signal;
   if (signal?.aborted) throw new Error('已取消');
-  const cover = subject?.coverUri && fields?.cover ? await downloadBangumiCover(series.id, subject.coverUri) : null;
+  let cover: string | null = null;
+  if (subject?.coverUri && fields?.cover) {
+    try {
+      cover = await downloadBangumiCover(series.id, subject.coverUri);
+    } catch (error) {
+      if (!automatic) throw error;
+    }
+  }
   let oldCover: string | null = null;
   try {
     await runTransaction(db, async () => {
       const current = await db.getFirstAsync<Current>(`SELECT s.title, s.author, s.cover_uri,
-        b.series_id AS matched, b.subject_id, b.cover_uri AS external_cover
+        b.series_id AS matched, b.subject_id, b.cover_uri AS external_cover, b.catalog_json
         FROM series s LEFT JOIN bangumi_matches b ON b.series_id = s.id
         WHERE s.id = ? AND s.source_uri = ?`, series.id, series.sourceUri);
       if (!current) throw new Error('作品已移除，请刷新书架');
@@ -86,7 +104,7 @@ export async function applyBangumi(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, series.id, subject?.id ?? null, automatic ? 0 : 1,
         subject?.originalTitle ?? null, fields?.title ? subject?.title || null : null,
         fields?.author ? subject?.author || null : null, cover, fields?.summary ? subject?.summary || null : null,
-        subject?.catalog?.length ? JSON.stringify(subject.catalog) : null);
+        subject?.catalog?.length ? JSON.stringify(subject.catalog) : subject?.id === current.subject_id ? current.catalog_json ?? null : null);
       await replaceBangumiTags(db, series.id, fields?.tags ? subject?.tags ?? [] : [], fields?.author ? subject?.author : undefined);
       if (signal?.aborted) throw new Error('已取消');
     });
@@ -106,20 +124,50 @@ export async function matchShelf(
   if (!await loadAutoBangumi()) return;
   for (const series of shelf) {
     if (signal.aborted) return;
-    if (series.bangumi || series.bangumiPaused || isUnknownAuthor(series.author)) continue;
+    if (series.bangumiPaused || (!series.bangumi && isUnknownAuthor(series.author))) continue;
     const key = JSON.stringify([series.id, series.title, series.author]);
     if (attempted.has(key)) continue;
     try {
+      if (series.bangumi) {
+        if (series.bangumi.manual || series.bangumi.coverUri) continue;
+        attempted.add(key);
+        await retryAutoCover(series, signal, onChanged);
+        continue;
+      }
       const subject = await identifyBangumi(series, signal);
       if (signal.aborted) return;
       if (subject) {
         await applyBangumi(series, subject, defaultFields(series, subject), signal);
+        if (signal.aborted) return;
+        // Catalog lookup is independent of the confirmed metadata and can finish after the shelf refresh.
+        void getBangumiCatalog(subject.id, new AbortController().signal)
+          .then(result => storeBangumiCatalog(series.id, subject.id, result.entries)).catch(console.warn);
         if (!signal.aborted) await onChanged();
       }
       attempted.add(key);
     } catch (error) {
-      if (!signal.aborted) console.warn('Bangumi 自动匹配暂停', error);
-      break;
+      if (!signal.aborted) console.warn('Bangumi 自动匹配失败', error);
+      if (!signal.aborted) attempted.add(key);
+      if (signal.aborted || (error instanceof Error && /频繁|检查网络|查询超时/.test(error.message))) break;
     }
   }
+}
+
+async function retryAutoCover(series: LibrarySeries, signal: AbortSignal, onChanged: () => Promise<void>) {
+  const subject = await getBangumiSubject(series.bangumi!.id, signal);
+  if (!subject.coverUri || signal.aborted) return;
+  const db = await getLibraryDatabase();
+  const cover = await downloadBangumiCover(series.id, subject.coverUri);
+  let saved = false;
+  try {
+    await runTransaction(db, async () => {
+      if (signal.aborted) return;
+      const result = await db.runAsync(`UPDATE bangumi_matches SET cover_uri = ?
+        WHERE series_id = ? AND subject_id = ? AND manual = 0 AND cover_uri IS NULL`, cover, series.id, subject.id);
+      saved = result.changes === 1;
+    });
+  } finally {
+    if (!saved) await removeBangumiCover(cover);
+  }
+  if (saved && !signal.aborted) await onChanged();
 }

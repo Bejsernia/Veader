@@ -229,7 +229,7 @@ function SeriesDetail({
   openChapter,
   continueReading,
   uploadCover,
-  clearCover,
+  openCategory,
   onSeriesChanged,
 }: {
   series: LibrarySeries;
@@ -238,7 +238,7 @@ function SeriesDetail({
   openChapter: (chapter: StoredChapter) => void;
   continueReading: () => void;
   uploadCover: () => void;
-  clearCover: () => Promise<void>;
+  openCategory: (tag: LibraryTag) => void;
   onSeriesChanged?: () => void | Promise<void>;
 }) {
   const { styles, layoutStyles } = useScreenStyles();
@@ -250,15 +250,6 @@ function SeriesDetail({
   const openMatch = () => {
     setSeriesActions(false);
     setMatching(true);
-  };
-  const confirmClearCover = () => {
-    Alert.alert('清除当前封面？', series.bangumi ? '将移除本地封面，改用已匹配的 Bangumi 封面。' : '将恢复默认封面。', [
-      { text: '取消', style: 'cancel' },
-      { text: '清除封面', style: 'destructive', onPress: () => {
-        setSeriesActions(false);
-        void clearCover().catch(error => Alert.alert('清除失败', error instanceof Error ? error.message : '请稍后重试'));
-      } },
-    ]);
   };
   const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
   const [tagName, setTagName] = useState('');
@@ -311,8 +302,10 @@ function SeriesDetail({
   };
 
   const renderTag = (tag: LibraryTag) => (
-    <TagChip key={tag.id} label={tag.name} author={tag.kind === 'author'} />
+    <TagChip key={tag.id} label={tag.name} author={tag.kind === 'author'} link onPress={() => openCategory(tag)} />
   );
+  const authorTags = tags.filter(tag => tag.kind === 'author');
+  const authors = authorTags.filter(tag => series.author?.includes(tag.name));
 
   const header = (
     <View>
@@ -327,8 +320,16 @@ function SeriesDetail({
           <View style={{ flex: 1, gap: 6 }}>
             <Text style={[tokens.typography.workTitle, { color: tokens.colors.text }]}>{series.title}</Text>
             {!!series.author && (
-              <Text style={[tokens.typography.row, { color: tokens.colors.onSelectedContainer }]}>
-                {series.author}
+              <Text style={[tokens.typography.row, { color: tokens.colors.accentText }]}>
+                {authors.length ? authors.map((tag, index) => (
+                  <Text key={tag.id} accessibilityRole="link" onPress={() => openCategory(tag)}>
+                    {index ? '、' : ''}{tag.name}
+                  </Text>
+                )) : (
+                  <Text accessibilityRole="link" onPress={() => openCategory({
+                    id: 0, name: series.author, kind: 'author', sources: [],
+                  })}>{series.author}</Text>
+                )}
               </Text>
             )}
             <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
@@ -341,7 +342,7 @@ function SeriesDetail({
         {!series.bangumi && (
           <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
             {series.bangumiPaused ? '已暂停自动匹配' : '无法自动匹配书籍数据'}{'  '}
-            <Text accessibilityRole="button" onPress={openMatch} style={{ color: tokens.colors.onSelectedContainer }}>
+            <Text accessibilityRole="button" onPress={openMatch} style={{ color: tokens.colors.accentText }}>
               搜索匹配
             </Text>
           </Text>
@@ -460,6 +461,7 @@ function SeriesDetail({
             </View>
             <SettingsRow
               title={series.bangumi ? '重新匹配作品信息' : '匹配作品信息'}
+              titleStyle={{ color: tokens.colors.accentText }}
               value={series.bangumi ? 'Bangumi #' + series.bangumi.id : 'Bangumi'}
               onPress={openMatch}
             />
@@ -469,11 +471,6 @@ function SeriesDetail({
                 setSeriesActions(false);
                 uploadCover();
               }}
-            />
-            <SettingsRow
-              title="清除当前封面"
-              value={series.bangumi ? '恢复 Bangumi 封面' : '恢复默认封面'}
-              onPress={confirmClearCover}
             />
             <SettingsRow
               title="添加作者"

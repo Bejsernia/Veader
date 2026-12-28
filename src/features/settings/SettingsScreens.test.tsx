@@ -45,10 +45,11 @@ jest.mock('../../data/cache-manager', () => ({
   },
 }));
 
-it('cycles the settings header through system, light, and dark appearance', () => {
+it('cycles the settings header through system, light, and dark appearance', async () => {
   mockThemeMode = 'system';
   mockSetThemeMode.mockClear();
   const screen = render(<Me navigate={jest.fn()} />);
+  await waitFor(() => expect(screen.getByLabelText('Bangumi 自动匹配').props.disabled).toBe(false));
   fireEvent.press(screen.getByLabelText('当前跟随系统外观，切换为浅色'));
   expect(mockSetThemeMode).toHaveBeenLastCalledWith('light');
   mockThemeMode = 'light';
@@ -61,9 +62,10 @@ it('cycles the settings header through system, light, and dark appearance', () =
   expect(mockSetThemeMode).toHaveBeenLastCalledWith('system');
 });
 
-it('shows the Veader entry and the author GitHub link without about copy', () => {
+it('shows the Veader entry and the author GitHub link without about copy', async () => {
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   const settings = render(<Me navigate={jest.fn()} />);
+  await waitFor(() => expect(settings.getByLabelText('Bangumi 自动匹配').props.disabled).toBe(false));
   expect(settings.getByLabelText('Veader')).toBeTruthy();
   expect(settings.queryByText('关于')).toBeNull();
   settings.unmount();
@@ -121,9 +123,10 @@ it('exposes the selected color pair and lets users choose a different theme', ()
   expect(mockSetPalette).toHaveBeenCalledWith('blue');
 });
 
-it('filters settings by protocol and opens the matching source screen', () => {
+it('filters settings by protocol and opens the matching source screen', async () => {
   const navigate = jest.fn();
   const screen = render(<Me navigate={navigate} />);
+  await waitFor(() => expect(screen.getByLabelText('Bangumi 自动匹配').props.disabled).toBe(false));
   fireEvent.changeText(screen.getByLabelText('搜索设置'), 'smb');
   expect(screen.queryByText('缓存')).toBeNull();
   fireEvent.press(screen.getByLabelText('漫画源'));

@@ -1,4 +1,6 @@
-import { getBangumiCatalog, getBangumiSubject, identifyBangumi, searchBangumi, searchTitle, subjectId } from './bangumi';
+import { getBangumiCatalog, getBangumiSubject, identifyBangumi, preferredLanguage, searchBangumi, searchTitle, subjectId } from './bangumi';
+import { loadBangumiLanguage } from '../preferences';
+jest.mock('../preferences', () => ({ loadBangumiLanguage: jest.fn(async () => 'zh') }));
 import { catalogTitle } from './bangumi-catalog';
 import type { LibrarySeries } from '../domain/models';
 
@@ -63,7 +65,7 @@ it('does not fall back to a wrong result on timeout, cancellation or a missing e
 });
 
 it('reports an offline search and rejects a server response from the wrong subject', async () => {
-  fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+  fetchMock.mockRejectedValueOnce(new TypeError('Network request failed')).mockRejectedValueOnce(new TypeError('Network request failed'));
   await expect(searchBangumi('鱼', signal)).rejects.toThrow('检查网络');
   fetchMock.mockResolvedValueOnce(ok(manga));
   await expect(getBangumiSubject(3510, signal)).rejects.toThrow('条目');
@@ -103,8 +105,25 @@ it('reads only book volumes and regular episodes and never converts a chapter ra
 
 it('keeps the available volumes when the episode server is unavailable', async () => {
   fetchMock.mockResolvedValueOnce(ok([{ type: 1, name: 'ギョ (1)', relation: '单行本' }]))
-    .mockRejectedValueOnce(new TypeError('offline'));
+    .mockRejectedValueOnce(new TypeError('offline')).mockRejectedValueOnce(new TypeError('offline'));
   const result = await getBangumiCatalog(6540, signal);
   expect(result.incomplete).toBe(true);
   expect(result.entries[0]?.title).toBe('ギョ (1)');
+});
+
+it('uses locale preference for display while matching either title', async () => {
+  expect(preferredLanguage('system', 'zh-CN')).toBe('zh');
+  expect(preferredLanguage('system', 'ja_JP')).toBe('ja');
+  jest.mocked(loadBangumiLanguage).mockResolvedValueOnce('ja');
+  fetchMock.mockResolvedValueOnce(ok({ data: [manga] }));
+  const items = await searchBangumi('死亡笔记', signal);
+  expect(items[0]).toMatchObject({ title: 'DEATH NOTE', chineseTitle: '死亡笔记' });
+});
+
+it('retries a temporary server failure once without retrying a rate limit', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 503 }).mockResolvedValueOnce(ok({ data: [manga] }));
+  expect(await searchBangumi('死亡笔记', signal)).toHaveLength(1);
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 429 });
+  await expect(searchBangumi('死亡笔记', signal)).rejects.toThrow('频繁');
+  expect(fetchMock).toHaveBeenCalledTimes(3);
 });
