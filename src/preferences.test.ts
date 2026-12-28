@@ -1,5 +1,7 @@
 import {
   loadAppearance,
+  loadAutoBangumi,
+  saveAutoBangumi,
   loadReaderPreferences,
   saveThemeMode,
   savePalette,
@@ -33,4 +35,12 @@ it('preserves the explicit legacy orange choice and falls back for invalid palet
   expect((await loadAppearance()).palette).toBe('slate');
   mockStored = '{"palette":"constructor"}';
   expect((await loadAppearance()).palette).toBe('green');
+});
+
+it('requires explicit consent for automatic lookup and persists it alongside reader preferences', async () => {
+  mockStored = '{"reader":{"volume":true}}';
+  expect(await loadAutoBangumi()).toBe(false);
+  await Promise.all([saveAutoBangumi(true), saveReaderPreferences({ crop: true })]);
+  expect(await loadAutoBangumi()).toBe(true);
+  expect(await loadReaderPreferences()).toEqual({ volume: true, crop: true });
 });

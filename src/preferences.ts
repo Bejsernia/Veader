@@ -16,6 +16,7 @@ export type ReaderPreferences = {
   doubleOrder?: 'natural' | 'reverse';
 };
 type Preferences = {
+  autoBangumi?: boolean;
   palette?: Palette;
   accentMode?: string;
   themeMode?: ThemeMode;
@@ -58,6 +59,13 @@ export async function loadAppearance() {
 
 export const saveThemeMode = (themeMode: ThemeMode) => updatePreferences({ themeMode });
 export const savePalette = (palette: Palette) => updatePreferences({ palette });
+
+export async function loadAutoBangumi() {
+  await pending;
+  return (await readPreferences()).autoBangumi === true;
+}
+
+export const saveAutoBangumi = (autoBangumi: boolean) => updatePreferences({ autoBangumi });
 
 export async function loadReaderPreferences(): Promise<ReaderPreferences> {
   await pending;

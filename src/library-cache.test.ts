@@ -67,6 +67,21 @@ it.each(['pdf', 'mobi'] as const)('limits %s metadata to a 1 MiB prefix on the f
   }
 });
 
+it('reads an offline Bangumi match without replacing the original metadata or touching progress', async () => {
+  mockRows.mockResolvedValueOnce([{
+    id: 7, title: '海贼王', author: '尾田栄一郎', cover_uri: 'file:///manual.jpg',
+    match_id: 7, match_manual: 1, subject_id: 3510, original_title: 'ONE PIECE',
+    match_title: '航海王', match_summary: '简介', progress: 0.4,
+  }, { id: 8, title: '鱼', match_id: 8, subject_id: null }]).mockResolvedValueOnce([]);
+  const [book, paused] = await listSeries({ fast: true });
+  expect(book).toMatchObject({
+    title: '航海王', localTitle: '海贼王', author: '尾田栄一郎', coverUri: 'file:///manual.jpg',
+    bangumi: { id: 3510, manual: true, summary: '简介' }, progress: 0.4,
+  });
+  expect(paused?.bangumiPaused).toBe(true);
+  expect(paused?.bangumi).toBeUndefined();
+});
+
 it('preserves the manual author and its tag during explicit local metadata refresh', async () => {
   jest.clearAllMocks();
   mockRows

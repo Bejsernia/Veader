@@ -39,6 +39,7 @@ import { ContinueReading } from '../shared/continue-reading';
 import { IconButton } from '../../ui/components/icon-button';
 import { ProgressBar } from '../../ui/components/progress-bar';
 import { SeriesCard, compactAuthor, formatReadingDuration } from '../shared/library-ui';
+import { BangumiPanel } from './BangumiPanel';
 
 function SeriesLibrary({
   series,
@@ -67,7 +68,7 @@ function SeriesLibrary({
     const search = query.trim().toLowerCase();
     if (!search) return series;
     return series.filter((item) =>
-      [item.title, item.author, item.tags.map((tag) => tag.name).join(' '), item.chapterSearchText]
+      [item.title, item.localTitle, item.bangumi?.originalTitle, item.author, item.tags.map((tag) => tag.name).join(' '), item.chapterSearchText]
         .join(' ')
         .toLowerCase()
         .includes(search),
@@ -236,12 +237,18 @@ function SeriesDetail({
   openChapter: (chapter: StoredChapter) => void;
   continueReading: () => void;
   uploadCover: () => void;
-  onSeriesChanged?: () => void;
+  onSeriesChanged?: () => void | Promise<void>;
 }) {
   const { styles, layoutStyles } = useScreenStyles();
   const { tokens } = useTheme();
   const hasHistory = series.currentChapterId !== null;
   const [seriesActions, setSeriesActions] = useState(false);
+  const [matching, setMatching] = useState(false);
+  const [showSummary, setShowSummary] = useState(false);
+  const openMatch = () => {
+    setSeriesActions(false);
+    setMatching(true);
+  };
   const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
   const [tagName, setTagName] = useState('');
   const [tagSaving, setTagSaving] = useState(false);
@@ -320,6 +327,16 @@ function SeriesDetail({
           </View>
         </View>
         {compact && readButton}
+        {!series.bangumi && !series.bangumiPaused && (
+          <Button label="手动匹配" variant="ghost" onPress={openMatch} />
+        )}
+        {!!series.bangumi?.summary && (
+          <PressableScale accessibilityRole="button" accessibilityLabel={showSummary ? '收起简介' : '展开简介'}
+            onPress={() => setShowSummary(!showSummary)}>
+            <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}
+              numberOfLines={showSummary ? undefined : 3}>{series.bangumi.summary}</Text>
+          </PressableScale>
+        )}
         {hasHistory && (
           <View style={{ gap: 8 }}>
             <View
@@ -426,6 +443,11 @@ function SeriesDetail({
               ))}
             </View>
             <SettingsRow
+              title={series.bangumi ? '重新匹配作品信息' : '匹配作品信息'}
+              value={series.bangumi ? 'Bangumi #' + series.bangumi.id : 'Bangumi'}
+              onPress={openMatch}
+            />
+            <SettingsRow
               title="上传封面"
               onPress={() => {
                 setSeriesActions(false);
@@ -449,6 +471,7 @@ function SeriesDetail({
           </SettingsGroup>
         </ScrollView>
       </FloatingPanel>
+      {matching && <BangumiPanel series={series} onClose={() => setMatching(false)} onChanged={() => onSeriesChanged?.()} />}
       <FloatingPanel visible={tagSheet !== undefined} onClose={() => setTagSheet(undefined)}>
         <PanelHeader
           title={tagSheet === 'author' ? '添加作者标签' : '添加普通标签'}

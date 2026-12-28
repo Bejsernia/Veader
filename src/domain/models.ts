@@ -35,6 +35,16 @@ export type StoredSource = {
   updatedAt?: number;
 };
 
+export type BangumiMatch = {
+  id: number;
+  originalTitle: string;
+  title?: string;
+  author?: string;
+  coverUri?: string;
+  summary?: string;
+  manual: boolean;
+};
+
 export type LibrarySeries = {
   id: number;
   title: string;
@@ -51,6 +61,11 @@ export type LibrarySeries = {
   updatedAt: number;
   tags: LibraryTag[];
   authorSource?: 'metadata' | 'manual';
+  bangumi?: BangumiMatch;
+  bangumiPaused?: boolean;
+  localTitle?: string;
+  localAuthor?: string;
+  localCoverUri?: string | null;
 };
 
 export type StoredChapter = StoredBook & {
@@ -69,7 +84,7 @@ export type LibraryQuery = {
 };
 
 export type TagKind = 'author' | 'general';
-export type TagRelationSource = 'metadata' | 'manual';
+export type TagRelationSource = 'metadata' | 'manual' | 'bangumi';
 
 export type LibraryTag = {
   id: number;

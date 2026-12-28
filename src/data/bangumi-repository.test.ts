@@ -1,0 +1,104 @@
+import * as FileSystem from 'expo-file-system';
+import { applyBangumi, defaultFields, matchShelf } from './bangumi-repository';
+import { identifyBangumi } from './bangumi';
+import { loadAutoBangumi } from '../preferences';
+import type { LibrarySeries } from '../domain/models';
+
+const mockRun = jest.fn();
+const mockFirst = jest.fn();
+const mockDownload = jest.fn();
+const mockDelete = jest.fn();
+const mockDb = {
+  runAsync: mockRun,
+  getFirstAsync: mockFirst,
+  withTransactionAsync: async (task: () => Promise<void>) => task(),
+};
+jest.mock('./database', () => ({ getLibraryDatabase: async () => mockDb }));
+jest.mock('../preferences', () => ({ loadAutoBangumi: jest.fn() }));
+jest.mock('./bangumi', () => ({ ...jest.requireActual('./bangumi'), identifyBangumi: jest.fn() }));
+jest.mock('expo-file-system', () => ({
+  documentDirectory: 'file:///docs/',
+  EncodingType: { Base64: 'base64' },
+  downloadAsync: (...args: unknown[]) => mockDownload(...args),
+  deleteAsync: (...args: unknown[]) => mockDelete(...args),
+  readAsStringAsync: jest.fn(async () => '/9j/AA=='),
+  getInfoAsync: async () => ({ exists: true, size: 345 }),
+  makeDirectoryAsync: async () => undefined,
+}));
+
+const series = {
+  id: 7, title: '海贼王', author: '手动作者', sourceUri: 'file:///source', coverUri: 'file:///docs/covers/my.jpg',
+  tags: [{ id: 42, kind: 'general', name: '收藏', sources: ['manual'] }],
+} as LibrarySeries;
+const subject = {
+  id: 3510, title: '航海王', author: '尾田栄一郎', originalTitle: 'ONE PIECE',
+  summary: '简介', tags: ['热血'], coverUri: 'https://lain.bgm.tv/pic/cover/test.jpg',
+  version: '漫画 · 系列', manga: true,
+};
+const current = { title: series.title, author: series.author, cover_uri: series.coverUri, matched: null, subject_id: null };
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockFirst.mockResolvedValue(current);
+  mockRun.mockResolvedValue({ changes: 1, lastInsertRowId: 55 });
+  mockDownload.mockResolvedValue({ status: 200 });
+  mockDelete.mockResolvedValue(undefined);
+});
+
+it('only fills missing values and does not rewrite local series, progress or manual tags', async () => {
+  const fields = defaultFields(series, subject);
+  expect(fields).toEqual({ title: false, author: false, cover: false, summary: true, tags: false });
+  await applyBangumi(series, subject, fields);
+  expect(mockRun.mock.calls[0].slice(1)).toEqual([7, 3510, 1, 'ONE PIECE', null, null, null, '简介']);
+  expect(mockRun.mock.calls[1][0]).toContain("source = 'bangumi'");
+  expect(mockDownload).not.toHaveBeenCalled();
+});
+
+it('keeps the old match on a failed cover download and removes the incomplete copy', async () => {
+  mockDownload.mockResolvedValueOnce({ status: 500 });
+  await expect(applyBangumi(series, subject, { ...defaultFields(series, subject), cover: true })).rejects.toThrow('封面下载失败');
+  expect(mockRun).not.toHaveBeenCalled();
+  expect(mockDelete).toHaveBeenCalledWith(mockDownload.mock.calls[0][1], { idempotent: true });
+});
+
+it('saves a requested cover separately and rolls back its file on stale data', async () => {
+  const fields = { ...defaultFields(series, subject), cover: true };
+  await applyBangumi(series, subject, fields);
+  expect(mockRun.mock.calls[0][7]).toContain('file:///docs/bangumi-covers/');
+  expect(FileSystem.readAsStringAsync).toHaveBeenCalled();
+  mockFirst.mockResolvedValueOnce({ ...current, author: '新作者' });
+  await expect(applyBangumi(series, subject, fields)).rejects.toThrow('作品信息已更新');
+  expect(mockDelete).toHaveBeenCalledWith(mockDownload.mock.calls[1][1], { idempotent: true });
+});
+
+it('persists an opt-out on unlink and prevents an in-flight auto match from overriding it', async () => {
+  const old = { ...series, bangumi: { id: 3510, originalTitle: 'ONE PIECE', manual: true } };
+  mockFirst.mockResolvedValueOnce({ ...current, matched: 7, subject_id: 3510 });
+  await applyBangumi(old, undefined);
+  expect(mockRun.mock.calls[0].slice(1, 4)).toEqual([7, null, 1]);
+  mockFirst.mockResolvedValueOnce({ ...current, matched: 7 });
+  await expect(applyBangumi(series, subject, defaultFields(series, subject), new AbortController().signal)).rejects.toThrow('已取消');
+  expect(mockRun).toHaveBeenCalledTimes(2);
+});
+
+it('requires opt-in, skips paused books and does not repeat requests for unchanged candidates', async () => {
+  const attempted = new Set<string>();
+  const run = () => matchShelf([{ ...series, bangumiPaused: true }, series], attempted, new AbortController().signal, jest.fn());
+  jest.mocked(loadAutoBangumi).mockResolvedValueOnce(false).mockResolvedValue(true);
+  await run();
+  expect(identifyBangumi).not.toHaveBeenCalled();
+  await run();
+  await run();
+  expect(identifyBangumi).toHaveBeenCalledTimes(1);
+});
+
+it('replaces only previous Bangumi fields and cover on a confirmed rematch', async () => {
+  const coverUri = 'file:///docs/bangumi-covers/old.jpg';
+  const old = { ...series, coverUri, localCoverUri: series.coverUri, bangumi: { id: 1, originalTitle: 'old', manual: true, coverUri } };
+  mockFirst.mockResolvedValueOnce({ ...current, matched: 7, subject_id: 1, external_cover: coverUri });
+  const fields = defaultFields(old, subject);
+  expect(fields.cover).toBe(true);
+  await applyBangumi(old, subject, fields);
+  expect(mockRun.mock.calls[0][2]).toBe(3510);
+  expect(mockDelete).toHaveBeenCalledWith(coverUri, { idempotent: true });
+  expect(mockDelete).not.toHaveBeenCalledWith(series.coverUri, expect.anything());
+});

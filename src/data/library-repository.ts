@@ -31,7 +31,8 @@ export const libraryRepository: LibraryRepository = {
     if (!query?.search) return filtered;
     const search = query.search.trim().toLocaleLowerCase();
     if (!search) return filtered;
-    return filtered.filter(row => `${row.title} ${row.author} ${row.tags.map(tag => tag.name).join(' ')} ${row.chapterSearchText}`.toLocaleLowerCase().includes(search));
+    return filtered.filter(row => [row.title, row.localTitle, row.bangumi?.originalTitle, row.author,
+      row.tags.map(tag => tag.name).join(' '), row.chapterSearchText].join(' ').toLocaleLowerCase().includes(search));
   },
   getChapter,
   async listChapters(seriesId) {

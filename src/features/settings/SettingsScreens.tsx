@@ -21,6 +21,7 @@ import { CacheBreakdown, CacheKind, cacheManager } from '../../data/cache-manage
 import { readerSettingsRepository } from '../../data/reader-settings-repository';
 import type { ReaderPreferences } from '../../preferences';
 import type { ThemeMode } from '../../preferences';
+import { loadAutoBangumi, saveAutoBangumi } from '../../preferences';
 import { Button } from '../../ui/components/button';
 import { IconButton } from '../../ui/components/icon-button';
 import { Screen } from '../../ui/components/screen';
@@ -64,6 +65,20 @@ const destinations = [
 export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
   const { mode, setMode, tokens } = useTheme();
   const [query, setQuery] = useState('');
+  const [autoMatch, setAutoMatch] = useState<boolean>();
+  const [savingMatch, setSavingMatch] = useState(false);
+  useEffect(() => { void loadAutoBangumi().then(setAutoMatch); }, []);
+  const changeAutoMatch = async (enabled: boolean) => {
+    setSavingMatch(true);
+    try {
+      await saveAutoBangumi(enabled);
+      setAutoMatch(enabled);
+    } catch {
+      Alert.alert('设置保存失败', '请稍后重试');
+    } finally {
+      setSavingMatch(false);
+    }
+  };
   const { width, height } = useWindowDimensions();
   const [availableHeight, setAvailableHeight] = useState(height);
   const short = width > height && availableHeight < 300;
@@ -74,6 +89,7 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
     dark: 'moon-outline',
   } as const;
   const term = query.trim().toLowerCase();
+  const showAutoMatch = !term || 'bangumi 自动匹配 元数据 作品信息 刮削'.includes(term);
   const matches = destinations.filter((item) => (item.title + ' ' + item.terms).toLowerCase().includes(term));
   const groups = term
     ? [matches]
@@ -161,7 +177,15 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
           </SettingsGroup>
         ) : null,
       )}
-      {!matches.length && (
+      {showAutoMatch && (
+        <SettingsGroup>
+          <SettingsRow title="Bangumi 自动匹配" description="联网查询作品名，仅补齐空缺。手动匹配在作品设置中。"
+            control={<Toggle accessibilityLabel="Bangumi 自动匹配" value={!!autoMatch}
+              disabled={autoMatch === undefined || savingMatch} onValueChange={changeAutoMatch} />}
+          />
+        </SettingsGroup>
+      )}
+      {!matches.length && !showAutoMatch && (
         <Text
           style={[
             tokens.typography.body,

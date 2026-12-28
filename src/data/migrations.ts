@@ -1,7 +1,7 @@
 import type * as SQLite from 'expo-sqlite';
 
 export const LIBRARY_SCHEMA_NAME = 'library';
-export const CURRENT_LIBRARY_SCHEMA_VERSION = 6;
+export const CURRENT_LIBRARY_SCHEMA_VERSION = 7;
 
 export type Migration = {
   version: number;
@@ -200,6 +200,35 @@ export const libraryMigrations: Migration[] = [
         CREATE INDEX IF NOT EXISTS idx_reading_sessions_series ON reading_sessions(series_id, started_at);
         CREATE INDEX IF NOT EXISTS idx_reading_events_book ON reading_page_events(book_id, occurred_at);
         CREATE INDEX IF NOT EXISTS idx_reading_events_session ON reading_page_events(session_id, occurred_at);
+      `);
+    },
+  },
+  {
+    version: 7,
+    description: 'keep Bangumi matches independent of local metadata and reading history',
+    migrate: async db => {
+      await db.execAsync(`
+        CREATE TABLE bangumi_matches (
+          series_id INTEGER PRIMARY KEY REFERENCES series(id) ON DELETE CASCADE,
+          subject_id INTEGER,
+          manual INTEGER NOT NULL,
+          original_title TEXT,
+          title TEXT,
+          author TEXT,
+          cover_uri TEXT,
+          summary TEXT
+        );
+        CREATE TABLE series_tags_v7 (
+          series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+          tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+          source TEXT NOT NULL CHECK(source IN ('metadata','manual','bangumi')),
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY(series_id, tag_id, source)
+        );
+        INSERT INTO series_tags_v7 SELECT series_id, tag_id, source, created_at FROM series_tags;
+        DROP TABLE series_tags;
+        ALTER TABLE series_tags_v7 RENAME TO series_tags;
+        CREATE INDEX idx_series_tags_tag ON series_tags(tag_id, series_id);
       `);
     },
   },

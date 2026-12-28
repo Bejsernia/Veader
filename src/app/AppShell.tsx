@@ -9,6 +9,7 @@ import type { AppScreen as Screen, AppTab as Tab } from './navigation';
 import { appTabs } from './navigation';
 import type { LibrarySeries, ReadingStatsSummary, StoredBook, StoredChapter } from '../domain/models';
 import { libraryRepository } from '../data/library-repository';
+import { matchShelf } from '../data/bangumi-repository';
 import { progressRepository } from '../data/progress-repository';
 import { statsRepository } from '../data/stats-repository';
 import { BottomTabBar } from '../ui/components/bottom-tab-bar';
@@ -125,7 +126,18 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     setSeries(await libraryRepository.listSeries(refreshMetadata ? { refreshMetadata: true } : undefined));
   };
   const sessionCleanup = useRef<Promise<void>>();
+  const attemptedMatches = useRef(new Set<string>());
   const statsRecovery = useRef<Promise<void>>();
+
+  useEffect(() => {
+    if (!libraryReady || screen !== 'main' || tab !== 'library' || importing || !series.length) return;
+    const controller = new AbortController();
+    void matchShelf(series, attemptedMatches.current, controller.signal, async () => {
+      const updated = await libraryRepository.listSeries();
+      if (!controller.signal.aborted) setSeries(updated);
+    }).catch(console.warn);
+    return () => controller.abort();
+  }, [libraryReady, screen, tab, importing, series]);
 
   // History is only shown on the Recent tab. Avoid aggregating all reading
   // events while the first shelf and its thumbnails are being laid out.
@@ -207,6 +219,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   }, [screen, selectedSeries, opening]);
 
   const refreshLibraries = async () => {
+    attemptedMatches.current.clear();
     setImporting(true);
     try {
       setRefreshError('');
@@ -285,9 +298,10 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const continueSeries = (value: LibrarySeries) => openChapter(undefined, value);
 
   const refreshSelectedSeries = async () => {
-    await refreshBooks(true);
+    const shelf = await libraryRepository.listSeries();
+    setSeries(shelf);
     if (!selectedSeries) return;
-    const updated = (await libraryRepository.listSeries()).find((item) => item.id === selectedSeries.id);
+    const updated = shelf.find((item) => item.id === selectedSeries.id);
     if (updated) {
       setSelectedSeries(updated);
       setSeriesChapters(await libraryRepository.listChapters(updated.id));

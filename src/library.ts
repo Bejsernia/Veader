@@ -14,6 +14,7 @@ import { downloadRemoteFile } from './data/remote-download';
 import { buildRemoteCatalog } from './data/remote-catalog';
 import { saveProgressTransaction } from './data/progress-transaction';
 import { listSeriesTagsForIds, syncAuthorTag } from './data/tag-repository';
+import { removeBangumiCover } from './data/bangumi-repository';
 import type { BookFormat, LibrarySeries, StoredChapter, StoredSource } from './domain/models';
 export type { BookFormat, LibrarySeries, StoredBook, StoredChapter, StoredSource } from './domain/models';
 
@@ -34,8 +35,11 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
   const db = await getDatabase();
   const rows = await db.getAllAsync<any>(`SELECT s.*, COUNT(c.id) AS chapter_count, GROUP_CONCAT(c.chapter_title, ' ') AS chapter_search,
     (SELECT chapter_title FROM chapters current_chapter WHERE current_chapter.id = s.current_chapter_id) AS current_chapter_title,
-    (SELECT chapter_number FROM chapters current_chapter WHERE current_chapter.id = s.current_chapter_id) AS current_chapter_number
-    FROM series s LEFT JOIN chapters c ON c.series_id = s.id GROUP BY s.id ORDER BY s.updated_at DESC`);
+    (SELECT chapter_number FROM chapters current_chapter WHERE current_chapter.id = s.current_chapter_id) AS current_chapter_number,
+    b.series_id AS match_id, b.subject_id, b.manual AS match_manual, b.original_title,
+    b.title AS match_title, b.author AS match_author, b.cover_uri AS match_cover, b.summary AS match_summary
+    FROM series s LEFT JOIN chapters c ON c.series_id = s.id
+    LEFT JOIN bangumi_matches b ON b.series_id = s.id GROUP BY s.id ORDER BY s.updated_at DESC`);
   if (!options.fast) {
     for (const row of rows) {
       if (/^(smb|ftp):/i.test(String(row.source_uri))) continue;
@@ -44,14 +48,31 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
         const firstChapter = await db.getFirstAsync<any>('SELECT local_uri, original_name, format FROM chapters WHERE series_id = ? ORDER BY chapter_number, original_name LIMIT 1', row.id);
         if (!firstChapter) continue;
         const metadata = await scanSeriesMetadata(firstChapter.local_uri, firstChapter.original_name, firstChapter.format as BookFormat);
-        if (metadata.author.trim() || metadata.author !== String(row.author ?? '')) await syncAuthorTag(Number(row.id), metadata.author);
+        if (metadata.author.trim() && metadata.author !== String(row.author ?? '')) {
+          await syncAuthorTag(Number(row.id), metadata.author);
+          row.author = metadata.author;
+        }
       }
     }
   }
   const tagMap = await listSeriesTagsForIds(rows.map(row => Number(row.id)));
-  return rows.map(row => ({ id: row.id, title: row.title, author: row.author, sourceUri: row.source_uri, sourceId: row.source_id ?? undefined, coverUri: row.cover_uri, currentChapterTitle: row.current_chapter_title, currentChapterNumber: row.current_chapter_number,
-    chapterSearchText: String(row.chapter_search ?? ''), progress: row.progress, currentChapterId: row.current_chapter_id, chapterCount: row.chapter_count, updatedAt: row.updated_at,
-    tags: tagMap.get(Number(row.id)) ?? [], authorSource: row.author_source === 'manual' ? 'manual' : 'metadata' }));
+  return rows.map(row => {
+    const bangumi = row.subject_id ? {
+      id: row.subject_id, originalTitle: row.original_title, manual: !!row.match_manual,
+      title: row.match_title ?? undefined, author: row.match_author ?? undefined,
+      coverUri: row.match_cover ?? undefined, summary: row.match_summary ?? undefined,
+    } : undefined;
+    return {
+      id: row.id, title: bangumi?.title ?? row.title, author: bangumi?.author ?? row.author,
+      coverUri: bangumi?.coverUri ?? row.cover_uri, bangumi, bangumiPaused: !!row.match_id && !bangumi,
+      localTitle: row.title, localAuthor: row.author, localCoverUri: row.cover_uri,
+      sourceUri: row.source_uri, sourceId: row.source_id ?? undefined,
+      currentChapterTitle: row.current_chapter_title, currentChapterNumber: row.current_chapter_number,
+      chapterSearchText: String(row.chapter_search ?? ''), progress: row.progress,
+      currentChapterId: row.current_chapter_id, chapterCount: row.chapter_count, updatedAt: row.updated_at,
+      tags: tagMap.get(Number(row.id)) ?? [], authorSource: row.author_source === 'manual' ? 'manual' : 'metadata',
+    };
+  });
 }
 
 async function scanSeriesMetadata(uri: string, filename: string, format: BookFormat): Promise<SeriesMetadata> {
@@ -119,10 +140,19 @@ export async function recordChapterContentInfo(chapterId: number, pageCount: num
   );
 }
 
-export async function setSeriesCover(seriesId: number, coverUri: string) {
+export async function setSeriesCover(seriesId: number, coverUri: string, manual = true) {
   const db = await getDatabase();
   const persistentUri = await persistCoverUri(seriesId, coverUri);
-  await db.runAsync('UPDATE series SET cover_uri = ?, updated_at = ? WHERE id = ?', persistentUri, Date.now(), seriesId);
+  let previous: string | undefined;
+  await runTransaction(db, async () => {
+    if (manual) {
+      const match = await db.getFirstAsync<{ cover_uri: string }>('SELECT cover_uri FROM bangumi_matches WHERE series_id = ?', seriesId);
+      previous = match?.cover_uri;
+      await db.runAsync('UPDATE bangumi_matches SET cover_uri = NULL WHERE series_id = ?', seriesId);
+    }
+    await db.runAsync('UPDATE series SET cover_uri = ?, updated_at = ? WHERE id = ?', persistentUri, Date.now(), seriesId);
+  });
+  await removeBangumiCover(previous);
   return persistentUri;
 }
 
@@ -193,7 +223,7 @@ async function syncIosFolderSelection(selection: FolderSelection, sourceName?: s
     }
     if (!existing?.cover_uri) {
       const first = await db.getFirstAsync<any>('SELECT local_uri, format FROM chapters WHERE series_id = ? ORDER BY chapter_number LIMIT 1', seriesId);
-      if (first?.format) { const cover = await firstPageUri(first.local_uri, first.format as BookFormat, seriesId); if (cover) await setSeriesCover(seriesId, cover); }
+      if (first?.format) { const cover = await firstPageUri(first.local_uri, first.format as BookFormat, seriesId); if (cover) await setSeriesCover(seriesId, cover, false); }
     }
   }
   const oldChapters = await db.getAllAsync<any>('SELECT c.id, c.local_uri, s.source_uri FROM chapters c JOIN series s ON s.id = c.series_id');
@@ -299,7 +329,7 @@ export async function refreshAllLibraries(
           let chapter: StoredChapter;
           try { chapter = await importChapter(candidate.uri, candidate.name, format, seriesId, chapterNumber++); } catch { continue; }
           if (!existing?.cover_uri && chapterNumber === 2) {
-            const firstPage = await firstPageUri(chapter.localUri, format, seriesId); if (firstPage) await setSeriesCover(seriesId, firstPage);
+            const firstPage = await firstPageUri(chapter.localUri, format, seriesId); if (firstPage) await setSeriesCover(seriesId, firstPage, false);
           }
         }
         seriesCount++;
