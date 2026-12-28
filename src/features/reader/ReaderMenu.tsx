@@ -206,7 +206,7 @@ export function ReaderMenu({
         <View
           style={[
             styles.quickActions,
-            wide && { width: showPairing ? 248 : Math.min(248, 192 * Math.max(1, fontScale)), marginLeft: 8 },
+            wide && { width: showPairing ? Math.min(296, 248 * Math.max(1, fontScale)) : Math.min(248, 192 * Math.max(1, fontScale)), marginLeft: 8 },
           ]}
         >
           <IconButton

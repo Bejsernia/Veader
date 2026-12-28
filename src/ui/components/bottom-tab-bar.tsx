@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { SelectionTrack } from './motion-views';
 import React from 'react';
 import { useTabLayout } from '../tab-layout';

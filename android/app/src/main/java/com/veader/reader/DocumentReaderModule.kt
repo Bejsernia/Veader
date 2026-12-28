@@ -38,7 +38,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   @ReactMethod
   fun getInfo(uri: String, format: String?, promise: Promise) {
     if (isRemote(uri)) {
-      worker.execute {
+      worker.submit(promise) {
         try { promise.resolve(remoteIndex(uri, requireNotNull(format), false, false)) }
         catch (e: Exception) { promise.reject("SMB_DOCUMENT_INFO", e.message, e) }
       }
@@ -66,13 +66,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       promise.reject("INVALID_PAGE", "页面参数无效")
       return
     }
-    if (isRemote(uri)) {
-      worker.execute {
-        if (format == "pdf") renderPdfPage(uri, pageIndex, targetWidth, promise)
-        else renderMobiPage(uri, pageIndex, targetWidth, promise)
-      }
-      return
-    }
+    // Both local and SMB renderers enter the same queue exactly once.
     when (format) {
       "pdf" -> renderPdfPage(uri, pageIndex, targetWidth, promise)
       "mobi" -> renderMobiPage(uri, pageIndex, targetWidth, promise)
@@ -93,7 +87,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   }
 
   @ReactMethod
-  fun getPdfInfo(uri: String, promise: Promise) {
+  fun getPdfInfo(uri: String, promise: Promise) = worker.submit(promise) {
     try {
       openPdf(uri).use { descriptor ->
         PdfRenderer(descriptor).use { renderer ->
@@ -106,7 +100,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   }
 
   @ReactMethod
-  fun renderPdfPage(uri: String, pageIndex: Int, targetWidth: Int, promise: Promise) {
+  fun renderPdfPage(uri: String, pageIndex: Int, targetWidth: Int, promise: Promise) = worker.submit(promise) {
     try {
       val cacheDir = File(context.cacheDir, "pdf-pages")
       if (!cacheDir.exists()) cacheDir.mkdirs()
@@ -114,7 +108,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       val output = File(cacheDir, "${digest("pdf-v2|${sourceVersion(uri)}|$pageIndex|$safeWidth")}.png")
       if (output.exists() && output.length() > 0) {
         promise.resolve(Uri.fromFile(output).toString())
-        return
+        return@submit
       }
       if (isRemote(uri)) {
         val renderer = pdfReaders.getOrPut(uri) { remotePdf(uri, false) }
@@ -142,7 +136,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   /** Reads only the MOBI/PalmDB header and image record table. The book body is never
    * copied into a JS string or held in the heap. */
   @ReactMethod
-  fun getMobiInfo(uri: String, promise: Promise) {
+  fun getMobiInfo(uri: String, promise: Promise) = worker.submit(promise) {
     try {
       withChannel(uri) { channel ->
         val index = readMobiIndex(channel)
@@ -159,7 +153,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   }
 
   @ReactMethod
-  fun renderMobiPage(uri: String, recordIndex: Int, targetWidth: Int, promise: Promise) {
+  fun renderMobiPage(uri: String, recordIndex: Int, targetWidth: Int, promise: Promise) = worker.submit(promise) {
     try {
       val safeWidth = targetWidth.coerceIn(480, 2048)
       val cacheDir = File(context.cacheDir, "mobi-pages-native")
@@ -169,7 +163,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       // decoding a bitmap. A cache hit should not repeat those expensive steps.
       if (output.exists() && output.length() > 0L) {
         promise.resolve(Uri.fromFile(output).toString())
-        return
+        return@submit
       }
       if (isRemote(uri)) {
         val (channel, index) = mobiReaders.getOrPut(uri) {
@@ -203,31 +197,48 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   }
 
   @ReactMethod
-  fun cropImage(uri: String, promise: Promise) {
+  fun cropImage(uri: String, promise: Promise) = worker.submit(promise) {
     try {
       val cacheDir = File(context.cacheDir, "cropped-pages")
       if (!cacheDir.exists()) cacheDir.mkdirs()
-      val output = File(cacheDir, "${digest("crop-v2|${sourceVersion(uri)}")}.png")
-      if (output.exists() && output.length() > 0) {
-        promise.resolve(Uri.fromFile(output).toString())
-        return
+      val key = digest("crop-v3|${sourceVersion(uri)}")
+      val jpeg = File(cacheDir, "$key.jpg")
+      val png = File(cacheDir, "$key.png")
+      val cached = when {
+        jpeg.length() > 0 -> jpeg
+        png.length() > 0 -> png
+        else -> null
+      }
+      if (cached != null) {
+        promise.resolve(Uri.fromFile(cached).toString())
+        return@submit
       }
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       openInput(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
-      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) { promise.resolve(uri); return }
-      val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight) }
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) { promise.resolve(uri); return@submit }
+      val options = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+      }
       val bitmap = openInput(uri).use { BitmapFactory.decodeStream(it, null, options) }
-      if (bitmap == null) { promise.resolve(uri); return }
-      val box = findContent(bitmap)
-      if (box != null && (box.width() < bitmap.width * 0.97f || box.height() < bitmap.height * 0.97f)) {
-        val cropped = Bitmap.createBitmap(bitmap, box?.left ?: 0, box?.top ?: 0, box?.width() ?: bitmap.width, box?.height() ?: bitmap.height)
-        publishBitmap(output, cropped, Bitmap.CompressFormat.PNG)
-        cropped.recycle()
-        bitmap.recycle()
+      if (bitmap == null) { promise.resolve(uri); return@submit }
+      try {
+        val box = findContent(bitmap)
+        if (box == null || (box.width() >= bitmap.width * 0.97f && box.height() >= bitmap.height * 0.97f)) {
+          promise.resolve(uri)
+          return@submit
+        }
+        val opaque = !bitmap.hasAlpha() || bounds.outMimeType == "image/jpeg"
+        val output = if (opaque) jpeg else png
+        val cropped = Bitmap.createBitmap(bitmap, box.left, box.top, box.width(), box.height())
+        try {
+          publishBitmap(output, cropped, if (opaque) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG)
+        } finally {
+          if (cropped !== bitmap) cropped.recycle()
+        }
         promise.resolve(Uri.fromFile(output).toString())
-      } else {
+      } finally {
         bitmap.recycle()
-        promise.resolve(uri)
       }
     } catch (error: Exception) { promise.reject("IMAGE_CROP_FAILED", error.message, error) }
   }
@@ -270,7 +281,9 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   }
 
   private fun isRemote(uri: String) = uri.startsWith("smb-document://")
-  private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+  private val worker = NativeWorker()
+  private val indexLock = Any()
+  private var indexClosed = false
   private val proxyDelegate = lazy { HandlerThread("Veader-SMB-PDF").apply { start() } }
   private val proxyThread by proxyDelegate
   private val pdfReaders = mutableMapOf<String, PdfRenderer>()
@@ -343,24 +356,30 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
     return map
   }
 
-  internal fun indexRemote(uri: String, format: String, cover: Boolean) = remoteIndex(uri, format, cover, true)
+  // RemoteSource's index worker can still be using the proxy when this module is invalidated.
+  internal fun indexRemote(uri: String, format: String, cover: Boolean) = synchronized(indexLock) {
+    check(!indexClosed) { "阅读模块已关闭" }
+    remoteIndex(uri, format, cover, true)
+  }
 
   internal fun closeRemote(uri: String) {
-    worker.execute {
+    worker.submit {
       runCatching { pdfReaders.remove(uri)?.close() }
       runCatching { mobiReaders.remove(uri)?.first?.close() }
     }
   }
 
   override fun invalidate() {
-    worker.execute {
+    worker.shutdown {
       pdfReaders.values.forEach { runCatching { it.close() } }
       mobiReaders.values.forEach { runCatching { it.first.close() } }
       pdfReaders.clear()
       mobiReaders.clear()
+      synchronized(indexLock) {
+        indexClosed = true
+        if (proxyDelegate.isInitialized()) proxyThread.quitSafely()
+      }
     }
-    worker.shutdown()
-    if (proxyDelegate.isInitialized()) proxyThread.quitSafely()
     super.invalidate()
   }
 
@@ -472,10 +491,13 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
 
   private fun findContent(bitmap: Bitmap): Rect? {
     val step = (maxOf(bitmap.width, bitmap.height) / 900).coerceAtLeast(1)
+    val pixels = IntArray(bitmap.width * bitmap.height)
+    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
     var left = bitmap.width; var top = bitmap.height; var right = -1; var bottom = -1
     for (y in 0 until bitmap.height step step) {
+      val row = y * bitmap.width
       for (x in 0 until bitmap.width step step) {
-        val pixel = bitmap.getPixel(x, y)
+        val pixel = pixels[row + x]
         val alpha = Color.alpha(pixel)
         val red = Color.red(pixel); val green = Color.green(pixel); val blue = Color.blue(pixel)
         if (alpha > 12 && (red < 246 || green < 246 || blue < 246)) {

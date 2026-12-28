@@ -7,6 +7,7 @@ import NativeSlider from '@react-native-community/slider';
 import { ReaderMenu } from './ReaderMenu';
 import { DocumentReader } from './ReaderScreens';
 import { contentLoader } from '../../content/content-loader';
+import { statsRepository } from '../../data/stats-repository';
 import { readerSettingsRepository } from '../../data/reader-settings-repository';
 import type { StoredBook } from '../../domain/models';
 
@@ -49,7 +50,15 @@ jest.mock('../../data/reader-settings-repository', () => ({
     saveBookOverride: jest.fn(async () => undefined),
   },
 }));
-jest.mock('../../data/stats-repository', () => ({ statsRepository: {} }));
+jest.mock('../../data/stats-repository', () => ({
+  statsRepository: {
+    startSession: jest.fn(async () => 10),
+    recordPageViewed: jest.fn(async () => undefined),
+    finishSession: jest.fn(async () => undefined),
+    pauseSession: jest.fn(async () => undefined),
+    resumeSession: jest.fn(async () => undefined),
+  },
+}));
 jest.mock('../../platform/system-bars', () => ({ setNavigationBarAppearance: jest.fn() }));
 jest.mock('../../platform/volume-keys', () => ({ setVolumeKeyPagingEnabled: jest.fn() }));
 jest.mock('../../reader/chapter-prefetcher', () => ({ chapterPrefetcher: { take: async () => undefined } }));
@@ -184,15 +193,18 @@ it('flushes on background and waits for saving before returning; save failure ke
   const screen = render(<DocumentReader book={book} back={back} onProgress={onProgress} />);
   await waitFor(() => expect(onProgress).toHaveBeenCalled());
   const progressListener = listenerSpy.mock.calls[0]![1];
+  act(() => DeviceEventEmitter.emit('veaderVolumeKey', 'down'));
   await act(async () => progressListener('background'));
-  expect(onProgress).toHaveBeenLastCalledWith(0.4, 'epub:4');
+  expect(onProgress).toHaveBeenLastCalledWith(0.5, 'epub:5');
   // Opening the menu exposes the reader's return action.
   tap(screen, 180, 200);
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  fireEvent(screen.UNSAFE_getByType(NativeSlider), 'slidingComplete', 7);
   onProgress.mockRejectedValueOnce(new Error('disk busy'));
   fireEvent.press(screen.getByLabelText('返回作品'));
   await waitFor(() => expect(alert).toHaveBeenCalledWith('进度保存失败', expect.any(String)));
   expect(back).not.toHaveBeenCalled();
+  expect(onProgress).toHaveBeenLastCalledWith(0.7, 'epub:7');
   let finish!: () => void;
   onProgress.mockImplementationOnce(
     () =>
@@ -205,6 +217,7 @@ it('flushes on background and waits for saving before returning; save failure ke
   expect(back).not.toHaveBeenCalled();
   await act(async () => finish());
   expect(back).toHaveBeenCalledTimes(1);
+  expect(onProgress).toHaveBeenLastCalledWith(0.7, 'epub:7');
   screen.unmount();
   listenerSpy.mockRestore();
   alert.mockRestore();
@@ -265,7 +278,7 @@ it.each(
     touch('touchEnd', start);
     expect(onProgress).toHaveBeenCalledTimes(1);
     tap(screen, start.pageX, start.pageY);
-    expect(onProgress).toHaveBeenLastCalledWith(0.5, 'epub:5');
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(0.5, 'epub:5'));
     screen.unmount();
   },
 );
@@ -401,7 +414,7 @@ it('hides pairing in single mode and blocks volume paging only while the menu is
   expect(onProgress).toHaveBeenCalledTimes(1);
   tap(screen, 180, 200);
   act(() => DeviceEventEmitter.emit('veaderVolumeKey', 'down'));
-  expect(onProgress).toHaveBeenLastCalledWith(0.5, 'epub:5');
+  await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(0.5, 'epub:5'));
   screen.unmount();
 });
 
@@ -456,4 +469,62 @@ it.each([true, false])('prioritizes double tap and restores zoom with reduced mo
   single.handlers.onEnd(point, true);
   expect(onTap).toHaveBeenCalledWith(300, 250);
   screen.unmount();
+});
+
+it('saves the last turn before crossing a chapter even inside the debounce window', async () => {
+  const onProgress = jest.fn();
+  const onSelectChapter = jest.fn();
+  const chapters = [1, 2].map(id => ({ ...book, id, chapterNumber: id })) as import('../../domain/models').StoredChapter[];
+  const screen = render(
+    <DocumentReader book={{ ...book, currentLocation: 'epub:9' }} chapters={chapters}
+      onProgress={onProgress} onSelectChapter={onSelectChapter} back={jest.fn()} />,
+  );
+  await waitFor(() => expect(onProgress).toHaveBeenCalledWith(0.9, 'epub:9'));
+  jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+  try {
+    act(() => DeviceEventEmitter.emit('veaderVolumeKey', 'down'));
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    await act(async () => { DeviceEventEmitter.emit('veaderVolumeKey', 'down'); });
+    expect(onProgress).toHaveBeenLastCalledWith(1, 'epub:10');
+    expect(onSelectChapter).toHaveBeenCalledWith(chapters[1], 'start');
+    expect(onProgress.mock.invocationCallOrder[1]).toBeLessThan(onSelectChapter.mock.invocationCallOrder[0]!);
+    act(() => jest.advanceTimersByTime(400));
+    expect(onProgress).toHaveBeenCalledTimes(2);
+  } finally {
+    screen.unmount();
+    jest.useRealTimers();
+  }
+});
+
+it('coalesces rapid turns and flushes the latest page before the statistics session ends', async () => {
+  const onProgress = jest.fn();
+  const screen = render(
+    <DocumentReader book={{ ...book, seriesId: 3 } as StoredBook} back={jest.fn()} onProgress={onProgress} />,
+  );
+  await waitFor(() => expect(statsRepository.recordPageViewed).toHaveBeenCalledTimes(1));
+  jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+  try {
+    const next = () => act(() => DeviceEventEmitter.emit('veaderVolumeKey', 'down'));
+    next();
+    act(() => jest.advanceTimersByTime(200));
+    next();
+    act(() => jest.advanceTimersByTime(349));
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(statsRepository.recordPageViewed).toHaveBeenCalledTimes(1);
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    expect(onProgress).toHaveBeenLastCalledWith(0.6, 'epub:6');
+    expect(statsRepository.recordPageViewed).toHaveBeenCalledTimes(2);
+    expect(statsRepository.recordPageViewed).toHaveBeenLastCalledWith({ sessionId: 10, bookId: 1, pageIndex: 6 });
+    next();
+    await act(async () => screen.unmount());
+    expect(onProgress).toHaveBeenLastCalledWith(0.7, 'epub:7');
+    expect(statsRepository.recordPageViewed).toHaveBeenLastCalledWith({ sessionId: 10, bookId: 1, pageIndex: 7 });
+    expect(statsRepository.finishSession).toHaveBeenCalledWith(10);
+    act(() => jest.advanceTimersByTime(400));
+    expect(onProgress).toHaveBeenCalledTimes(3);
+    expect(statsRepository.recordPageViewed).toHaveBeenCalledTimes(3);
+  } finally {
+    jest.useRealTimers();
+  }
 });

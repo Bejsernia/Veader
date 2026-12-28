@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { StyleProp, ViewStyle } from 'react-native';
 import { readerAppearance, useTheme } from '../theme';

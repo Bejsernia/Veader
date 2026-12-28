@@ -212,6 +212,7 @@ dependencies {
     implementation("commons-net:commons-net:3.10.0")
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 if (rnVersion < versionToNumber(0, 75, 0)) {

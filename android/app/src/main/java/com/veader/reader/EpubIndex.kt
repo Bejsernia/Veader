@@ -1,6 +1,7 @@
 package com.veader.reader
 
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.net.URLDecoder
@@ -10,6 +11,26 @@ import org.w3c.dom.Document
 data class EpubScan(val title: String, val author: String, val direction: String, val pages: List<String>)
 
 val markupExtensions = setOf("xml", "opf", "xhtml", "html", "htm")
+
+/** ZIP streams may omit or misreport entry sizes. Limit the actual inflated bytes as well. */
+internal class EpubMarkupBudget {
+  private var remaining = 32 * 1024 * 1024
+
+  fun read(input: InputStream, declaredSize: Long): ByteArray {
+    val limit = minOf(4 * 1024 * 1024, remaining)
+    require(declaredSize <= limit) { "EPUB XML 超出大小限制" }
+    val output = ByteArrayOutputStream(if (declaredSize > 0) declaredSize.toInt() else 8192)
+    val buffer = ByteArray(8192)
+    while (true) {
+      val length = input.read(buffer, 0, minOf(buffer.size, limit - output.size() + 1))
+      if (length < 0) break
+      require(output.size() + length <= limit) { "EPUB XML 超出大小限制" }
+      output.write(buffer, 0, length)
+    }
+    remaining -= output.size()
+    return output.toByteArray()
+  }
+}
 
 fun parseEpubIndex(names: Set<String>, xmlEntries: Map<String, ByteArray>): EpubScan {
   val container = xmlEntries["META-INF/container.xml"] ?: throw Exception("EPUB 缺少 container.xml")

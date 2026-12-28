@@ -1,6 +1,6 @@
 import { Notice } from '../../ui/components/notice';
 import { Toggle } from '../../ui/components/toggle';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,

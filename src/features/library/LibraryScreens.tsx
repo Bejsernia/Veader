@@ -1,6 +1,6 @@
 import { useTabLayout } from '../../ui/tab-layout';
 import { FeaturedCover, CoverBackdrop } from '../../ui/components/featured-cover';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { ActionMenu } from '../../ui/components/action-menu';
 import { FlashList } from '@shopify/flash-list';
 import { DailyBars } from '../stats/daily-bars';

@@ -1,7 +1,7 @@
 import { PressableScale } from '../../ui/components/pressable-scale';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { invalidatePageCacheUri, schedulePageCacheTrim } from '../../cache';
 import { cropPageImage, type EpubComicPage } from '../../content';
 import { acquireCacheLease } from '../../data/cache-leases';

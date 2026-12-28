@@ -8,9 +8,7 @@ jest.mock('expo-file-system', () => ({
   writeAsStringAsync: jest.fn(async () => undefined),
 }));
 
-jest.mock('@expo/vector-icons', () => ({
-  Ionicons: () => null,
-}));
+jest.mock('@expo/vector-icons/Ionicons', () => () => null);
 
 jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'));
 

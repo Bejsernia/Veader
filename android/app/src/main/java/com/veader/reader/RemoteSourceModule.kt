@@ -11,7 +11,6 @@ import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.Executors
 import com.hierynomus.smbj.share.File as SmbFile
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.share.DiskShare
@@ -35,7 +34,7 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
   override fun getName() = "RemoteSource"
 
   @ReactMethod
-  fun saveCredentials(key: String, username: String, password: String, promise: Promise) {
+  fun saveCredentials(key: String, username: String, password: String, promise: Promise) = ioWorker.submit(promise) {
     try {
       val cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, secretKey())
       val payload = cipher.iv + cipher.doFinal("$username\u0000$password".toByteArray(Charsets.UTF_8))
@@ -45,12 +44,12 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
   }
 
   @ReactMethod
-  fun deleteCredentials(key: String, promise: Promise) {
+  fun deleteCredentials(key: String, promise: Promise) = ioWorker.submit(promise) {
     context.getSharedPreferences("remote_credentials", 0).edit().remove(digest(key)).apply(); promise.resolve(true)
   }
 
   @ReactMethod
-  fun scan(type: String, endpoint: String, username: String?, password: String?, promise: Promise) {
+  fun scan(type: String, endpoint: String, username: String?, password: String?, promise: Promise) = ioWorker.submit(promise) {
     try {
       val credentials = resolveCredentials(endpoint, username.orEmpty(), password.orEmpty())
       val entries = if (type.equals("ftp", true)) scanFtp(endpoint, credentials.first, credentials.second) else scanSmb(endpoint, credentials.first, credentials.second)
@@ -63,7 +62,7 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
   }
 
   @ReactMethod
-  fun download(type: String, endpoint: String, remotePath: String, username: String?, password: String?, targetUri: String, promise: Promise) {
+  fun download(type: String, endpoint: String, remotePath: String, username: String?, password: String?, targetUri: String, promise: Promise) = ioWorker.submit(promise) {
     try {
       val credentials = resolveCredentials(endpoint, username.orEmpty(), password.orEmpty())
       val target = File(Uri.parse(targetUri).path ?: throw IllegalArgumentException("无效的缓存路径"))
@@ -90,6 +89,7 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
     }
   }
 
+  @Synchronized
   private fun secretKey(): SecretKey {
     val alias = "veader_remote_credentials"
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -206,8 +206,9 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
     }
   }
 
-  private val readerWorker = Executors.newSingleThreadExecutor()
-  private val indexWorker = Executors.newSingleThreadExecutor()
+  private val ioWorker = NativeWorker()
+  private val readerWorker = NativeWorker()
+  private val indexWorker = NativeWorker()
   private val readers = mutableMapOf<String, SmbEpub>()
   private var indexConnection: SmbConnection? = null
   private var indexEndpoint: String? = null
@@ -250,7 +251,7 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
 
   @ReactMethod
   fun indexSmbDocument(uri: String, format: String, cover: Boolean, promise: Promise) {
-    indexWorker.execute {
+    indexWorker.submit(promise) {
       try {
         val reader = requireNotNull(context.getNativeModule(DocumentReaderModule::class.java))
         promise.resolve(reader.indexRemote(uri, format, cover))
@@ -264,7 +265,7 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
 
   @ReactMethod
   fun indexSmbEpub(uri: String, cover: Boolean, promise: Promise) {
-    indexWorker.execute {
+    indexWorker.submit(promise) {
       try {
         archive(uri, true).use { promise.resolve(it.metadata(cover, false)) }
       } catch (error: Exception) {
@@ -277,16 +278,18 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
 
   @ReactMethod
   fun finishSmbIndex() {
-    indexWorker.execute {
-      runCatching { indexConnection?.close() }
-      indexConnection = null
-      indexEndpoint = null
-    }
+    indexWorker.submit { closeIndex() }
+  }
+
+  private fun closeIndex() {
+    runCatching { indexConnection?.close() }
+    indexConnection = null
+    indexEndpoint = null
   }
 
   @ReactMethod
   fun readSmbEpub(uri: String, promise: Promise) {
-    readerWorker.execute {
+    readerWorker.submit(promise) {
       try {
         val book = readers.getOrPut(uri) { archive(uri, false) }
         promise.resolve(book.metadata(false, true))
@@ -299,7 +302,7 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
 
   @ReactMethod
   fun extractSmbPages(uri: String, entries: ReadableArray, directory: String, names: ReadableArray, promise: Promise) {
-    readerWorker.execute {
+    readerWorker.submit(promise) {
       try {
         val book = readers.getOrPut(uri) { archive(uri, false) }
         val target = File(requireNotNull(Uri.parse(directory).path))
@@ -317,20 +320,19 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
 
   @ReactMethod
   fun closeSmbEpub(uri: String) {
-    readerWorker.execute {
+    readerWorker.submit {
       runCatching { readers.remove(uri)?.close() }
       if (uri.startsWith("smb-document://")) context.getNativeModule(DocumentReaderModule::class.java)?.closeRemote(uri)
     }
   }
 
   override fun invalidate() {
-    finishSmbIndex()
-    indexWorker.shutdown()
-    readerWorker.execute {
+    ioWorker.shutdown()
+    indexWorker.shutdown { closeIndex() }
+    readerWorker.shutdown {
       readers.values.forEach { runCatching { it.close() } }
       readers.clear()
     }
-    readerWorker.shutdown()
     super.invalidate()
   }
 

@@ -2,7 +2,7 @@ import { useTabLayout } from '../../ui/tab-layout';
 import { FeaturedCover, CoverBackdrop } from '../../ui/components/featured-cover';
 import { PageTransition } from '../../ui/components/motion-views';
 import { ActionMenu } from '../../ui/components/action-menu';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, BackHandler, FlatList, ScrollView, Text, View } from 'react-native';
 import { categoryRepository } from '../../data/category-repository';

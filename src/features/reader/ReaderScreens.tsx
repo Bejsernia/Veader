@@ -1,7 +1,7 @@
 import { ReaderMenu } from './ReaderMenu';
 import { spreadLayout } from '../../reader/spread-layout';
 import { pageAtOffset } from '../../reader/seek-position';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -141,7 +141,7 @@ export function DocumentReader({
   const windowSize = useWindowDimensions();
   const [viewport, setViewport] = useState<{ width: number; height: number }>();
   const { width, height } = viewport ?? windowSize;
-  const readingSessionRef = useRef<{ id: number; lastPage: number }>();
+  const readingSessionRef = useRef<{ id: number; lastPage: number; pending: Promise<void> }>();
   const listRef = useRef<FlatList<ReaderDisplayPage[]>>(null);
   const pageLoaderRef = useRef<PageLoader>();
   const [pageLoader, setPageLoader] = useState<PageLoader>();
@@ -161,8 +161,18 @@ export function DocumentReader({
   progressCallbackRef.current = onProgress;
   const progressReadyRef = useRef(false);
   const lastWrite = useRef<{ snapshot: typeof lastProgress.current; promise: Promise<void> }>();
+  const progressTimer = useRef<ReturnType<typeof setTimeout>>();
   const flushProgress = () => {
+    clearTimeout(progressTimer.current);
+    progressTimer.current = undefined;
     if (!progressReadyRef.current) return Promise.resolve();
+    const session = readingSessionRef.current;
+    const pageIndex = committedPageRef.current;
+    if (session && session.lastPage !== pageIndex) {
+      session.lastPage = pageIndex;
+      session.pending = statsRepository.recordPageViewed({ sessionId: session.id, bookId: book.id, pageIndex })
+        .catch(console.warn);
+    }
     const snapshot = lastProgress.current;
     if (lastWrite.current?.snapshot === snapshot) return lastWrite.current.promise;
     const callback = progressCallbackRef.current;
@@ -329,22 +339,19 @@ export function DocumentReader({
         setCurrentPage(restoredPage);
         void libraryRepository.recordContentInfo(book.id, value.pages.length).catch(console.warn);
         progressReadyRef.current = true;
-        void persistProgress(
-          restoredPage / Math.max(1, value.pages.length - 1),
-          book.format + ':' + restoredPage,
-        ).catch(console.warn);
+        updateProgress(restoredPage / Math.max(1, value.pages.length - 1), book.format + ':' + restoredPage);
+        void flushProgress().catch(console.warn);
         const seriesId = 'seriesId' in book ? Number((book as StoredChapter).seriesId) : 0;
         if (seriesId > 0)
           void statsRepository
             .startSession({ bookId: book.id, seriesId })
             .then((id) => {
-              if (!active) return statsRepository.finishSession(id);
-              readingSessionRef.current = { id, lastPage: restoredPage };
-              return statsRepository.recordPageViewed({
-                sessionId: id,
-                bookId: book.id,
-                pageIndex: restoredPage,
-              });
+              // A slow session insert may complete after the first progress flush.
+              const pageIndex = progressTimer.current ? restoredPage : committedPageRef.current;
+              const pending = statsRepository.recordPageViewed({ sessionId: id, bookId: book.id, pageIndex })
+                .catch(console.warn);
+              if (!active) return pending.then(() => statsRepository.finishSession(id));
+              readingSessionRef.current = { id, lastPage: pageIndex, pending };
             })
             .catch(() => undefined);
       })
@@ -357,7 +364,8 @@ export function DocumentReader({
       active = false;
       const readingSession = readingSessionRef.current;
       readingSessionRef.current = undefined;
-      if (readingSession) void statsRepository.finishSession(readingSession.id).catch(() => undefined);
+      if (readingSession)
+        void readingSession.pending.then(() => statsRepository.finishSession(readingSession.id)).catch(console.warn);
       if (readerControllerRef.current === controller) {
         readerControllerRef.current = undefined;
         pageLoaderRef.current = undefined;
@@ -442,10 +450,9 @@ export function DocumentReader({
     onZoomChange(false);
     setCurrentPage(committedPageRef.current);
   }, [comic, pageMode, doubleOrder, doubleCoverSolo, readingDirection, width, height]);
-  const persistProgress = (progress: number, location: string) => {
+  const updateProgress = (progress: number, location: string) => {
     if (lastProgress.current.location !== location || lastProgress.current.progress !== progress)
       lastProgress.current = { progress, location };
-    return flushProgress();
   };
   const leaving = useRef(false);
   const leaveReader = async () => {
@@ -477,16 +484,10 @@ export function DocumentReader({
     currentPageRef.current = safe;
     committedPageRef.current = safe;
     setCurrentPage(safe);
-    const readingSession = readingSessionRef.current;
-    if (readingSession && readingSession.lastPage !== safe) {
-      readingSession.lastPage = safe;
-      void statsRepository
-        .recordPageViewed({ sessionId: readingSession.id, bookId: book.id, pageIndex: safe })
-        .catch(() => undefined);
-    }
-    void persistProgress(safe / Math.max(1, comic.pages.length - 1), `${book.format}:${safe}`).catch(
-      console.warn,
-    );
+    // Keep the latest page available for lifecycle flushes while coalescing turns.
+    updateProgress(safe / Math.max(1, comic.pages.length - 1), `${book.format}:${safe}`);
+    clearTimeout(progressTimer.current);
+    progressTimer.current = setTimeout(() => void flushProgress().catch(console.warn), 350);
   };
   const layout = useMemo(
     () => spreadLayout(comic?.pages.length ?? 0, readingDirection, doublePage, doubleCoverSolo),

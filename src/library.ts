@@ -643,7 +643,13 @@ async function extractMetadata(uri: string, filename: string, format: BookFormat
         return { title: String(result?.title || fallback.title), author: String(result?.author || fallback.author) };
       }
     }
-    const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+    // Expo only limits a Base64 read when both position and length are set.
+    // PDF metadata and the MOBI header can be absent from this prefix.
+    const base64 = await FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.Base64,
+      position: 0,
+      length: 1024 * 1024,
+    });
     const bytes = base64ToBytes(base64);
     if (format === 'mobi') return readMobiMetadata(bytes, fallback);
     return readPdfMetadata(bytes, fallback);
@@ -682,7 +688,7 @@ function readMobiMetadata(bytes: Uint8Array, fallback: { title: string; author: 
 }
 
 function readPdfMetadata(bytes: Uint8Array, fallback: { title: string; author: string }) {
-  const sample = decodeText(bytes.slice(0, Math.min(bytes.length, 1024 * 1024)));
+  const sample = decodeText(bytes);
   const title = sample.match(/\/Title\s*\(([^)]{1,300})\)/)?.[1];
   const author = sample.match(/\/Author\s*\(([^)]{1,300})\)/)?.[1];
   return { title: unescapePdf(title) || fallback.title, author: unescapePdf(author) || fallback.author };
@@ -714,5 +720,5 @@ function base64ToBytes(base64: string) {
     buffer = (buffer << 6) | value; bits += 6;
     if (bits >= 8) { bits -= 8; output[index++] = (buffer >> bits) & 0xff; }
   }
-  return output.slice(0, index);
+  return output.subarray(0, index);
 }

@@ -1,6 +1,6 @@
 import { Toggle } from '../../ui/components/toggle';
 import { Notice } from '../../ui/components/notice';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
 import React, { useEffect, useRef, useState } from 'react';
 import {

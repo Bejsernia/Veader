@@ -8,7 +8,7 @@ import type { StoredChapter } from './domain/models';
 const mockFiles = new Map<string, number>();
 const mockRows = jest.fn();
 const mockList = jest.fn();
-const mockFirst = jest.fn(async () => ({ type: 'ftp', endpoint: 'ftp://test' }));
+const mockFirst = jest.fn(async (): Promise<Record<string, unknown>> => ({ type: 'ftp', endpoint: 'ftp://test' }));
 const mockRun = jest.fn(async () => undefined);
 jest.mock('./data/database', () => ({
   initializeDatabase: async () => undefined,
@@ -22,6 +22,7 @@ jest.mock('./data/remote-download', () => ({
 }));
 jest.mock('expo-file-system', () => ({
   cacheDirectory: 'file:///cache/', documentDirectory: 'file:///documents/',
+  EncodingType: { Base64: 'base64' },
   makeDirectoryAsync: jest.fn(async () => undefined),
   getInfoAsync: jest.fn(async (uri: string) => ({ exists: mockFiles.has(uri), size: mockFiles.get(uri), modificationTime: 1 })),
   readDirectoryAsync: jest.fn(async (uri: string) => [...mockFiles.keys()].filter(key => key.startsWith(uri)).map(key => key.slice(uri.length))),
@@ -44,6 +45,26 @@ it('reports credential and FTP login failures separately when refreshing remote 
     platform.restore();
   }
   expect(onError.mock.calls).toEqual([['NAS · ' + credentials], ['FTP · FTP 登录失败']]);
+});
+
+it.each(['pdf', 'mobi'] as const)('limits %s metadata to a 1 MiB prefix on the fallback path', async format => {
+  const uri = 'file:///books/large.' + format;
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  mockRows.mockResolvedValueOnce([{
+    id: 1, title: '作品', source_uri: 'file:///books/', cover_uri: 'file:///documents/covers/1.jpg',
+    author: '', author_source: 'metadata',
+  }]).mockResolvedValueOnce([]);
+  mockFirst.mockResolvedValueOnce({ local_uri: uri, original_name: 'large.' + format, format });
+  mockFiles.set(uri, 500 * 1024 ** 2);
+  try {
+    await listSeries({ refreshMetadata: true });
+    expect(FileSystem.readAsStringAsync).toHaveBeenCalledWith(uri, {
+      encoding: FileSystem.EncodingType.Base64, position: 0, length: 1024 * 1024,
+    });
+  } finally {
+    platform.restore();
+    mockFiles.delete(uri);
+  }
 });
 
 it('preserves the manual author and its tag during explicit local metadata refresh', async () => {

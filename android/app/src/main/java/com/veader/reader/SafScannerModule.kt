@@ -13,9 +13,10 @@ import java.util.zip.ZipFile
 
 class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "SafScanner"
+  private val worker = NativeWorker()
 
   @ReactMethod
-  fun scan(rootUri: String, promise: Promise) {
+  fun scan(rootUri: String, promise: Promise) = worker.submit(promise) {
     try {
       val root = DocumentFile.fromTreeUri(reactApplicationContext, Uri.parse(rootUri)) ?: throw Exception("无法打开已授权目录")
       val series = Arguments.createArray()
@@ -31,7 +32,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   @ReactMethod
-  fun epubVersion(uri: String, promise: Promise) {
+  fun epubVersion(uri: String, promise: Promise) = worker.submit(promise) {
     val version = runCatching {
       val doc = DocumentFile.fromSingleUri(reactApplicationContext, Uri.parse(uri))
       val modified = doc?.lastModified() ?: 0L
@@ -41,7 +42,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   @ReactMethod
-  fun scanEpub(uri: String, promise: Promise) {
+  fun scanEpub(uri: String, promise: Promise) = worker.submit(promise) {
     try {
       val scan = scanEpubArchive(uri)
       val result = Arguments.createMap()
@@ -56,7 +57,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   @ReactMethod
-  fun extractEpubEntry(uri: String, entryName: String, promise: Promise) {
+  fun extractEpubEntry(uri: String, entryName: String, promise: Promise) = worker.submit(promise) {
     try {
       var bytes: ByteArray? = null
       openInput(uri).use { input ->
@@ -76,7 +77,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   @ReactMethod
-  fun extractEpubEntries(uri: String, entries: ReadableArray, targetDirUri: String, fileNames: ReadableArray, promise: Promise) {
+  fun extractEpubEntries(uri: String, entries: ReadableArray, targetDirUri: String, fileNames: ReadableArray, promise: Promise) = worker.submit(promise) {
     try {
       val wanted = mutableMapOf<String, String>()
       val count = minOf(entries.size(), fileNames.size())
@@ -120,7 +121,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   } catch (_: Exception) { null }
 
   @ReactMethod
-  fun prepareEpubSession(uri: String, sessionId: String, promise: Promise) {
+  fun prepareEpubSession(uri: String, sessionId: String, promise: Promise) = worker.submit(promise) {
     try {
       val key = safeSession(sessionId)
       archives.getOrPut(key) {
@@ -142,8 +143,10 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   override fun invalidate() {
-    archives.values.forEach { runCatching { it.close() } }
-    archives.clear()
+    worker.shutdown {
+      archives.values.forEach { runCatching { it.close() } }
+      archives.clear()
+    }
     super.invalidate()
   }
 
@@ -156,7 +159,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   @ReactMethod
-  fun extractEpubEntriesFromSession(archiveUri: String, entries: ReadableArray, targetDirUri: String, fileNames: ReadableArray, promise: Promise) {
+  fun extractEpubEntriesFromSession(archiveUri: String, entries: ReadableArray, targetDirUri: String, fileNames: ReadableArray, promise: Promise) = worker.submit(promise) {
     try {
       val wanted = mutableMapOf<String, String>()
       val count = minOf(entries.size(), fileNames.size())
@@ -175,7 +178,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   @ReactMethod
-  fun releaseEpubSession(sessionId: String, promise: Promise) {
+  fun releaseEpubSession(sessionId: String, promise: Promise) = worker.submit(promise) {
     try {
       archives.remove(safeSession(sessionId))?.close()
       val target = File(File(reactApplicationContext.cacheDir, "epub-archives"), "${safeSession(sessionId)}.epub")
@@ -187,6 +190,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   private fun scanEpubArchive(uri: String): EpubScan {
     val names = mutableSetOf<String>()
     val xmlEntries = mutableMapOf<String, ByteArray>()
+    val budget = EpubMarkupBudget()
     fun collect(entry: java.util.zip.ZipEntry, read: () -> ByteArray) {
       val name = normalizePath(entry.name)
       names.add(name)
@@ -197,11 +201,14 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
     val archive = directZip(uri)
     if (archive != null) {
       archive.use { zip ->
-        for (entry in zip.entries()) collect(entry) { zip.getInputStream(entry).use { it.readBytes() } }
+        for (entry in zip.entries()) collect(entry) { zip.getInputStream(entry).use { budget.read(it, entry.size) } }
       }
     } else {
       ZipInputStream(openInput(uri).buffered()).use { zip ->
-        while (true) collect(zip.nextEntry ?: break) { zip.readBytes() }
+        while (true) {
+          val entry = zip.nextEntry ?: break
+          collect(entry) { budget.read(zip, entry.size) }
+        }
       }
     }
     return parseEpubIndex(names, xmlEntries)

@@ -1,7 +1,7 @@
 import { PressableScale } from './pressable-scale';
 import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../theme';
 import { FloatingPanel, useMenuAnchor, MenuHeader } from './floating-panel';
 import { SettingsRow } from './settings-row';

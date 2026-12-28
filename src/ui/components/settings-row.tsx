@@ -1,5 +1,5 @@
 import { PressableScale } from './pressable-scale';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { StyleProp, Text, TextStyle, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { useTheme } from '../theme';

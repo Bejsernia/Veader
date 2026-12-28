@@ -1,5 +1,5 @@
 import React from 'react';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Text, View, useWindowDimensions } from 'react-native';
 import type { LibrarySeries } from '../../domain/models';
 import { CoverBackdrop, FeaturedCover } from '../../ui/components/featured-cover';

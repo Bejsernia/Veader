@@ -1,6 +1,6 @@
 import React from 'react';
 import { ScrollView, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FloatingPanel, useMenuAnchor, MenuHeader } from './floating-panel';
 import { IconButton } from './icon-button';
 
