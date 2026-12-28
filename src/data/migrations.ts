@@ -1,7 +1,7 @@
 import type * as SQLite from 'expo-sqlite';
 
 export const LIBRARY_SCHEMA_NAME = 'library';
-export const CURRENT_LIBRARY_SCHEMA_VERSION = 7;
+export const CURRENT_LIBRARY_SCHEMA_VERSION = 8;
 
 export type Migration = {
   version: number;
@@ -230,6 +230,16 @@ export const libraryMigrations: Migration[] = [
         ALTER TABLE series_tags_v7 RENAME TO series_tags;
         CREATE INDEX idx_series_tags_tag ON series_tags(tag_id, series_id);
       `);
+    },
+  },
+  {
+    version: 8,
+    description: 'track manual cover priority, cleared covers and matched book catalogs',
+    migrate: async db => {
+      await addColumn(db, 'series', "cover_source TEXT NOT NULL DEFAULT 'local'");
+      await addColumn(db, 'bangumi_matches', 'catalog_json TEXT');
+      // The old file picker stored uploads as covers/<seriesId>-<timestamp>.<ext>.
+      await db.runAsync("UPDATE series SET cover_source = 'manual' WHERE cover_uri LIKE '%/covers/' || id || '-%'");
     },
   },
 ];

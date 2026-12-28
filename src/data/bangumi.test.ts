@@ -1,4 +1,5 @@
-import { getBangumiSubject, identifyBangumi, searchBangumi, searchTitle, subjectId } from './bangumi';
+import { getBangumiCatalog, getBangumiSubject, identifyBangumi, searchBangumi, searchTitle, subjectId } from './bangumi';
+import { catalogTitle } from './bangumi-catalog';
 import type { LibrarySeries } from '../domain/models';
 
 const signal = new AbortController().signal;
@@ -18,7 +19,8 @@ beforeEach(() => { fetchMock.mockReset(); global.fetch = fetchMock; });
 afterEach(() => { global.fetch = originalFetch; });
 
 it('uses the public book endpoint and verifies the whole author list, including known aliases', async () => {
-  fetchMock.mockResolvedValueOnce(ok({ data: [manga] })).mockResolvedValueOnce(ok(manga)).mockResolvedValueOnce(ok(people));
+  fetchMock.mockResolvedValueOnce(ok({ data: [manga] })).mockResolvedValueOnce(ok(manga)).mockResolvedValueOnce(ok(people))
+    .mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok({ data: [], total: 0 }));
   const series = { title: '死亡笔记', author: '大場鶇,小畑健', sourceUri: 'smb://private/secret' } as LibrarySeries;
   const subject = await identifyBangumi(series, signal);
   expect(subject).toMatchObject({ id: 1674, author: '大場つぐみ、小畑健', tags: ['推理'] });
@@ -65,4 +67,44 @@ it('reports an offline search and rejects a server response from the wrong subje
   await expect(searchBangumi('鱼', signal)).rejects.toThrow('检查网络');
   fetchMock.mockResolvedValueOnce(ok(manga));
   await expect(getBangumiSubject(3510, signal)).rejects.toThrow('条目');
+});
+
+it('adds author-related candidates and ranks the manga ahead of the novel without repeated per-character calls', async () => {
+  fetchMock.mockResolvedValueOnce(ok({ data: [{ ...manga, name_cn: '海贼王的求婚' }] }))
+    .mockResolvedValueOnce(ok({ data: [{ id: 290, name: '尾田栄一郎' }] }))
+    .mockResolvedValueOnce(ok([
+      { type: 1, id: 149890, name: 'ONE PIECE', name_cn: '海贼王 小说', staff: '原作' },
+      { type: 1, id: 353235, name: 'ONE PIECE学園', name_cn: '航海王学园', staff: '原作' },
+      { type: 1, id: 476184, name: 'ONE PIECE 総集編', name_cn: '航海王总集篇', staff: '作者' },
+      { type: 1, id: 3510, name: 'ONE PIECE', name_cn: '航海王', staff: '作者' },
+    ]));
+  const result = await searchBangumi('海贼王', signal, '尾田栄一郎');
+  expect(result[0]?.id).toBe(3510);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it('reads only book volumes and regular episodes and never converts a chapter range into a volume', async () => {
+  fetchMock.mockResolvedValueOnce(ok([
+    { type: 1, name: 'DEATH NOTE (2) 合流', relation: '单行本' },
+    { type: 1, name: 'DEATH NOTE (1) 退屈', relation: '单行本' },
+    { type: 2, name: '动画', relation: '动画' },
+    { type: 1, name: '番外', relation: '番外篇' },
+  ])).mockResolvedValueOnce(ok({ data: [{ type: 0, ep: 1, name: '第一话', name_cn: '开端' }], total: 2 }))
+    .mockResolvedValueOnce(ok({ data: [{ type: 1, ep: 1, name: '特别篇' }], total: 2 }));
+  const { entries, incomplete } = await getBangumiCatalog(1674, signal);
+  expect(incomplete).toBe(false);
+  expect(entries.map(item => item.title)).toEqual(['DEATH NOTE (1) 退屈', 'DEATH NOTE (2) 合流', '开端']);
+  expect(catalogTitle('[Kmoe][死亡筆記(全彩版)]卷01.epub', entries)).toBe('DEATH NOTE (1) 退屈');
+  expect(catalogTitle('第1话.epub', entries)).toBe('开端');
+  expect(catalogTitle('話1141-1145.mobi', entries)).toBeUndefined();
+  expect(catalogTitle('第1卷.epub', [...entries, entries[0]!])).toBeUndefined();
+  expect(catalogTitle('养女.pdf', entries)).toBeUndefined();
+});
+
+it('keeps the available volumes when the episode server is unavailable', async () => {
+  fetchMock.mockResolvedValueOnce(ok([{ type: 1, name: 'ギョ (1)', relation: '单行本' }]))
+    .mockRejectedValueOnce(new TypeError('offline'));
+  const result = await getBangumiCatalog(6540, signal);
+  expect(result.incomplete).toBe(true);
+  expect(result.entries[0]?.title).toBe('ギョ (1)');
 });

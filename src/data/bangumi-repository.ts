@@ -12,10 +12,10 @@ export function defaultFields(series: LibrarySeries, subject: BangumiSubject): M
   const previous = series.bangumi;
   return {
     title: (!series.title.trim() || !!previous?.title) && !!subject.title,
-    author: (isUnknownAuthor(series.author) || !!previous?.author) && !!subject.author,
-    cover: (!series.coverUri || !!previous?.coverUri) && !!subject.coverUri,
+    author: !!subject.author,
+    cover: !!subject.coverUri,
     summary: !!subject.summary,
-    tags: !series.tags.some(tag => tag.kind === 'general' && tag.sources.some(source => source !== 'bangumi')) && subject.tags.length > 0,
+    tags: subject.tags.length > 0,
   };
 }
 
@@ -27,7 +27,7 @@ export async function removeBangumiCover(uri?: string | null) {
   }
 }
 
-async function downloadCover(id: number, url: string) {
+export async function downloadBangumiCover(id: number, url: string) {
   if (!FileSystem.documentDirectory) throw new Error('无法保存封面');
   const root = coverRoot();
   await FileSystem.makeDirectoryAsync(root, { intermediates: true });
@@ -64,7 +64,7 @@ export async function applyBangumi(
   const db = await getLibraryDatabase();
   const automatic = !!signal;
   if (signal?.aborted) throw new Error('已取消');
-  const cover = subject?.coverUri && fields?.cover ? await downloadCover(series.id, subject.coverUri) : null;
+  const cover = subject?.coverUri && fields?.cover ? await downloadBangumiCover(series.id, subject.coverUri) : null;
   let oldCover: string | null = null;
   try {
     await runTransaction(db, async () => {
@@ -82,11 +82,12 @@ export async function applyBangumi(
       }
       oldCover = current.external_cover;
       await db.runAsync(`INSERT OR REPLACE INTO bangumi_matches
-        (series_id, subject_id, manual, original_title, title, author, cover_uri, summary)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, series.id, subject?.id ?? null, automatic ? 0 : 1,
+        (series_id, subject_id, manual, original_title, title, author, cover_uri, summary, catalog_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, series.id, subject?.id ?? null, automatic ? 0 : 1,
         subject?.originalTitle ?? null, fields?.title ? subject?.title || null : null,
-        fields?.author ? subject?.author || null : null, cover, fields?.summary ? subject?.summary || null : null);
-      await replaceBangumiTags(db, series.id, fields?.tags ? subject?.tags ?? [] : []);
+        fields?.author ? subject?.author || null : null, cover, fields?.summary ? subject?.summary || null : null,
+        subject?.catalog?.length ? JSON.stringify(subject.catalog) : null);
+      await replaceBangumiTags(db, series.id, fields?.tags ? subject?.tags ?? [] : [], fields?.author ? subject?.author : undefined);
       if (signal?.aborted) throw new Error('已取消');
     });
   } catch (error) {

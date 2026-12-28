@@ -14,7 +14,9 @@ import { downloadRemoteFile } from './data/remote-download';
 import { buildRemoteCatalog } from './data/remote-catalog';
 import { saveProgressTransaction } from './data/progress-transaction';
 import { listSeriesTagsForIds, syncAuthorTag } from './data/tag-repository';
-import { removeBangumiCover } from './data/bangumi-repository';
+import { downloadBangumiCover, removeBangumiCover } from './data/bangumi-repository';
+import { getBangumiSubject } from './data/bangumi';
+import { catalogTitle, parseCatalog } from './data/bangumi-catalog';
 import type { BookFormat, LibrarySeries, StoredChapter, StoredSource } from './domain/models';
 export type { BookFormat, LibrarySeries, StoredBook, StoredChapter, StoredSource } from './domain/models';
 
@@ -37,7 +39,8 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
     (SELECT chapter_title FROM chapters current_chapter WHERE current_chapter.id = s.current_chapter_id) AS current_chapter_title,
     (SELECT chapter_number FROM chapters current_chapter WHERE current_chapter.id = s.current_chapter_id) AS current_chapter_number,
     b.series_id AS match_id, b.subject_id, b.manual AS match_manual, b.original_title,
-    b.title AS match_title, b.author AS match_author, b.cover_uri AS match_cover, b.summary AS match_summary
+    b.title AS match_title, b.author AS match_author, b.cover_uri AS match_cover, b.summary AS match_summary,
+    CASE WHEN s.current_chapter_id IS NOT NULL THEN b.catalog_json END AS reading_catalog
     FROM series s LEFT JOIN chapters c ON c.series_id = s.id
     LEFT JOIN bangumi_matches b ON b.series_id = s.id GROUP BY s.id ORDER BY s.updated_at DESC`);
   if (!options.fast) {
@@ -64,10 +67,14 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
     } : undefined;
     return {
       id: row.id, title: bangumi?.title ?? row.title, author: bangumi?.author ?? row.author,
-      coverUri: bangumi?.coverUri ?? row.cover_uri, bangumi, bangumiPaused: !!row.match_id && !bangumi,
+      coverUri: row.cover_source === 'manual' ? row.cover_uri : bangumi?.coverUri ?? row.cover_uri,
+      coverSource: row.cover_source, bangumi, bangumiPaused: !!row.match_id && !bangumi,
       localTitle: row.title, localAuthor: row.author, localCoverUri: row.cover_uri,
       sourceUri: row.source_uri, sourceId: row.source_id ?? undefined,
-      currentChapterTitle: row.current_chapter_title, currentChapterNumber: row.current_chapter_number,
+      currentChapterTitle: row.reading_catalog && row.current_chapter_title
+        ? catalogTitle(row.current_chapter_title, parseCatalog(row.reading_catalog)) ?? row.current_chapter_title
+        : row.current_chapter_title,
+      currentChapterNumber: row.current_chapter_number,
       chapterSearchText: String(row.chapter_search ?? ''), progress: row.progress,
       currentChapterId: row.current_chapter_id, chapterCount: row.chapter_count, updatedAt: row.updated_at,
       tags: tagMap.get(Number(row.id)) ?? [], authorSource: row.author_source === 'manual' ? 'manual' : 'metadata',
@@ -99,7 +106,13 @@ async function scanSeriesMetadata(uri: string, filename: string, format: BookFor
 export async function listChapters(seriesId: number): Promise<StoredChapter[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<any>('SELECT * FROM chapters WHERE series_id = ? ORDER BY chapter_number, original_name', seriesId);
-  return rows.map(chapterFromRow);
+  const match = await db.getFirstAsync<{ catalog_json: string }>('SELECT catalog_json FROM bangumi_matches WHERE series_id = ?', seriesId);
+  const catalog = parseCatalog(match?.catalog_json);
+  return rows.map(row => {
+    const chapter = chapterFromRow(row);
+    if (catalog.length) chapter.chapterTitle = catalogTitle(chapter.originalName, catalog) ?? chapter.chapterTitle;
+    return chapter;
+  });
 }
 
 export async function getChapter(seriesId: number, chapterId: number): Promise<StoredChapter | undefined> {
@@ -143,17 +156,34 @@ export async function recordChapterContentInfo(chapterId: number, pageCount: num
 export async function setSeriesCover(seriesId: number, coverUri: string, manual = true) {
   const db = await getDatabase();
   const persistentUri = await persistCoverUri(seriesId, coverUri);
-  let previous: string | undefined;
-  await runTransaction(db, async () => {
-    if (manual) {
-      const match = await db.getFirstAsync<{ cover_uri: string }>('SELECT cover_uri FROM bangumi_matches WHERE series_id = ?', seriesId);
-      previous = match?.cover_uri;
-      await db.runAsync('UPDATE bangumi_matches SET cover_uri = NULL WHERE series_id = ?', seriesId);
-    }
-    await db.runAsync('UPDATE series SET cover_uri = ?, updated_at = ? WHERE id = ?', persistentUri, Date.now(), seriesId);
-  });
-  await removeBangumiCover(previous);
+  await db.runAsync(`UPDATE series SET cover_uri = ?, cover_source = ?
+    WHERE id = ? AND (? = 1 OR (cover_source = 'local' AND cover_uri IS NULL))`,
+    persistentUri, manual ? 'manual' : 'local', seriesId, manual ? 1 : 0);
   return persistentUri;
+}
+
+export async function clearSeriesCover(series: LibrarySeries) {
+  const db = await getDatabase();
+  let restored: string | undefined;
+  if (series.bangumi && !series.bangumi.coverUri) {
+    const subject = await getBangumiSubject(series.bangumi.id, new AbortController().signal);
+    if (subject.coverUri) restored = await downloadBangumiCover(series.id, subject.coverUri);
+  }
+  try {
+    await runTransaction(db, async () => {
+      const result = await db.runAsync(`UPDATE series SET cover_uri = NULL, cover_source = 'cleared'
+        WHERE id = ? AND cover_uri IS ? AND (SELECT subject_id FROM bangumi_matches WHERE series_id = ?) IS ?`,
+        series.id, series.localCoverUri ?? null, series.id, series.bangumi?.id ?? null);
+      if (result.changes !== 1) throw new Error('作品已更新，请重新打开后再试');
+      if (restored) {
+        const saved = await db.runAsync('UPDATE bangumi_matches SET cover_uri = ? WHERE series_id = ? AND cover_uri IS NULL', restored, series.id);
+        if (saved.changes !== 1) throw new Error('封面已更新，请重新打开后再试');
+      }
+    });
+  } catch (error) {
+    await removeBangumiCover(restored);
+    throw error;
+  }
 }
 
 async function persistCoverUri(seriesId: number, coverUri: string) {
@@ -170,6 +200,7 @@ async function persistCoverUri(seriesId: number, coverUri: string) {
 }
 
 async function restoreSeriesCover(row: any, db: SQLite.SQLiteDatabase) {
+  if (row.cover_source === 'cleared' || row.cover_source === 'manual') return;
   if (row.cover_uri && FileSystem.documentDirectory && String(row.cover_uri).startsWith(FileSystem.documentDirectory)) return;
   const first = await db.getFirstAsync<any>('SELECT local_uri, format FROM chapters WHERE series_id = ? ORDER BY chapter_number, original_name LIMIT 1', row.id);
   if (!first) return;
@@ -184,7 +215,7 @@ async function restoreSeriesCover(row: any, db: SQLite.SQLiteDatabase) {
     if (!firstPage) return;
     const coverUri = await persistCoverUri(row.id, firstPage);
     row.cover_uri = coverUri;
-    await db.runAsync('UPDATE series SET cover_uri = ?, updated_at = ? WHERE id = ?', coverUri, Date.now(), row.id);
+    await db.runAsync("UPDATE series SET cover_uri = ? WHERE id = ? AND cover_source = 'local'", coverUri, row.id);
   } catch { /* A source may be temporarily unavailable; keep the library usable. */ }
 }
 
@@ -212,7 +243,7 @@ async function syncIosFolderSelection(selection: FolderSelection, sourceName?: s
   for (const [seriesName, files] of grouped) {
     const sourceUri = `${selection.directoryUri}#series=${encodeURIComponent(seriesName)}`;
     seenSeriesUris.add(sourceUri);
-    const existing = await db.getFirstAsync<any>('SELECT id, cover_uri FROM series WHERE source_uri = ?', sourceUri);
+    const existing = await db.getFirstAsync<any>('SELECT id, cover_uri, cover_source FROM series WHERE source_uri = ?', sourceUri);
     const seriesId = existing ? Number(existing.id) : Number((await db.runAsync('INSERT INTO series(title, source_uri, created_at, updated_at) VALUES(?, ?, ?, ?)', cleanSeriesTitle(seriesName), sourceUri, now, now)).lastInsertRowId);
     if (existing) await db.runAsync('UPDATE series SET title = ?, updated_at = ? WHERE id = ?', cleanSeriesTitle(seriesName), now, seriesId);
     let chapterNumber = 1;
@@ -221,7 +252,7 @@ async function syncIosFolderSelection(selection: FolderSelection, sourceName?: s
       seenChapterUris.add(file.uri);
       await importChapter(file.uri, file.name, format, seriesId, chapterNumber++);
     }
-    if (!existing?.cover_uri) {
+    if (!existing?.cover_uri && existing?.cover_source !== 'cleared') {
       const first = await db.getFirstAsync<any>('SELECT local_uri, format FROM chapters WHERE series_id = ? ORDER BY chapter_number LIMIT 1', seriesId);
       if (first?.format) { const cover = await firstPageUri(first.local_uri, first.format as BookFormat, seriesId); if (cover) await setSeriesCover(seriesId, cover, false); }
     }
@@ -257,7 +288,7 @@ export async function configureLibraryRoot(): Promise<LibrarySeries[]> {
     const child = native.uri; const folderName = native.name; seenSeriesUris.add(child);
     const candidates = native.chapters;
     if (!candidates.length) continue;
-    const existing = await db.getFirstAsync<any>('SELECT id, cover_uri FROM series WHERE source_uri = ?', child);
+    const existing = await db.getFirstAsync<any>('SELECT id, cover_uri, cover_source FROM series WHERE source_uri = ?', child);
     let seriesId: number;
     if (existing) { seriesId = existing.id; await db.runAsync('UPDATE series SET title = ?, updated_at = ? WHERE id = ?', cleanSeriesTitle(folderName), now, seriesId); }
     else { const created = await db.runAsync('INSERT INTO series(title, source_uri, created_at, updated_at) VALUES(?, ?, ?, ?)', cleanSeriesTitle(folderName), child, now, now); seriesId = Number(created.lastInsertRowId); }
@@ -266,8 +297,8 @@ export async function configureLibraryRoot(): Promise<LibrarySeries[]> {
       const format = formatFromName(candidate.name)!; seenChapterUris.add(candidate.uri);
       let chapter: StoredChapter;
       try { chapter = await importChapter(candidate.uri, candidate.name, format, seriesId, chapterNumber++); } catch { continue; }
-      if (!existing?.cover_uri && chapterNumber === 2) {
-        const firstPage = await firstPageUri(chapter.localUri, format, seriesId); if (firstPage) await setSeriesCover(seriesId, firstPage);
+      if (!existing?.cover_uri && existing?.cover_source !== 'cleared' && chapterNumber === 2) {
+        const firstPage = await firstPageUri(chapter.localUri, format, seriesId); if (firstPage) await setSeriesCover(seriesId, firstPage, false);
       }
     }
     seriesCount++;
@@ -317,7 +348,7 @@ export async function refreshAllLibraries(
       for (const native of nativeSeries) {
         seenSeriesUris.add(native.uri);
         if (!native.chapters.length) continue;
-        const existing = await db.getFirstAsync<any>('SELECT id, cover_uri FROM series WHERE source_uri = ?', native.uri);
+        const existing = await db.getFirstAsync<any>('SELECT id, cover_uri, cover_source FROM series WHERE source_uri = ?', native.uri);
         let seriesId: number;
         if (existing) { seriesId = existing.id; await db.runAsync('UPDATE series SET title = ?, updated_at = ? WHERE id = ?', cleanSeriesTitle(native.name), now, seriesId); }
         else { const created = await db.runAsync('INSERT INTO series(title, source_uri, created_at, updated_at) VALUES(?, ?, ?, ?)', cleanSeriesTitle(native.name), now, now); seriesId = Number(created.lastInsertRowId); }
@@ -328,7 +359,7 @@ export async function refreshAllLibraries(
           seenChapterUris.add(candidate.uri);
           let chapter: StoredChapter;
           try { chapter = await importChapter(candidate.uri, candidate.name, format, seriesId, chapterNumber++); } catch { continue; }
-          if (!existing?.cover_uri && chapterNumber === 2) {
+          if (!existing?.cover_uri && existing?.cover_source !== 'cleared' && chapterNumber === 2) {
             const firstPage = await firstPageUri(chapter.localUri, format, seriesId); if (firstPage) await setSeriesCover(seriesId, firstPage, false);
           }
         }
@@ -432,14 +463,14 @@ async function hydrateSmbMetadata(source: StoredSource, onMetadata?: () => void)
   const generation = ++indexGeneration;
   const db = await getDatabase();
   const rows = await db.getAllAsync<any>(`SELECT c.id, c.series_id, c.remote_path, c.content_fingerprint,
-      c.chapter_number, c.page_count, c.format, s.cover_uri, s.author, s.author_source
+      c.chapter_number, c.page_count, c.format, s.cover_uri, s.cover_source, s.author, s.author_source
     FROM chapters c JOIN series s ON s.id = c.series_id
     WHERE c.source_id = ? ORDER BY c.chapter_number, c.series_id`, source.id);
   try {
     for (const row of rows) {
       if (generation !== indexGeneration) return;
       const first = row.chapter_number === 1;
-      const withCover = first && (!row.cover_uri || row.cover_uri.includes('/covers/smb-'));
+      const withCover = first && row.cover_source === 'local' && (!row.cover_uri || row.cover_uri.includes('/covers/smb-'));
       if (!supportsSmbReading(row.format) || (row.page_count && (!first || row.cover_uri))) continue;
       await waitForSmbIdle();
       if (generation !== indexGeneration) return;
@@ -458,7 +489,7 @@ async function hydrateSmbMetadata(source: StoredSource, onMetadata?: () => void)
           await syncAuthorTag(row.series_id, data.author, false);
         }
         if (withCover && data.coverUri && data.coverUri !== row.cover_uri) {
-          await db.runAsync('UPDATE series SET cover_uri = ? WHERE id = ? AND cover_uri IS ?', data.coverUri, row.series_id, row.cover_uri);
+          await db.runAsync("UPDATE series SET cover_uri = ? WHERE id = ? AND cover_uri IS ? AND cover_source = 'local'", data.coverUri, row.series_id, row.cover_uri);
         }
         if (first && (data.coverUri !== row.cover_uri || data.author !== row.author)) onMetadata?.();
       } catch (error) {

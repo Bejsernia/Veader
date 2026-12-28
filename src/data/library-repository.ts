@@ -1,5 +1,6 @@
 import {
   chooseSeriesCover,
+  clearSeriesCover,
   configureLibraryRoot,
   acquireChapterLocal,
   initializeLibrary,
@@ -44,6 +45,7 @@ export const libraryRepository: LibraryRepository = {
   recordContentInfo: recordChapterContentInfo,
   setSeriesCover,
   chooseSeriesCover,
+  clearSeriesCover,
   async refreshSource(sourceId): Promise<RefreshResult> {
     const before = await listSources();
     const source = before.find(item => item.id === sourceId);

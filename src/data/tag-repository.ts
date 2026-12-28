@@ -36,7 +36,10 @@ export async function listSeriesTagsForIds(seriesIds: number[]) {
   if (!seriesIds.length) return result;
   const placeholders = seriesIds.map(() => '?').join(',');
   const db = await getLibraryDatabase();
-  const rows = await db.getAllAsync<any>(`SELECT st.series_id, t.id, t.name, t.kind, st.source FROM series_tags st JOIN tags t ON t.id = st.tag_id WHERE st.series_id IN (${placeholders}) ORDER BY t.kind DESC, t.name COLLATE NOCASE`, ...seriesIds);
+  const rows = await db.getAllAsync<any>(`SELECT st.series_id, t.id, t.name, t.kind, st.source
+    FROM series_tags st JOIN tags t ON t.id = st.tag_id LEFT JOIN bangumi_matches b ON b.series_id = st.series_id
+    WHERE st.series_id IN (${placeholders}) AND NOT (st.source = 'metadata' AND t.kind = 'author' AND b.author IS NOT NULL)
+    ORDER BY t.kind DESC, t.name COLLATE NOCASE`, ...seriesIds);
   for (const row of rows) {
     const list = result.get(Number(row.series_id)) ?? [];
     const existing = list.find(tag => tag.id === Number(row.id));
@@ -67,11 +70,13 @@ export async function syncAuthorTag(seriesId: number, author: string, touch = tr
 }
 
 // Called inside the match transaction. Local and manual relations remain intact.
-export async function replaceBangumiTags(db: SQLite.SQLiteDatabase, seriesId: number, names: string[]) {
+export async function replaceBangumiTags(db: SQLite.SQLiteDatabase, seriesId: number, names: string[], author?: string) {
   await db.runAsync("DELETE FROM series_tags WHERE series_id = ? AND source = 'bangumi'", seriesId);
-  for (const name of names) {
-    const tag = await ensureTag(db, name, 'general');
-    if (tag.kind === 'general') {
+  const authors = author ? author.split('、').filter(Boolean) : [];
+  for (const name of [...authors, ...names]) {
+    const kind = authors.includes(name) ? 'author' : 'general';
+    const tag = await ensureTag(db, name, kind);
+    if (tag.kind === kind) {
       await db.runAsync("INSERT OR IGNORE INTO series_tags(series_id, tag_id, source, created_at) VALUES(?, ?, 'bangumi', ?)", seriesId, tag.id, Date.now());
     }
   }
@@ -86,7 +91,10 @@ async function addSeriesTag(seriesId: number, name: string, kind: TagKind = 'gen
     if (kind === 'author') {
       const series = await db.getFirstAsync<any>('SELECT author, author_source FROM series WHERE id = ?', seriesId);
       const override = await db.getFirstAsync('SELECT 1 FROM bangumi_matches WHERE series_id = ? AND author IS NOT NULL', seriesId);
-      if (override) await db.runAsync('UPDATE bangumi_matches SET author = NULL WHERE series_id = ?', seriesId);
+      if (override) {
+        await db.runAsync('UPDATE bangumi_matches SET author = NULL WHERE series_id = ?', seriesId);
+        await db.runAsync("DELETE FROM series_tags WHERE series_id = ? AND source = 'bangumi' AND tag_id IN (SELECT id FROM tags WHERE kind = 'author')", seriesId);
+      }
       if (override || isUnknownAuthor(series?.author)) await db.runAsync("UPDATE series SET author = ?, author_source = 'manual', updated_at = ? WHERE id = ?", tag.name, Date.now(), seriesId);
     }
     result = mapTag(tag, ['manual']);

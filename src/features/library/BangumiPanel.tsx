@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
 import type { LibrarySeries } from '../../domain/models';
-import { getBangumiSubject, searchBangumi, searchTitle, subjectId, type BangumiSubject } from '../../data/bangumi';
+import { getBangumiCatalog, getBangumiSubject, searchBangumi, searchTitle, subjectId, type BangumiSubject } from '../../data/bangumi';
 import { applyBangumi, defaultFields, type MatchFields } from '../../data/bangumi-repository';
 import { BookCover } from '../../ui/components/book-cover';
 import { Button } from '../../ui/components/button';
@@ -26,6 +26,7 @@ function Candidate({ subject, onPress }: { subject: BangumiSubject; onPress?: ()
         {subject.originalTitle !== subject.title && <Text style={secondary}>{subject.originalTitle}</Text>}
         <Text style={secondary}>{subject.author || '作者待核对'}</Text>
         <Text style={secondary}>{subject.version} · #{subject.id}</Text>
+        {!!subject.details && <Text style={secondary}>{subject.details}</Text>}
       </View>
     </View>
   );
@@ -44,11 +45,14 @@ type Props = {
 
 export function BangumiPanel({ series, onClose, onChanged }: Props) {
   const { tokens } = useTheme();
-  const [query, setQuery] = useState(() => searchTitle(series.localTitle ?? series.title));
+  const [query, setQuery] = useState(() => searchTitle(series.title));
+  const [author, setAuthor] = useState(series.author ?? '');
   const [results, setResults] = useState<BangumiSubject[]>();
   const [selected, setSelected] = useState<BangumiSubject>();
   const [fields, setFields] = useState<MatchFields>();
   const [expanded, setExpanded] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(false);
+  const [catalogError, setCatalogError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -64,6 +68,16 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     setSelected(subject);
     setFields(defaultFields(series, subject));
     setExpanded(false);
+    setShowCatalog(false);
+    setCatalogError(false);
+    const signal = request.current!.signal;
+    void getBangumiCatalog(subject.id, signal).then(({ entries, incomplete }) => {
+      if (signal.aborted) return;
+      setSelected({ ...subject, catalog: entries });
+      setCatalogError(incomplete);
+    }).catch(() => {
+      if (!signal.aborted) setCatalogError(true);
+    });
   };
   const lookup = async (id?: number) => {
     request.current?.abort();
@@ -76,7 +90,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
         const item = await getBangumiSubject(id, controller.signal);
         if (!controller.signal.aborted) preview(item);
       } else {
-        const items = await searchBangumi(query, controller.signal);
+        const items = await searchBangumi(query, controller.signal, author);
         if (controller.signal.aborted) return;
         setResults(items);
         if (subjectId(query) && items[0]) preview(items[0]);
@@ -116,7 +130,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
   const rows = selected ? [
     ['title', '书名', series.title, selected.title],
     ['author', '作者', series.author, selected.author],
-    ['cover', '封面', series.coverUri ? '已有封面' : '', selected.coverUri ? '候选封面' : ''],
+    ['cover', '封面', series.coverSource === 'manual' ? '手动封面 · 保留' : series.coverUri ? '已有封面' : '', selected.coverUri ? '候选封面' : ''],
     ['summary', '简介', series.bangumi?.summary, selected.summary],
     ['tags', '标签', tagNames, selected.tags.join('、')],
   ] as const : [];
@@ -130,8 +144,26 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
         {selected && fields ? (
           <>
             <Candidate subject={selected} />
-            {!!selected.summary && <Text style={labelStyle} numberOfLines={expanded ? undefined : 3}>{selected.summary}</Text>}
+            {!!selected.summary && <Text style={labelStyle}>{selected.summary}</Text>}
             {!!selected.tags.length && <Text style={[labelStyle, { marginTop: 8 }]}>{selected.tags.join(' · ')}</Text>}
+            {selected.catalog?.length ? (
+              <SettingsRow title="卷册与章节" value={selected.catalog.length + ' 项'}
+                onPress={() => setShowCatalog(!showCatalog)} />
+            ) : (
+              <Text style={[labelStyle, { marginTop: 12 }]}>
+                {catalogError ? '目录获取失败，可返回重试' : selected.catalog ? 'Bangumi 暂无卷册或章节列表' : '正在加载卷册与章节…'}
+              </Text>
+            )}
+            {catalogError && !!selected.catalog?.length && <Text style={labelStyle}>部分目录未能加载</Text>}
+            {showCatalog && selected.catalog?.map((entry, index) => (
+              <View key={index} style={{ flexDirection: 'row', gap: 12, paddingVertical: 8 }}>
+                <Text style={labelStyle}>{entry.kind === 'volume' ? '卷' : '话'} {entry.number ?? ''}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[tokens.typography.supporting, { color: tokens.colors.text }]}>{entry.title}</Text>
+                  {!!entry.originalTitle && <Text style={labelStyle}>{entry.originalTitle}</Text>}
+                </View>
+              </View>
+            ))}
             <Button label={expanded ? '收起字段' : '选择应用字段'} variant="ghost" disabled={saving} onPress={() => setExpanded(!expanded)} />
             {expanded && rows.map(([key, title, local, remote]) => (
               <SettingsRow key={key} title={title}
@@ -142,6 +174,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
             ))}
             <Text style={[labelStyle, { marginVertical: 12 }]}>
               {rows.filter(([key]) => fields[key]).map(([, name]) => name).join('、') || '仅保存作品关联'}
+              {series.coverSource === 'manual' && '\n保留手动封面，清除后显示 Bangumi 封面。'}
               {series.bangumi && '\n重新匹配将替换上次的 Bangumi 资料，未选字段恢复本地值。'}
             </Text>
           </>
@@ -149,6 +182,9 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
           <>
             <TextField label="书名、作者、Bangumi 链接或 ID" value={query} editable={!busy}
               onChangeText={value => { setQuery(value); setResults(undefined); setError(''); }}
+              returnKeyType="search" onSubmitEditing={() => void lookup()} />
+            <TextField label="作者（可选）" value={author} editable={!busy}
+              onChangeText={value => { setAuthor(value); setResults(undefined); setError(''); }}
               returnKeyType="search" onSubmitEditing={() => void lookup()} />
             <Button label="搜索 Bangumi" loading={busy} disabled={!query.trim() || saving} onPress={() => void lookup()} />
             {series.bangumiPaused && !results && <Notice message="已暂停本书的自动匹配，可手动选择新条目" />}
@@ -166,8 +202,8 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
       </ScrollView>
       {selected && (
         <View style={{ gap: 6, paddingTop: 10 }}>
-          <Button label="一键应用" loading={saving} onPress={() => void save(selected)} />
-          <Button label="返回搜索" disabled={saving} variant="ghost" onPress={() => { setSelected(undefined); setError(''); }} />
+          <Button label="一键应用" disabled={!selected.catalog && !catalogError} loading={saving} onPress={() => void save(selected)} />
+          <Button label="返回搜索" disabled={saving} variant="ghost" onPress={() => { request.current?.abort(); setSelected(undefined); setError(''); }} />
         </View>
       )}
     </FloatingPanel>

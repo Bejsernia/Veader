@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system';
 import { Platform } from 'react-native';
-import { acquireChapterLocal, listSeries, refreshAllLibraries } from './library';
+import { acquireChapterLocal, clearSeriesCover, listChapters, listSeries, refreshAllLibraries } from './library';
 import { isCacheLeased } from './data/cache-leases';
 import { trimSourceCacheToLimit } from './cache';
 import type { StoredChapter } from './domain/models';
@@ -12,7 +12,8 @@ const mockFirst = jest.fn(async (): Promise<Record<string, unknown>> => ({ type:
 const mockRun = jest.fn(async () => undefined);
 jest.mock('./data/database', () => ({
   initializeDatabase: async () => undefined,
-  getLibraryDatabase: async () => ({ getAllAsync: mockRows, getFirstAsync: mockFirst, runAsync: mockRun }),
+  getLibraryDatabase: async () => ({ getAllAsync: mockRows, getFirstAsync: mockFirst, runAsync: mockRun,
+    withTransactionAsync: async (task: () => Promise<void>) => task() }),
 }));
 jest.mock('./protocols', () => ({
   createRemoteSourceAdapter: () => ({ connect: async () => {}, list: mockList, disconnect: async () => {} }),
@@ -80,6 +81,31 @@ it('reads an offline Bangumi match without replacing the original metadata or to
   });
   expect(paused?.bangumiPaused).toBe(true);
   expect(paused?.bangumi).toBeUndefined();
+});
+
+it('protects uploads, restores the cached Bangumi cover after clearing and preserves the default placeholder', async () => {
+  const row = { id: 1, title: '鱼', author: '作者', author_source: 'manual', cover_uri: 'file:///manual.jpg', cover_source: 'manual',
+    subject_id: 6540, match_cover: 'file:///bangumi.jpg' };
+  mockRows.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+  const [book] = await listSeries({ fast: true });
+  expect(book?.coverUri).toBe(row.cover_uri);
+  mockRun.mockResolvedValueOnce({ changes: 1 } as never);
+  await clearSeriesCover(book!);
+  expect(mockRun).toHaveBeenCalledWith(expect.stringContaining("cover_source = 'cleared'"), 1, row.cover_uri, 1, 6540);
+  mockRows.mockResolvedValueOnce([
+    { ...row, cover_source: 'cleared', cover_uri: null },
+    { id: 2, title: '无匹配', cover_source: 'cleared', cover_uri: null, author_source: 'manual' },
+  ]).mockResolvedValueOnce([]);
+  const [matched, unmatched] = await listSeries({ refreshMetadata: true });
+  expect(matched?.coverUri).toBe(row.match_cover);
+  expect(unmatched?.coverUri).toBeNull();
+});
+
+it('uses persisted volume names offline but leaves original names and chapter identifiers intact', async () => {
+  mockRows.mockResolvedValueOnce([{ id: 22, series_id: 7, original_name: '卷02.epub', chapter_title: '卷02', chapter_number: 1 }]);
+  mockFirst.mockResolvedValueOnce({ catalog_json: JSON.stringify([{ kind: 'volume', number: 2, title: '合流' }]) });
+  const [chapter] = await listChapters(7);
+  expect(chapter).toMatchObject({ id: 22, originalName: '卷02.epub', chapterTitle: '合流', chapterNumber: 1 });
 });
 
 it('preserves the manual author and its tag during explicit local metadata refresh', async () => {

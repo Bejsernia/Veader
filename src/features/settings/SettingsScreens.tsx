@@ -179,7 +179,7 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
       )}
       {showAutoMatch && (
         <SettingsGroup>
-          <SettingsRow title="Bangumi 自动匹配" description="联网查询作品名，仅补齐空缺。手动匹配在作品设置中。"
+          <SettingsRow title="Bangumi 自动匹配" description="联网查询作品名，匹配后应用作者、标签和封面，保留手动封面。"
             control={<Toggle accessibilityLabel="Bangumi 自动匹配" value={!!autoMatch}
               disabled={autoMatch === undefined || savingMatch} onValueChange={changeAutoMatch} />}
           />

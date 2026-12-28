@@ -61,6 +61,7 @@ export type FeatureComponents = {
     openChapter: (chapter: StoredChapter) => void | Promise<void>;
     continueReading: () => void | Promise<void>;
     uploadCover: () => void | Promise<void>;
+    clearCover: () => Promise<void>;
     onSeriesChanged?: () => void | Promise<void>;
   }>;
   DocumentReader: React.ComponentType<ReaderFeatureProps>;
@@ -281,7 +282,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       sourceRelease.current = acquired.release;
       const localChapter = acquired.chapter;
       setReaderInitialPosition(position);
-      setSelectedStored({ ...localChapter, author: owner?.author || localChapter.author || '' });
+      setSelectedStored({ ...localChapter, title: chapter.chapterTitle || localChapter.title, author: owner?.author || localChapter.author || '' });
       setScreen('document');
     } catch (reason) {
       if (generation !== openingGeneration.current) return;
@@ -378,16 +379,14 @@ export function AppShell({ features }: { features: FeatureComponents }) {
         openChapter={openChapter}
         continueReading={() => continueSeries(selectedSeries)}
         onSeriesChanged={refreshSelectedSeries}
+        clearCover={async () => {
+          await libraryRepository.clearSeriesCover(selectedSeries);
+          await refreshSelectedSeries();
+        }}
         uploadCover={() =>
           libraryRepository
             .chooseSeriesCover(selectedSeries.id)
-            .then(async () => {
-              await refreshBooks();
-              const updated = (await libraryRepository.listSeries()).find(
-                (item) => item.id === selectedSeries.id,
-              );
-              if (updated) setSelectedSeries(updated);
-            })
+            .then(uri => uri ? refreshSelectedSeries() : undefined)
             .catch(console.warn)
         }
       />,

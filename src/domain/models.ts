@@ -66,6 +66,7 @@ export type LibrarySeries = {
   localTitle?: string;
   localAuthor?: string;
   localCoverUri?: string | null;
+  coverSource?: 'manual' | 'local' | 'cleared';
 };
 
 export type StoredChapter = StoredBook & {

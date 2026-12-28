@@ -44,13 +44,13 @@ beforeEach(() => {
   mockDelete.mockResolvedValue(undefined);
 });
 
-it('only fills missing values and does not rewrite local series, progress or manual tags', async () => {
+it('uses Bangumi fields but does not rewrite local series, progress or manual tags', async () => {
   const fields = defaultFields(series, subject);
-  expect(fields).toEqual({ title: false, author: false, cover: false, summary: true, tags: false });
+  expect(fields).toEqual({ title: false, author: true, cover: true, summary: true, tags: true });
   await applyBangumi(series, subject, fields);
-  expect(mockRun.mock.calls[0].slice(1)).toEqual([7, 3510, 1, 'ONE PIECE', null, null, null, '简介']);
+  expect(mockRun.mock.calls[0].slice(1)).toEqual([7, 3510, 1, 'ONE PIECE', null, '尾田栄一郎', expect.stringContaining('bangumi-covers/'), '简介', null]);
   expect(mockRun.mock.calls[1][0]).toContain("source = 'bangumi'");
-  expect(mockDownload).not.toHaveBeenCalled();
+  expect(mockRun.mock.calls.some(args => args[0].includes('DELETE') && args[0].includes('manual'))).toBe(false);
 });
 
 it('keeps the old match on a failed cover download and removes the incomplete copy', async () => {

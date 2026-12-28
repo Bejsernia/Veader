@@ -229,6 +229,7 @@ function SeriesDetail({
   openChapter,
   continueReading,
   uploadCover,
+  clearCover,
   onSeriesChanged,
 }: {
   series: LibrarySeries;
@@ -237,6 +238,7 @@ function SeriesDetail({
   openChapter: (chapter: StoredChapter) => void;
   continueReading: () => void;
   uploadCover: () => void;
+  clearCover: () => Promise<void>;
   onSeriesChanged?: () => void | Promise<void>;
 }) {
   const { styles, layoutStyles } = useScreenStyles();
@@ -248,6 +250,15 @@ function SeriesDetail({
   const openMatch = () => {
     setSeriesActions(false);
     setMatching(true);
+  };
+  const confirmClearCover = () => {
+    Alert.alert('清除当前封面？', series.bangumi ? '将移除本地封面，改用已匹配的 Bangumi 封面。' : '将恢复默认封面。', [
+      { text: '取消', style: 'cancel' },
+      { text: '清除封面', style: 'destructive', onPress: () => {
+        setSeriesActions(false);
+        void clearCover().catch(error => Alert.alert('清除失败', error instanceof Error ? error.message : '请稍后重试'));
+      } },
+    ]);
   };
   const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
   const [tagName, setTagName] = useState('');
@@ -327,8 +338,13 @@ function SeriesDetail({
           </View>
         </View>
         {compact && readButton}
-        {!series.bangumi && !series.bangumiPaused && (
-          <Button label="手动匹配" variant="ghost" onPress={openMatch} />
+        {!series.bangumi && (
+          <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
+            {series.bangumiPaused ? '已暂停自动匹配' : '无法自动匹配书籍数据'}{'  '}
+            <Text accessibilityRole="button" onPress={openMatch} style={{ color: tokens.colors.onSelectedContainer }}>
+              搜索匹配
+            </Text>
+          </Text>
         )}
         {!!series.bangumi?.summary && (
           <PressableScale accessibilityRole="button" accessibilityLabel={showSummary ? '收起简介' : '展开简介'}
@@ -453,6 +469,11 @@ function SeriesDetail({
                 setSeriesActions(false);
                 uploadCover();
               }}
+            />
+            <SettingsRow
+              title="清除当前封面"
+              value={series.bangumi ? '恢复 Bangumi 封面' : '恢复默认封面'}
+              onPress={confirmClearCover}
             />
             <SettingsRow
               title="添加作者"
