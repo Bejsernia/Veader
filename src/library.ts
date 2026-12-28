@@ -14,7 +14,7 @@ import { downloadRemoteFile } from './data/remote-download';
 import { buildRemoteCatalog } from './data/remote-catalog';
 import { saveProgressTransaction } from './data/progress-transaction';
 import { listSeriesTagsForIds, syncAuthorTag } from './data/tag-repository';
-import { catalogTitle, parseCatalog } from './data/bangumi-catalog';
+import { catalogTitle, parseCatalog, type CatalogEntry } from './data/bangumi-catalog';
 import type { BookFormat, LibrarySeries, StoredChapter, StoredSource } from './domain/models';
 export type { BookFormat, LibrarySeries, StoredBook, StoredChapter, StoredSource } from './domain/models';
 
@@ -35,6 +35,7 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
   const db = await getDatabase();
   const rows = await db.getAllAsync<any>(`SELECT s.*, COUNT(c.id) AS chapter_count, GROUP_CONCAT(c.chapter_title, ' ') AS chapter_search,
     (SELECT chapter_title FROM chapters current_chapter WHERE current_chapter.id = s.current_chapter_id) AS current_chapter_title,
+    (SELECT original_name FROM chapters current_chapter WHERE current_chapter.id = s.current_chapter_id) AS current_original_name,
     (SELECT chapter_number FROM chapters current_chapter WHERE current_chapter.id = s.current_chapter_id) AS current_chapter_number,
     b.series_id AS match_id, b.subject_id, b.manual AS match_manual, b.original_title,
     b.title AS match_title, b.author AS match_author, b.cover_uri AS match_cover, b.summary AS match_summary,
@@ -70,7 +71,7 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
       localTitle: row.title, localAuthor: row.author, localCoverUri: row.cover_uri,
       sourceUri: row.source_uri, sourceId: row.source_id ?? undefined,
       currentChapterTitle: row.reading_catalog && row.current_chapter_title
-        ? catalogTitle(row.current_chapter_title, parseCatalog(row.reading_catalog)) ?? row.current_chapter_title
+        ? catalogTitle(row.current_original_name || row.current_chapter_title, parseCatalog(row.reading_catalog)) ?? row.current_chapter_title
         : row.current_chapter_title,
       currentChapterNumber: row.current_chapter_number,
       chapterSearchText: String(row.chapter_search ?? ''), progress: row.progress,
@@ -106,22 +107,20 @@ export async function listChapters(seriesId: number): Promise<StoredChapter[]> {
   const rows = await db.getAllAsync<any>('SELECT * FROM chapters WHERE series_id = ? ORDER BY chapter_number, original_name', seriesId);
   const match = await db.getFirstAsync<{ catalog_json: string }>('SELECT catalog_json FROM bangumi_matches WHERE series_id = ?', seriesId);
   const catalog = parseCatalog(match?.catalog_json);
-  return rows.map(row => {
-    const chapter = chapterFromRow(row);
-    if (catalog.length) chapter.chapterTitle = catalogTitle(chapter.originalName, catalog) ?? chapter.chapterTitle;
-    return chapter;
-  });
+  return rows.map(row => chapterFromRow(row, catalog));
 }
 
 export async function getChapter(seriesId: number, chapterId: number): Promise<StoredChapter | undefined> {
   const db = await getDatabase();
-  const row = await db.getFirstAsync('SELECT * FROM chapters WHERE id = ? AND series_id = ?', chapterId, seriesId);
-  return row ? chapterFromRow(row) : undefined;
+  const row = await db.getFirstAsync<any>(`SELECT c.*, b.catalog_json FROM chapters c
+    LEFT JOIN bangumi_matches b ON b.series_id = c.series_id WHERE c.id = ? AND c.series_id = ?`, chapterId, seriesId);
+  return row ? chapterFromRow(row, parseCatalog(row.catalog_json)) : undefined;
 }
 
-function chapterFromRow(row: any): StoredChapter {
-  return { id: row.id, seriesId: row.series_id, chapterNumber: row.chapter_number, chapterTitle: row.chapter_title,
-    title: row.chapter_title, author: '', format: row.format, localUri: row.local_uri, originalName: row.original_name, fileSize: row.file_size,
+function chapterFromRow(row: any, catalog: CatalogEntry[] = []): StoredChapter {
+  const title = catalog.length ? catalogTitle(row.original_name || row.chapter_title, catalog) ?? row.chapter_title : row.chapter_title;
+  return { id: row.id, seriesId: row.series_id, chapterNumber: row.chapter_number, chapterTitle: title,
+    title, author: '', format: row.format, localUri: row.local_uri, originalName: row.original_name, fileSize: row.file_size,
     coverUri: null, progress: row.progress, currentLocation: row.current_location, addedAt: row.added_at, updatedAt: row.updated_at,
     sourceId: row.remote_path ? Number(row.source_id ?? 0) || undefined : undefined, remotePath: row.remote_path ?? undefined,
     remoteLocator: row.remote_locator ?? undefined, remoteSize: row.remote_size ?? undefined, remoteModifiedAt: row.remote_modified_at ?? undefined,

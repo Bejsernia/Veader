@@ -1,5 +1,5 @@
 import * as FileSystem from 'expo-file-system';
-import { applyBangumi, defaultFields, matchShelf } from './bangumi-repository';
+import { applyBangumi, defaultFields, matchShelf, storeBangumiCatalog } from './bangumi-repository';
 import { getBangumiCatalog, identifyBangumi } from './bangumi';
 import { loadAutoBangumi } from '../preferences';
 import type { LibrarySeries } from '../domain/models';
@@ -45,8 +45,8 @@ beforeEach(() => {
 });
 
 it('uses Bangumi fields but does not rewrite local series, progress or manual tags', async () => {
-  const fields = defaultFields(series, subject);
-  expect(fields).toEqual({ title: false, author: true, cover: true, summary: true, tags: true });
+  const fields = defaultFields();
+  expect(fields).toEqual({ author: true, cover: true, summary: true, tags: true, catalog: true });
   await applyBangumi(series, subject, fields);
   expect(mockRun.mock.calls[0].slice(1)).toEqual([7, 3510, 1, 'ONE PIECE', null, '尾田栄一郎', expect.stringContaining('bangumi-covers/'), '简介', null]);
   expect(mockRun.mock.calls[1][0]).toContain("source = 'bangumi'");
@@ -55,13 +55,13 @@ it('uses Bangumi fields but does not rewrite local series, progress or manual ta
 
 it('keeps the old match on a failed cover download and removes the incomplete copy', async () => {
   mockDownload.mockResolvedValueOnce({ status: 500 });
-  await expect(applyBangumi(series, subject, { ...defaultFields(series, subject), cover: true })).rejects.toThrow('封面下载失败');
+  await expect(applyBangumi(series, subject, { ...defaultFields(), cover: true })).rejects.toThrow('封面下载失败');
   expect(mockRun).not.toHaveBeenCalled();
   expect(mockDelete).toHaveBeenCalledWith(mockDownload.mock.calls[0][1], { idempotent: true });
 });
 
 it('saves a requested cover separately and rolls back its file on stale data', async () => {
-  const fields = { ...defaultFields(series, subject), cover: true };
+  const fields = { ...defaultFields(), cover: true };
   await applyBangumi(series, subject, fields);
   expect(mockRun.mock.calls[0][7]).toContain('file:///docs/bangumi-covers/');
   expect(FileSystem.readAsStringAsync).toHaveBeenCalled();
@@ -76,7 +76,7 @@ it('persists an opt-out on unlink and prevents an in-flight auto match from over
   await applyBangumi(old, undefined);
   expect(mockRun.mock.calls[0].slice(1, 4)).toEqual([7, null, 1]);
   mockFirst.mockResolvedValueOnce({ ...current, matched: 7 });
-  await expect(applyBangumi(series, subject, defaultFields(series, subject), new AbortController().signal)).rejects.toThrow('已取消');
+  await expect(applyBangumi(series, subject, defaultFields(), new AbortController().signal)).rejects.toThrow('已取消');
   expect(mockRun).toHaveBeenCalledTimes(2);
 });
 
@@ -95,7 +95,7 @@ it('replaces only previous Bangumi fields and cover on a confirmed rematch', asy
   const coverUri = 'file:///docs/bangumi-covers/old.jpg';
   const old = { ...series, coverUri, localCoverUri: series.coverUri, bangumi: { id: 1, originalTitle: 'old', manual: true, coverUri } };
   mockFirst.mockResolvedValueOnce({ ...current, matched: 7, subject_id: 1, external_cover: coverUri });
-  const fields = defaultFields(old, subject);
+  const fields = defaultFields();
   expect(fields.cover).toBe(true);
   await applyBangumi(old, subject, fields);
   expect(mockRun.mock.calls[0][2]).toBe(3510);
@@ -117,4 +117,22 @@ it('applies all available automatic fields before any pending catalog and keeps 
   await applyBangumi(matched, undefined);
   expect(mockDelete).toHaveBeenCalledWith(saved[7], { idempotent: true });
   expect(mockDelete).not.toHaveBeenCalledWith(series.coverUri, expect.anything());
+});
+
+it('clears a previous catalog when disabled and prevents a late response from restoring it', async () => {
+  const old = { ...series, bangumi: { id: 3510, originalTitle: 'ONE PIECE', manual: true } };
+  const entries = [{ kind: 'volume' as const, title: '第一册', number: 1 }];
+  mockFirst.mockResolvedValueOnce({ ...current, matched: 7, subject_id: 3510, catalog_json: JSON.stringify(entries) });
+  await applyBangumi(old, { ...subject, catalog: entries }, { ...defaultFields(), catalog: false });
+  expect(mockRun.mock.calls[0][9]).toBe('[]');
+  mockRun.mockResolvedValueOnce({ changes: 0 });
+  expect(await storeBangumiCatalog(7, 3510, entries)).toBe(false);
+  expect(mockRun).toHaveBeenLastCalledWith(expect.stringContaining("catalog_json IS NOT '[]'"), JSON.stringify(entries), 7, 3510, JSON.stringify(entries));
+});
+
+it('does not carry old volume titles across different candidates', async () => {
+  const old = { ...series, bangumi: { id: 123, originalTitle: 'old', manual: true } };
+  mockFirst.mockResolvedValueOnce({ ...current, matched: 7, subject_id: 123, catalog_json: '[{"title":"旧卷名"}]' });
+  await applyBangumi(old, subject, defaultFields());
+  expect(mockRun.mock.calls[0][9]).toBeNull();
 });

@@ -59,6 +59,7 @@ const destinations = [
     color: '#EB9228',
     terms: '添加 本地 远程 目录 文件夹 FTP SMB',
   },
+  { screen: 'workMatching', title: '作品匹配', icon: 'search', color: '#6578D8', terms: 'bangumi 自动匹配 元数据 作品信息 刮削 搜索语言 中文 日文' },
   { screen: 'cache', title: '缓存', icon: 'layers', color: '#20A78F', terms: '存储 清理 空间 额度' },
   { screen: 'about', title: 'Veader', icon: 'information', color: '#8492A7', terms: '关于 版本 GitHub 作者' },
 ] as const;
@@ -66,26 +67,6 @@ const destinations = [
 export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
   const { mode, setMode, tokens } = useTheme();
   const [query, setQuery] = useState('');
-  const [autoMatch, setAutoMatch] = useState<boolean>();
-  const [savingMatch, setSavingMatch] = useState(false);
-  const [language, setLanguage] = useState<BangumiLanguage>('system');
-  useEffect(() => {
-    let active = true;
-    void loadAutoBangumi().then(value => { if (active) setAutoMatch(value); });
-    void loadBangumiLanguage().then(value => { if (active && value !== 'system') setLanguage(value); });
-    return () => { active = false; };
-  }, []);
-  const changeAutoMatch = async (enabled: boolean) => {
-    setSavingMatch(true);
-    try {
-      await saveAutoBangumi(enabled);
-      setAutoMatch(enabled);
-    } catch {
-      Alert.alert('设置保存失败', '请稍后重试');
-    } finally {
-      setSavingMatch(false);
-    }
-  };
   const { width, height } = useWindowDimensions();
   const [availableHeight, setAvailableHeight] = useState(height);
   const short = width > height && availableHeight < 300;
@@ -96,11 +77,10 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
     dark: 'moon-outline',
   } as const;
   const term = query.trim().toLowerCase();
-  const showAutoMatch = !term || 'bangumi 自动匹配 元数据 作品信息 刮削 搜索语言 中文 日文'.includes(term);
   const matches = destinations.filter((item) => (item.title + ' ' + item.terms).toLowerCase().includes(term));
   const groups = term
     ? [matches]
-    : [destinations.slice(0, 2), destinations.slice(2, 4), destinations.slice(4)];
+    : [destinations.slice(0, 2), destinations.slice(2, 5), destinations.slice(5)];
   return (
     <Screen
       safeArea={false}
@@ -184,22 +164,7 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
           </SettingsGroup>
         ) : null,
       )}
-      {showAutoMatch && (
-        <SettingsGroup>
-          <SettingsRow title="Bangumi 自动匹配" description="联网查询作品名，应用封面、作者、题材标签和简介，保留手动封面。"
-            control={<Toggle accent accessibilityLabel="Bangumi 自动匹配" value={!!autoMatch}
-              disabled={autoMatch === undefined || savingMatch} onValueChange={changeAutoMatch} />}
-          />
-          <ChoiceField label="Bangumi 搜索语言" value={language}
-            options={[{ value: 'system', label: '跟随系统' }, { value: 'zh', label: '中文优先' }, { value: 'ja', label: '日文优先' }]}
-            onChange={value => {
-              void saveBangumiLanguage(value).then(() => setLanguage(value))
-                .catch(() => Alert.alert('设置保存失败', '请稍后重试'));
-            }}
-          />
-        </SettingsGroup>
-      )}
-      {!matches.length && !showAutoMatch && (
+      {!matches.length && (
         <Text
           style={[
             tokens.typography.body,
@@ -209,6 +174,53 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
           没有匹配的设置项
         </Text>
       )}
+    </Screen>
+  );
+}
+
+function WorkMatchingPage({ back }: { back: () => void }) {
+  const { tokens } = useTheme();
+  const [values, setValues] = useState<{ auto: boolean; language: BangumiLanguage }>();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void Promise.all([loadAutoBangumi(), loadBangumiLanguage()]).then(([auto, language]) => {
+      if (active) setValues({ auto, language });
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, []);
+  const changeAutoMatch = async (auto: boolean) => {
+    setSaving(true);
+    try {
+      await saveAutoBangumi(auto);
+      setValues(previous => previous && { ...previous, auto });
+    } catch {
+      Alert.alert('设置保存失败', '请稍后重试');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Screen scroll contentStyle={{ paddingHorizontal: 14, maxWidth: 640 }}>
+      <ScreenHeader title="作品匹配" back={back} style={{ marginHorizontal: 14, marginBottom: 20 }} />
+      <SectionHeader title="Bangumi" />
+      {values ? (
+        <SettingsGroup>
+          <SettingsRow title="自动匹配" description="联网查询作品名，应用作者、封面、简介、标签和卷册，保留手动封面。"
+            control={<Toggle accent accessibilityLabel="Bangumi 自动匹配" value={values.auto}
+              disabled={saving} onValueChange={changeAutoMatch} />}
+          />
+          <ChoiceField label="搜索语言" value={values.language}
+            options={[{ value: 'system', label: '跟随系统' }, { value: 'zh', label: '中文优先' }, { value: 'ja', label: '日文优先' }]}
+            onChange={language => {
+              void saveBangumiLanguage(language).then(() => setValues(previous => previous && { ...previous, language }))
+                .catch(() => Alert.alert('设置保存失败', '请稍后重试'));
+            }}
+          />
+        </SettingsGroup>
+      ) : failed ? <Notice error message="设置读取失败，请返回后重试" /> :
+        <ActivityIndicator accessibilityLabel="正在加载匹配设置" color={tokens.colors.primary} style={{ padding: 32 }} />}
     </Screen>
   );
 }
@@ -629,6 +641,7 @@ export function CacheSettings({ back }: { back: () => void }) {
 export function SettingsPage({ screen, back }: { screen: AppScreen; back: () => void }) {
   const { tokens } = useTheme();
   if (screen === 'appearance') return <AppearancePage back={back} />;
+  if (screen === 'workMatching') return <WorkMatchingPage back={back} />;
   const githubUrl = 'https://github.com/Bejsernia';
   return (
     <Screen scroll contentStyle={{ paddingHorizontal: 14, maxWidth: 640 }}>

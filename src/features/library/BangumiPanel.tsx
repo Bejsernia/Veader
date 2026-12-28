@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, ScrollView, Text, View } from 'react-native';
+import { Alert, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import type { LibrarySeries } from '../../domain/models';
 import { getBangumiCatalog, getBangumiSubject, searchBangumi, searchTitle, subjectId, type BangumiSubject } from '../../data/bangumi';
 import { applyBangumi, defaultFields, storeBangumiCatalog, type MatchFields } from '../../data/bangumi-repository';
@@ -10,13 +10,14 @@ import { FloatingPanel, PanelHeader } from '../../ui/components/floating-panel';
 import { IconButton } from '../../ui/components/icon-button';
 import { Notice } from '../../ui/components/notice';
 import { PressableScale } from '../../ui/components/pressable-scale';
-import { SettingsGroup } from '../../ui/components/settings-group';
 import { SettingsRow } from '../../ui/components/settings-row';
 import { TextField } from '../../ui/components/text-field';
-import { Toggle } from '../../ui/components/toggle';
 import { useTheme } from '../../ui/theme';
 
 const CATALOG_PAGE = 12;
+const matchOptions = [
+  ['author', '作者'], ['cover', '封面'], ['summary', '简介'], ['tags', '标签'], ['catalog', '卷册'],
+] as const;
 
 function Candidate({ subject, onPress }: { subject: BangumiSubject; onPress?: () => void }) {
   const { tokens } = useTheme();
@@ -49,12 +50,12 @@ type Props = {
 
 export function BangumiPanel({ series, onClose, onChanged }: Props) {
   const { tokens } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const [query, setQuery] = useState(() => searchTitle(series.title));
   const [author, setAuthor] = useState(series.author ?? '');
   const [results, setResults] = useState<BangumiSubject[]>();
   const [selected, setSelected] = useState<BangumiSubject>();
   const [fields, setFields] = useState<MatchFields>();
-  const [expanded, setExpanded] = useState(false);
   const [showCatalog, setShowCatalog] = useState(false);
   const [visibleCount, setVisibleCount] = useState(CATALOG_PAGE);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
@@ -68,7 +69,6 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
   const catalogRequest = useRef<AbortController>();
   const pendingCatalog = useRef<Promise<CatalogEntry[]>>();
   const pendingDetail = useRef<Promise<BangumiSubject>>();
-  const editedFields = useRef<Partial<MatchFields>>({});
   const cache = useRef(new Map<number, BangumiSubject>());
   const applying = useRef(false);
   useEffect(() => () => {
@@ -122,12 +122,10 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     const cached = cache.current.get(subject.id);
     const initial = cached ?? subject;
     setBusy(false);
-    editedFields.current = {};
     setSelected(initial);
-    setFields(defaultFields(series, initial));
+    setFields(defaultFields());
     setError('');
     setDetailError('');
-    setExpanded(false);
     setVisibleCount(CATALOG_PAGE);
     setShowCatalog(false);
     setCatalog(initial.catalog ?? []);
@@ -140,7 +138,6 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
       pendingDetail.current = getBangumiSubject(subject.id, controller.signal).then(detail => {
         if (!controller.signal.aborted) {
           setSelected(detail);
-          setFields({ ...defaultFields(series, detail), ...editedFields.current });
           cache.current.set(detail.id, detail);
         }
         return detail;
@@ -183,17 +180,10 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     applying.current = true;
     setSaving(true);
     setError('');
+    const lateCatalog = subject && fields?.catalog && catalogLoading ? pendingCatalog.current : undefined;
     try {
       const detail = subject ? await pendingDetail.current ?? subject : undefined;
-      const chosen = detail && detail !== subject ? { ...defaultFields(series, detail), ...editedFields.current } : fields;
-      await applyBangumi(series, detail && { ...detail, catalog }, chosen);
-      if (detail && catalogLoading) {
-        void pendingCatalog.current?.then(async entries => {
-          if (!entries.length) return;
-          await storeBangumiCatalog(series.id, detail.id, entries);
-          await onChanged();
-        }).catch(console.warn);
-      }
+      await applyBangumi(series, detail && { ...detail, catalog }, fields);
     } catch (reason) {
       applying.current = false;
       setError(reason instanceof Error ? reason.message : '保存失败，请重试');
@@ -206,6 +196,11 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     } catch {
       Alert.alert('资料已保存', '请重新打开书架查看更新');
     }
+    if (lateCatalog && subject) {
+      void lateCatalog.then(async entries => {
+        if (await storeBangumiCatalog(series.id, subject.id, entries)) await onChanged();
+      }).catch(console.warn);
+    }
   };
 
   const unlink = () => Alert.alert('解除 Bangumi 关联？', '将恢复本地资料并暂停这部作品的自动匹配，手动添加的信息会保留。', [
@@ -213,14 +208,6 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     { text: '解除关联', style: 'destructive', onPress: () => void save() },
   ]);
   const labelStyle = [tokens.typography.supporting, { color: tokens.colors.mutedText }];
-  const tagNames = series.tags.filter(tag => tag.kind === 'general').map(tag => tag.name).join('、');
-  const rows = selected ? [
-    ['title', '书名', series.title, selected.title],
-    ['author', '作者', series.author, selected.author],
-    ['cover', '封面', series.coverSource === 'manual' ? '手动封面 · 保留' : series.coverUri ? '已有封面' : '', selected.coverUri ? '候选封面' : ''],
-    ['summary', '简介', series.bangumi?.summary, selected.summary],
-    ['tags', '标签', tagNames, selected.tags.join('、')],
-  ] as const : [];
 
   return (
     <FloatingPanel visible onClose={close}>
@@ -256,22 +243,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
               <Button label={'显示更多 · 剩余 ' + (catalog.length - visibleCount) + ' 项'} variant="accent"
                 onPress={() => setVisibleCount(count => count + CATALOG_PAGE)} />
             )}
-            <Button label={expanded ? '收起字段' : '选择应用字段'} variant="accent" disabled={saving} onPress={() => setExpanded(!expanded)} />
-            {expanded && rows.map(([key, title, local, remote]) => (
-              <SettingsRow key={key} title={title} titleStyle={fields[key] ? { color: tokens.colors.accentText } : undefined}
-                description={'当前  ' + (local || '空缺') + '\nBangumi  ' + (remote || '暂无')}
-                control={<Toggle accent accessibilityLabel={'应用' + title} value={fields[key]} disabled={!remote || saving}
-                  onValueChange={value => {
-                    editedFields.current[key] = value;
-                    setFields({ ...fields, [key]: value });
-                  }} />}
-              />
-            ))}
-            <Text style={[labelStyle, { marginVertical: 12 }]}>
-              {rows.filter(([key]) => fields[key]).map(([, name]) => name).join('、') || '仅保存作品关联'}
-              {series.coverSource === 'manual' && '\n保留手动封面。'}
-              {series.bangumi && '\n重新匹配将替换上次的 Bangumi 资料，未选字段恢复本地值。'}
-            </Text>
+            {series.coverSource === 'manual' && <Text style={labelStyle}>保留手动封面</Text>}
           </>
         ) : (
           <>
@@ -281,23 +253,38 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
             <TextField label="作者（可选）" value={author} editable={!busy}
               onChangeText={value => { setAuthor(value); setResults(undefined); setError(''); }}
               returnKeyType="search" onSubmitEditing={() => void lookup()} />
-            <Button label="搜索 Bangumi" variant="accent" loading={busy} disabled={!query.trim() || saving} onPress={() => void lookup()} />
-            {series.bangumiPaused && !results && <Notice message="已暂停本书的自动匹配，可手动选择新条目" />}
-            {series.bangumi && !results && !busy && (
-              <SettingsGroup>
-                <SettingsRow title="查看当前匹配" titleStyle={{ color: tokens.colors.accentText }}
-                  value={'#' + series.bangumi.id} onPress={() => void lookup(series.bangumi!.id)} />
-                <Button label="解除关联" variant="danger" disabled={busy || saving} onPress={unlink} />
-              </SettingsGroup>
+            {series.bangumi && (
+              <SettingsRow title="查看当前匹配" titleStyle={{ color: tokens.colors.accentText }}
+                value={'#' + series.bangumi.id} onPress={() => void lookup(series.bangumi!.id)} />
             )}
+            <View style={{ gap: 8 }}>
+              <Button label="搜索 Bangumi" variant="accent" loading={busy} disabled={!query.trim() || saving} onPress={() => void lookup()} />
+              {series.bangumi && <Button label="解除关联" variant="danger" disabled={busy || saving} onPress={unlink} />}
+            </View>
+            {series.bangumiPaused && !results && <Notice message="已暂停本书的自动匹配，可手动选择新条目" />}
             {results?.length === 0 && <Notice message="没有找到作品，试试原名、别名或条目 ID" />}
             {results?.map(item => <Candidate key={item.id} subject={item} onPress={() => preview(item)} />)}
           </>
         )}
         {!!error && <Notice error message={error} />}
       </ScrollView>
-      {selected && (
+      {selected && fields && (
         <View style={{ gap: 6, paddingTop: 10 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
+            contentContainerStyle={{ flexGrow: 1, gap: 5 }}>
+            {matchOptions.map(([key, title]) => (
+              <PressableScale key={key} accessibilityRole="checkbox" accessibilityLabel={'应用' + title}
+                accessibilityState={{ checked: fields[key] }} disabled={saving}
+                onPress={() => setFields({ ...fields, [key]: !fields[key] })}
+                style={{ flexGrow: 1, minWidth: Math.max(48, 36 * fontScale), minHeight: 44, alignItems: 'center',
+                  justifyContent: 'center', borderRadius: tokens.radius.md,
+                  backgroundColor: fields[key] ? tokens.colors.accentSurface : tokens.colors.elevated }}>
+                <Text style={[tokens.typography.caption, { color: fields[key] ? tokens.colors.accentText : tokens.colors.mutedText }]}>
+                  {title}
+                </Text>
+              </PressableScale>
+            ))}
+          </ScrollView>
           <Button label="一键应用" variant="accent" loading={saving} onPress={() => void save(selected)} />
           <Button label="返回搜索" disabled={saving} variant="ghost" labelStyle={{ color: tokens.colors.accentText }}
             onPress={() => { request.current?.abort(); catalogRequest.current?.abort(); setSelected(undefined); setError(''); }} />

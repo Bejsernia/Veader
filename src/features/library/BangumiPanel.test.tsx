@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { BangumiPanel } from './BangumiPanel';
-import { applyBangumi } from '../../data/bangumi-repository';
+import { applyBangumi, storeBangumiCatalog } from '../../data/bangumi-repository';
 import { searchBangumi, getBangumiSubject, getBangumiCatalog } from '../../data/bangumi';
 import type { LibrarySeries } from '../../domain/models';
 
@@ -105,7 +105,7 @@ it('prefills search, previews volume names and applies the selected metadata in 
   fireEvent.press(page.getByLabelText('一键应用'));
   await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
   expect(applyBangumi).toHaveBeenCalledWith(series, expect.objectContaining({ id: 3510, catalog: expect.any(Array) }), {
-    title: false, author: true, cover: false, tags: true, summary: true,
+    catalog: true, author: true, cover: true, tags: true, summary: true,
   });
 });
 
@@ -114,9 +114,43 @@ it('keeps the preview available after an error and allows explicit author replac
   const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={jest.fn()} />);
   fireEvent.changeText(page.getByLabelText('书名、作者、Bangumi 链接或 ID'), '3510');
   fireEvent.press(page.getByLabelText('搜索 Bangumi'));
-  fireEvent.press(await page.findByLabelText('选择应用字段'));
-  fireEvent(page.getByLabelText('应用作者'), 'valueChange', true);
+  for (const name of ['作者', '封面', '简介', '标签', '卷册']) {
+    expect((await page.findByLabelText('应用' + name)).props.accessibilityState.checked).toBe(true);
+  }
+  fireEvent.press(page.getByLabelText('应用作者'));
   fireEvent.press(page.getByLabelText('一键应用'));
   expect(await page.findByText('保存失败')).toBeTruthy();
-  expect(applyBangumi).toHaveBeenCalledWith(series, expect.objectContaining({ id: 3510 }), expect.objectContaining({ author: true }));
+  expect(applyBangumi).toHaveBeenCalledWith(series, expect.objectContaining({ id: 3510 }), expect.objectContaining({ author: false }));
+});
+
+it('saves the late catalog even if it finishes during the metadata write', async () => {
+  let release!: () => void;
+  let finish!: (value: Awaited<ReturnType<typeof getBangumiCatalog>>) => void;
+  jest.mocked(getBangumiCatalog).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  jest.mocked(applyBangumi).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+  jest.mocked(storeBangumiCatalog).mockResolvedValueOnce(true);
+  const changed = jest.fn();
+  const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={changed} />);
+  fireEvent.press(page.getByLabelText('搜索 Bangumi'));
+  fireEvent.press(await page.findByLabelText('选择 航海王 3510'));
+  fireEvent.press(page.getByLabelText('一键应用'));
+  await waitFor(() => expect(applyBangumi).toHaveBeenCalledTimes(1));
+  const entries = [{ kind: 'volume' as const, number: 1, title: '卷一' }];
+  await act(async () => { finish({ entries, incomplete: false, volumeError: false, episodeError: false }); });
+  await act(async () => { release(); });
+  expect(storeBangumiCatalog).toHaveBeenCalledWith(series.id, subject.id, entries);
+  expect(changed).toHaveBeenCalledTimes(2);
+});
+
+it('does not apply pending titles after turning off the catalog', async () => {
+  let finish!: (value: Awaited<ReturnType<typeof getBangumiCatalog>>) => void;
+  jest.mocked(getBangumiCatalog).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={jest.fn()} />);
+  fireEvent.press(page.getByLabelText('搜索 Bangumi'));
+  fireEvent.press(await page.findByLabelText('选择 航海王 3510'));
+  fireEvent.press(page.getByLabelText('应用卷册'));
+  fireEvent.press(page.getByLabelText('一键应用'));
+  await waitFor(() => expect(applyBangumi).toHaveBeenCalledWith(series, expect.anything(), expect.objectContaining({ catalog: false })));
+  await act(async () => { finish({ entries: [{ kind: 'volume', title: '卷一' }], incomplete: false, volumeError: false, episodeError: false }); });
+  expect(storeBangumiCatalog).not.toHaveBeenCalled();
 });

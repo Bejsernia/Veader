@@ -37,12 +37,14 @@ function normalizeTitle(name: string) {
 // The file's index in a folder is not the volume number. A file can span several chapters.
 export function catalogTitle(filename: string, catalog: CatalogEntry[]) {
   const name = normalizeTitle(filename);
-  if (/\d+[-~～—至到]\d+/.test(name)) return undefined;
+  if (/\d+[卷巻册冊话話章回]?[-~—–至到]\d+/.test(name)) return undefined;
   const numbered = name.match(/(?:第)?([卷巻册冊话話章回]|vol\.?|ch\.?)(\d+)|(?:第)?(\d+)([卷巻册冊话話章回])/);
+  const bareNumber = name.match(/^(?:\d+|\(\d+\))$/);
+  const inferred = bareNumber && catalog.every(item => item.kind === catalog[0]?.kind);
   const kind = numbered && /[卷巻册冊]|vol/.test(numbered[1] ?? numbered[4]!) ? 'volume' : 'episode';
-  const number = Number(numbered?.[2] ?? numbered?.[3]);
-  const matches = catalog.filter(item => numbered
-    ? item.kind === kind && item.number === number
+  const number = Number(numbered?.[2] ?? numbered?.[3] ?? bareNumber?.[0].replace(/[()]/g, ''));
+  const matches = catalog.filter(item => numbered || inferred
+    ? (!numbered || item.kind === kind) && item.number === number
     : [item.title, item.originalTitle].some(title => title && normalizeTitle(title) === name));
   return matches.length === 1 ? matches[0]!.title : undefined;
 }

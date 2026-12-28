@@ -99,6 +99,9 @@ it('reads only book volumes and regular episodes and never converts a chapter ra
   expect(catalogTitle('[Kmoe][死亡筆記(全彩版)]卷01.epub', entries)).toBe('DEATH NOTE (1) 退屈');
   expect(catalogTitle('第1话.epub', entries)).toBe('开端');
   expect(catalogTitle('話1141-1145.mobi', entries)).toBeUndefined();
+  expect(catalogTitle('第1话-2话.epub', entries)).toBeUndefined();
+  expect(catalogTitle('01.epub', entries)).toBeUndefined();
+  expect(catalogTitle('02.epub', entries.filter(item => item.kind === 'volume'))).toBe('DEATH NOTE (2) 合流');
   expect(catalogTitle('第1卷.epub', [...entries, entries[0]!])).toBeUndefined();
   expect(catalogTitle('养女.pdf', entries)).toBeUndefined();
 });

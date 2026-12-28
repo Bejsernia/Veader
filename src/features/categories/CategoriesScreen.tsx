@@ -4,7 +4,7 @@ import { PageTransition } from '../../ui/components/motion-views';
 import { ActionMenu } from '../../ui/components/action-menu';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, BackHandler, FlatList, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, FlatList, ScrollView, Text, View } from 'react-native';
 import { categoryRepository } from '../../data/category-repository';
 import { tagRepository } from '../../data/tag-repository';
 import type { Category, LibrarySeries, LibraryTag } from '../../domain/models';
@@ -136,6 +136,7 @@ export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: 
   const columns = Math.max(1, Math.min(6, Math.floor((contentWidth + 12) / (116 * Math.max(1, fontScale)))));
   const tileWidth = Math.floor((contentWidth - 12 * (columns - 1)) / columns);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [tags, setTags] = useState<LibraryTag[]>([]);
   const [selected, setSelected] = useState<DisplayCategory | undefined>(() => initialTag ? {
     id: -initialTag.id, name: initialTag.name, tags: [initialTag], bookCount: 0,
@@ -165,11 +166,12 @@ export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: 
     ]);
     setCategories(nextCategories);
     setTags(nextTags.filter((tag) => tag.sources.length > 0));
+    setLoadState('ready');
     if (selected && !selected.automatic) setSelected(nextCategories.find((item) => item.id === selected.id));
   };
 
   useEffect(() => {
-    void reload().catch(console.warn);
+    void reload().catch(() => setLoadState('error'));
   }, [series]);
 
   const automaticCategories = useMemo<DisplayCategory[]>(
@@ -381,7 +383,14 @@ export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: 
               </View>
             </>
           )}
-          {!hasAnyCategory && (
+          {!hasAnyCategory && loadState === 'loading' && (
+            <ActivityIndicator accessibilityLabel="正在加载分类" style={{ padding: 32 }} color={tokens.colors.primary} />
+          )}
+          {loadState === 'error' && <Button label="重新加载分类" onPress={() => {
+            setLoadState('loading');
+            void reload().catch(() => setLoadState('error'));
+          }} />}
+          {!hasAnyCategory && loadState === 'ready' && (
             <EmptyState
               icon="albums-outline"
               title="还没有分类"

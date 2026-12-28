@@ -33,6 +33,7 @@ export type RecentFeatureProps = {
   openSeries: (series: LibrarySeries) => void | Promise<void>;
   clearHistory: (seriesId: number) => void | Promise<void>;
   statsSummary?: ReadingStatsSummary;
+  statsFailed?: boolean;
   openStats: () => void;
 };
 
@@ -102,6 +103,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   selectedId.current = selectedSeries?.id;
   const [seriesChapters, setSeriesChapters] = useState<StoredChapter[]>([]);
   const [statsSummary, setStatsSummary] = useState<ReadingStatsSummary>();
+  const [statsFailed, setStatsFailed] = useState(false);
   const sourceRelease = useRef<(() => void) | undefined>();
   const openingGeneration = useRef(0);
   useEffect(
@@ -150,11 +152,15 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   useEffect(() => {
     if (!libraryReady || tab !== 'recent' || screen !== 'main') return;
     let active = true;
+    setStatsFailed(false);
     void (async () => {
       await statsRecovery.current;
       const summary = await statsRepository.getSummary('7d');
       if (active) setStatsSummary(summary);
-    })().catch(console.warn);
+    })().catch(error => {
+      if (active) setStatsFailed(true);
+      console.warn(error);
+    });
     return () => { active = false; };
   }, [libraryReady, tab, screen]);
 
@@ -287,7 +293,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       sourceRelease.current = acquired.release;
       const localChapter = acquired.chapter;
       setReaderInitialPosition(position);
-      setSelectedStored({ ...localChapter, title: chapter.chapterTitle || localChapter.title, author: owner?.author || localChapter.author || '' });
+      setSelectedStored({ ...localChapter, author: owner?.author || localChapter.author || '' });
       setScreen('document');
     } catch (reason) {
       if (generation !== openingGeneration.current) return;
@@ -409,7 +415,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       />,
     );
   if (screen === 'cache') return page(<features.CacheSettings back={goBack} />);
-  if (screen === 'about' || screen === 'appearance')
+  if (screen === 'about' || screen === 'appearance' || screen === 'workMatching')
     return page(<features.SettingsPage screen={screen} back={goBack} />);
   if (screen === 'readingStats') return page(<features.ReadingStats back={goBack} />);
   if (screen === 'readerSettings') return page(<features.ReaderSettings back={goBack} />);
@@ -445,6 +451,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
           .catch(console.warn)
       }
       statsSummary={statsSummary}
+      statsFailed={statsFailed}
       openStats={() => setScreen('readingStats')}
     />
   ) : (

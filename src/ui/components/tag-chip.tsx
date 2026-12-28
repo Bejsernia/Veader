@@ -23,10 +23,10 @@ export function TagChip({
   link?: boolean;
 }) {
   const { tokens } = useTheme();
-  const foreground = link ? tokens.colors.accentText : selected ? tokens.colors.onSelectedContainer : tokens.colors.mutedText;
+  const foreground = selected ? tokens.colors.onSelectedContainer : tokens.colors.mutedText;
   const content = (
     <>
-      <Ionicons name={author ? 'person-outline' : 'pricetag-outline'} size={16} color={foreground} />
+      {!link && <Ionicons name={author ? 'person-outline' : 'pricetag-outline'} size={16} color={foreground} />}
       <Text numberOfLines={2} style={[tokens.typography.caption, { color: foreground, flexShrink: 1 }]}>
         {label}
       </Text>
@@ -41,14 +41,22 @@ export function TagChip({
     minHeight: onPress || onRemove ? 48 : 32,
     maxWidth: '100%' as const,
     borderRadius: tokens.radius.pill,
-    backgroundColor: link ? tokens.colors.accentSurface : selected ? tokens.colors.selectedContainer : tokens.colors.elevated,
+    backgroundColor: selected ? tokens.colors.selectedContainer : tokens.colors.elevated,
   };
+  if (link && onPress) return (
+    <PressableScale accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={{ minHeight: 48, minWidth: 48, justifyContent: 'center', maxWidth: '100%' }}>
+      <View style={[style, { minHeight: 25, paddingHorizontal: 8, paddingVertical: 3, justifyContent: 'center' }]}>
+        {content}
+      </View>
+    </PressableScale>
+  );
   if (onPress)
     return (
       <PressableScale
-        accessibilityRole={link ? 'button' : 'checkbox'}
+        accessibilityRole="checkbox"
         accessibilityLabel={label}
-        accessibilityState={link ? undefined : { checked: selected }}
+        accessibilityState={{ checked: selected }}
         onPress={onPress}
         style={[style, { borderWidth: 1, borderColor: selected ? tokens.colors.primary : 'transparent' }]}
       >

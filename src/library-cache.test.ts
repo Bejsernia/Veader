@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system';
 import { Platform } from 'react-native';
-import { acquireChapterLocal, listChapters, listSeries, refreshAllLibraries } from './library';
+import { acquireChapterLocal, getChapter, listChapters, listSeries, refreshAllLibraries } from './library';
 import { isCacheLeased } from './data/cache-leases';
 import { trimSourceCacheToLimit } from './cache';
 import type { StoredChapter } from './domain/models';
@@ -103,6 +103,19 @@ it('uses persisted volume names offline but leaves original names and chapter id
   mockFirst.mockResolvedValueOnce({ catalog_json: JSON.stringify([{ kind: 'volume', number: 2, title: '合流' }]) });
   const [chapter] = await listChapters(7);
   expect(chapter).toMatchObject({ id: 22, originalName: '卷02.epub', chapterTitle: '合流', chapterNumber: 1 });
+});
+
+it('uses the same original filename for the shelf, chapter list and the reader', async () => {
+  const catalog_json = JSON.stringify([{ kind: 'volume', number: 2, title: '合流' }]);
+  const row = { id: 22, series_id: 7, original_name: '卷02.epub', chapter_title: '原始标题', chapter_number: 1, catalog_json };
+  mockRows.mockResolvedValueOnce([{ id: 7, current_chapter_title: row.chapter_title, current_original_name: row.original_name, reading_catalog: catalog_json }])
+    .mockResolvedValueOnce([]);
+  mockFirst.mockResolvedValueOnce(row);
+  const [book] = await listSeries({ fast: true });
+  expect(book?.currentChapterTitle).toBe('合流');
+  expect(await getChapter(7, 22)).toMatchObject({ title: '合流', chapterTitle: '合流', originalName: '卷02.epub' });
+  mockFirst.mockResolvedValueOnce({ ...row, catalog_json: '[]' });
+  expect(await getChapter(7, 22)).toMatchObject({ title: '原始标题', chapterTitle: '原始标题' });
 });
 
 it('preserves the manual author and its tag during explicit local metadata refresh', async () => {

@@ -49,7 +49,6 @@ it('cycles the settings header through system, light, and dark appearance', asyn
   mockThemeMode = 'system';
   mockSetThemeMode.mockClear();
   const screen = render(<Me navigate={jest.fn()} />);
-  await waitFor(() => expect(screen.getByLabelText('Bangumi 自动匹配').props.disabled).toBe(false));
   fireEvent.press(screen.getByLabelText('当前跟随系统外观，切换为浅色'));
   expect(mockSetThemeMode).toHaveBeenLastCalledWith('light');
   mockThemeMode = 'light';
@@ -65,7 +64,6 @@ it('cycles the settings header through system, light, and dark appearance', asyn
 it('shows the Veader entry and the author GitHub link without about copy', async () => {
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   const settings = render(<Me navigate={jest.fn()} />);
-  await waitFor(() => expect(settings.getByLabelText('Bangumi 自动匹配').props.disabled).toBe(false));
   expect(settings.getByLabelText('Veader')).toBeTruthy();
   expect(settings.queryByText('关于')).toBeNull();
   settings.unmount();
@@ -126,7 +124,6 @@ it('exposes the selected color pair and lets users choose a different theme', ()
 it('filters settings by protocol and opens the matching source screen', async () => {
   const navigate = jest.fn();
   const screen = render(<Me navigate={navigate} />);
-  await waitFor(() => expect(screen.getByLabelText('Bangumi 自动匹配').props.disabled).toBe(false));
   fireEvent.changeText(screen.getByLabelText('搜索设置'), 'smb');
   expect(screen.queryByText('缓存')).toBeNull();
   fireEvent.press(screen.getByLabelText('漫画源'));
@@ -140,4 +137,17 @@ it('pins the current appearance when turning off system mode and accepts explici
   expect(mockSetThemeMode).toHaveBeenLastCalledWith('light');
   fireEvent.press(screen.getByLabelText('深色模式'));
   expect(mockSetThemeMode).toHaveBeenLastCalledWith('dark');
+});
+
+it('opens work matching as a standalone destination and waits for real preferences', async () => {
+  const navigate = jest.fn();
+  const menu = render(<Me navigate={navigate} />);
+  expect(menu.queryByLabelText('Bangumi 自动匹配')).toBeNull();
+  fireEvent.press(menu.getByLabelText('作品匹配'));
+  expect(navigate).toHaveBeenCalledWith('workMatching');
+  menu.unmount();
+  const page = render(<SettingsPage screen="workMatching" back={jest.fn()} />);
+  expect(page.queryByLabelText('Bangumi 自动匹配')).toBeNull();
+  expect(await page.findByLabelText('Bangumi 自动匹配')).toBeTruthy();
+  expect(page.getByLabelText('搜索语言')).toBeTruthy();
 });

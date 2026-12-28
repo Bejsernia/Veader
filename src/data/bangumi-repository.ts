@@ -7,17 +7,10 @@ import { getLibraryDatabase } from './database';
 import { isUnknownAuthor, replaceBangumiTags } from './tag-repository';
 import { runTransaction } from './transaction-queue';
 
-export type MatchFields = Record<'title' | 'author' | 'cover' | 'summary' | 'tags', boolean>;
+export type MatchFields = Record<'author' | 'cover' | 'summary' | 'tags' | 'catalog', boolean>;
 
-export function defaultFields(series: LibrarySeries, subject: BangumiSubject): MatchFields {
-  const previous = series.bangumi;
-  return {
-    title: (!series.title.trim() || !!previous?.title) && !!subject.title,
-    author: !!subject.author,
-    cover: !!subject.coverUri,
-    summary: !!subject.summary,
-    tags: subject.tags.length > 0,
-  };
+export function defaultFields(): MatchFields {
+  return { author: true, cover: true, summary: true, tags: true, catalog: true };
 }
 
 const coverRoot = () => FileSystem.documentDirectory + 'bangumi-covers/';
@@ -58,12 +51,18 @@ type Current = {
 };
 
 export async function storeBangumiCatalog(seriesId: number, subjectId: number, entries: CatalogEntry[]) {
-  if (!entries.length) return;
+  if (!entries.length) return false;
   const db = await getLibraryDatabase();
+  const json = JSON.stringify(entries);
+  let changed = false;
   await runTransaction(db, async () => {
-    await db.runAsync('UPDATE bangumi_matches SET catalog_json = ? WHERE series_id = ? AND subject_id = ?',
-      JSON.stringify(entries), seriesId, subjectId);
+    // [] records an explicit opt-out. NULL means the initial lookup has not finished.
+    const result = await db.runAsync(`UPDATE bangumi_matches SET catalog_json = ?
+      WHERE series_id = ? AND subject_id = ? AND catalog_json IS NOT '[]' AND catalog_json IS NOT ?`,
+      json, seriesId, subjectId, json);
+    changed = result.changes > 0;
   });
+  return changed;
 }
 
 export async function applyBangumi(
@@ -99,12 +98,17 @@ export async function applyBangumi(
         throw new Error('作品信息已更新，请重新打开匹配');
       }
       oldCover = current.external_cover;
+      const sameSubject = !!subject && subject.id === current.subject_id;
+      let catalog: string | null = null;
+      if (subject && fields?.catalog === false) catalog = '[]';
+      else if (subject?.catalog?.length) catalog = JSON.stringify(subject.catalog);
+      else if (sameSubject && current.catalog_json !== '[]') catalog = current.catalog_json ?? null;
       await db.runAsync(`INSERT OR REPLACE INTO bangumi_matches
         (series_id, subject_id, manual, original_title, title, author, cover_uri, summary, catalog_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, series.id, subject?.id ?? null, automatic ? 0 : 1,
-        subject?.originalTitle ?? null, fields?.title ? subject?.title || null : null,
+        subject?.originalTitle ?? null, sameSubject ? series.bangumi?.title ?? null : null,
         fields?.author ? subject?.author || null : null, cover, fields?.summary ? subject?.summary || null : null,
-        subject?.catalog?.length ? JSON.stringify(subject.catalog) : subject?.id === current.subject_id ? current.catalog_json ?? null : null);
+        catalog);
       await replaceBangumiTags(db, series.id, fields?.tags ? subject?.tags ?? [] : [], fields?.author ? subject?.author : undefined);
       if (signal?.aborted) throw new Error('已取消');
     });
@@ -137,7 +141,7 @@ export async function matchShelf(
       const subject = await identifyBangumi(series, signal);
       if (signal.aborted) return;
       if (subject) {
-        await applyBangumi(series, subject, defaultFields(series, subject), signal);
+        await applyBangumi(series, subject, defaultFields(), signal);
         if (signal.aborted) return;
         // Catalog lookup is independent of the confirmed metadata and can finish after the shelf refresh.
         void getBangumiCatalog(subject.id, new AbortController().signal)

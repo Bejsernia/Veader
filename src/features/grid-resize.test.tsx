@@ -2,7 +2,7 @@ import { FlashList } from '@shopify/flash-list';
 import React from 'react';
 import { FlatList } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { SeriesLibrary, SeriesDetail } from './library/LibraryScreens';
+import { SeriesLibrary, SeriesDetail, Recent } from './library/LibraryScreens';
 import type { LibrarySeries, LibraryTag } from '../domain/models';
 import { CategoriesScreen } from './categories/CategoriesScreen';
 jest.mock('react-native-safe-area-context', () => ({
@@ -73,6 +73,32 @@ it('remounts the selected category grid across column breakpoints', async () => 
     screen.rerender(React.cloneElement(element));
     expect(screen.UNSAFE_getByType(FlatList).props.numColumns).toBe(columns);
   }
+});
+
+it('waits for classification data and weekly reading statistics before showing an empty state', async () => {
+  const categories = render(<CategoriesScreen series={[]} openSeries={jest.fn()} />);
+  expect(categories.queryByText('还没有分类')).toBeNull();
+  expect(categories.getByLabelText('正在加载分类')).toBeTruthy();
+  await categories.findByLabelText('打开分类测试分类');
+  const recent = render(<Recent series={[]} openSeries={jest.fn()} openStats={jest.fn()} clearHistory={jest.fn()} />);
+  expect(recent.getByLabelText('正在加载本周阅读统计')).toBeTruthy();
+  expect(recent.queryByText('0')).toBeNull();
+});
+
+it('groups work editing under one entry without losing the cover and tag actions', () => {
+  const book = { id: 1, title: '作品', author: '', tags: [], currentChapterId: null } as unknown as LibrarySeries;
+  const upload = jest.fn();
+  const page = render(<SeriesDetail series={book} chapters={[]} back={jest.fn()} openChapter={jest.fn()}
+    continueReading={jest.fn()} uploadCover={upload} openCategory={jest.fn()} />);
+  fireEvent.press(page.getByLabelText('作品设置'));
+  expect(page.queryByLabelText('上传封面')).toBeNull();
+  fireEvent.press(page.getByLabelText('修改作品信息'));
+  fireEvent.press(page.getByLabelText('添加作者'));
+  expect(page.getByLabelText('作者名称')).toBeTruthy();
+  fireEvent.press(page.getByLabelText('添加标签'));
+  expect(page.getByLabelText('标签名称')).toBeTruthy();
+  fireEvent.press(page.getByLabelText('上传封面'));
+  expect(upload).toHaveBeenCalledTimes(1);
 });
 
 it('opens the category editor from inside the selected category', async () => {

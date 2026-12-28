@@ -7,6 +7,7 @@ import { DailyBars } from '../stats/daily-bars';
 import { currentWeekRows } from '../stats/chart-utils';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   BackHandler,
   FlatList,
@@ -245,14 +246,21 @@ function SeriesDetail({
   const { tokens } = useTheme();
   const hasHistory = series.currentChapterId !== null;
   const [seriesActions, setSeriesActions] = useState(false);
+  const [editingInfo, setEditingInfo] = useState(false);
+  const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
+  const [tagName, setTagName] = useState('');
+  const closeActions = () => {
+    setSeriesActions(false);
+    setEditingInfo(false);
+    setTagSheet(undefined);
+    setTagName('');
+  };
   const [matching, setMatching] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
   const openMatch = () => {
     setSeriesActions(false);
     setMatching(true);
   };
-  const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
-  const [tagName, setTagName] = useState('');
   const [tagSaving, setTagSaving] = useState(false);
   const tags = series.tags ?? [];
   const { width, height, fontScale } = useWindowDimensions();
@@ -320,7 +328,7 @@ function SeriesDetail({
           <View style={{ flex: 1, gap: 6 }}>
             <Text style={[tokens.typography.workTitle, { color: tokens.colors.text }]}>{series.title}</Text>
             {!!series.author && (
-              <Text style={[tokens.typography.row, { color: tokens.colors.accentText }]}>
+              <Text style={[tokens.typography.row, { color: tokens.colors.mutedText }]}>
                 {authors.length ? authors.map((tag, index) => (
                   <Text key={tag.id} accessibilityRole="link" onPress={() => openCategory(tag)}>
                     {index ? '、' : ''}{tag.name}
@@ -434,75 +442,54 @@ function SeriesDetail({
           )}
         />
       </View>
-      <FloatingPanel visible={seriesActions} onClose={() => setSeriesActions(false)} maxHeight="80%">
-        <ScrollView style={{ flexShrink: 1 }}>
+      <FloatingPanel visible={seriesActions} onClose={closeActions} maxHeight="80%">
+        <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
           <PanelHeader
-            title="作品设置"
+            title={editingInfo ? '修改作品信息' : '作品设置'}
             trailing={
-              <IconButton name="close" label="关闭作品设置" onPress={() => setSeriesActions(false)} />
+              <IconButton name="close" label="关闭作品设置" onPress={closeActions} />
             }
           />
           <SettingsGroup>
-            <View style={styles.tagList}>
-              {tags.map((tag) => (
-                <TagChip
-                  key={tag.id}
-                  label={tag.name}
-                  locked={!tag.sources.includes('manual')}
-                  onRemove={
-                    tag.sources.includes('manual')
-                      ? () => {
-                          void removeTag(tag);
-                        }
-                      : undefined
-                  }
+            {!editingInfo ? (
+              <>
+                <SettingsRow
+                  title={series.bangumi ? '重新匹配作品信息' : '匹配作品信息'}
+                  titleStyle={{ color: tokens.colors.accentText }}
+                  value={series.bangumi ? 'Bangumi #' + series.bangumi.id : 'Bangumi'}
+                  onPress={openMatch}
                 />
-              ))}
-            </View>
-            <SettingsRow
-              title={series.bangumi ? '重新匹配作品信息' : '匹配作品信息'}
-              titleStyle={{ color: tokens.colors.accentText }}
-              value={series.bangumi ? 'Bangumi #' + series.bangumi.id : 'Bangumi'}
-              onPress={openMatch}
-            />
-            <SettingsRow
-              title="上传封面"
-              onPress={() => {
-                setSeriesActions(false);
-                uploadCover();
-              }}
-            />
-            <SettingsRow
-              title="添加作者"
-              onPress={() => {
-                setSeriesActions(false);
-                setTagSheet('author');
-              }}
-            />
-            <SettingsRow
-              title="添加标签"
-              onPress={() => {
-                setSeriesActions(false);
-                setTagSheet('general');
-              }}
-            />
+                <SettingsRow title="修改作品信息" onPress={() => setEditingInfo(true)} />
+              </>
+            ) : (
+              <>
+                <View style={styles.tagList}>
+                  {tags.map(tag => (
+                    <TagChip key={tag.id} label={tag.name} author={tag.kind === 'author'}
+                      locked={!tag.sources.includes('manual')}
+                      onRemove={tag.sources.includes('manual') ? () => void removeTag(tag) : undefined} />
+                  ))}
+                </View>
+                <SettingsRow title="上传封面" onPress={() => { closeActions(); uploadCover(); }} />
+                <SettingsRow title="添加作者" onPress={() => { setTagName(''); setTagSheet('author'); }} />
+                <SettingsRow title="添加标签" onPress={() => { setTagName(''); setTagSheet('general'); }} />
+                {tagSheet && (
+                  <>
+                    <TextField label={tagSheet === 'author' ? '作者名称' : '标签名称'} value={tagName} onChangeText={setTagName} />
+                    <Button label="保存标签" loading={tagSaving} disabled={!tagName.trim()} onPress={saveTag} />
+                  </>
+                )}
+              </>
+            )}
           </SettingsGroup>
+          {editingInfo && <Button label="返回作品设置" variant="ghost" onPress={() => {
+            setTagSheet(undefined);
+            setTagName('');
+            setEditingInfo(false);
+          }} />}
         </ScrollView>
       </FloatingPanel>
       {matching && <BangumiPanel series={series} onClose={() => setMatching(false)} onChanged={() => onSeriesChanged?.()} />}
-      <FloatingPanel visible={tagSheet !== undefined} onClose={() => setTagSheet(undefined)}>
-        <PanelHeader
-          title={tagSheet === 'author' ? '添加作者标签' : '添加普通标签'}
-          trailing={<IconButton name="close" label="关闭标签编辑" onPress={() => setTagSheet(undefined)} />}
-        />
-        <TextField
-          label={tagSheet === 'author' ? '作者名称' : '标签名称'}
-          autoFocus
-          value={tagName}
-          onChangeText={setTagName}
-        />
-        <Button label="保存标签" loading={tagSaving} disabled={!tagName.trim()} onPress={saveTag} />
-      </FloatingPanel>
     </Screen>
   );
 }
@@ -576,12 +563,14 @@ function Recent({
   openSeries,
   clearHistory,
   statsSummary,
+  statsFailed,
   openStats,
 }: {
   series: LibrarySeries[];
   openSeries: (value: LibrarySeries) => void;
   clearHistory: (id: number) => void;
   statsSummary?: ReadingStatsSummary;
+  statsFailed?: boolean;
   openStats: () => void;
 }) {
   const { tokens } = useTheme();
@@ -608,7 +597,12 @@ function Recent({
       ListHeaderComponent={
         <View>
           <ScreenHeader primary title="最近阅读" />
-          {statsSummary && <StatsSummaryCard summary={statsSummary} onPress={openStats} width={width} />}
+          {statsSummary ? <StatsSummaryCard summary={statsSummary} onPress={openStats} width={width} /> :
+            statsFailed ? <Notice error message="本周阅读统计加载失败，请重新打开最近阅读" /> :
+            <View style={{ minHeight: 126, alignItems: 'center', justifyContent: 'center',
+              borderRadius: tokens.radius.xl, backgroundColor: tokens.colors.surface }}>
+              <ActivityIndicator accessibilityLabel="正在加载本周阅读统计" color={tokens.colors.primary} />
+            </View>}
         </View>
       }
       renderSectionHeader={({ section }) => (

@@ -10,6 +10,7 @@ export type AppScreen =
   | 'cache'
   | 'readingStats'
   | 'appearance'
+  | 'workMatching'
   | 'readerSettings';
 
 export type AppTabDefinition = {
