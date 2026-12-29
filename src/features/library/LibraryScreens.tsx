@@ -1,7 +1,4 @@
-import { SpineEditor } from './SpineEditor';
-import { SpineStrip } from './SpineStrip';
-import { SPINE_ROW_HEIGHT, indexedVolumes, packRows, Spine, SpineRow, Volume } from './spines';
-import { shelfItems, sorts, filters, ShelfSort, ShelfFilter, ShelfSession } from './shelf';
+import { shelfItems, sorts, filters, ShelfSort, ShelfFilter } from './shelf';
 import { useTabLayout } from '../../ui/tab-layout';
 import { FeaturedCover, CoverBackdrop } from '../../ui/components/featured-cover';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -14,7 +11,6 @@ import {
   ActivityIndicator,
   Alert,
   BackHandler,
-  Platform,
   FlatList,
   ScrollView,
   SectionList,
@@ -49,8 +45,6 @@ import { BangumiPanel } from './BangumiPanel';
 import { ChapterDownload, downloadState, SeriesDownload, useOfflineFiles } from './offline-controls';
 
 function SeriesLibrary({
-  session,
-  openVolume,
   series,
   importing,
   refreshError,
@@ -59,8 +53,6 @@ function SeriesLibrary({
   continueSeries,
   openSources,
 }: {
-  session?: ShelfSession;
-  openVolume?: (series: LibrarySeries, id: number) => void;
   series: LibrarySeries[];
   importing: boolean;
   refreshError?: string;
@@ -69,86 +61,17 @@ function SeriesLibrary({
   continueSeries: (value: LibrarySeries) => void;
   openSources: () => void;
 }) {
-  const [query, setQuery] = useState(session?.query ?? '');
-  const [searching, setSearching] = useState(!!session?.query);
+  const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const { tokens } = useTheme();
   const { width, height, fontScale, rail } = useTabLayout();
   const grid = getGridLayout(width, fontScale);
   const compactSearch = searching && rail;
-  const [sort, setSort] = useState<ShelfSort>(session?.sort ?? '默认顺序');
-  const [filter, setFilter] = useState<ShelfFilter>(session?.filter ?? '全部作品');
-  const [options, setOptions] = useState(false);
-  const [selected, select] = useState<LibrarySeries>();
+  const [sort,setSort] = useState<ShelfSort>('默认顺序');
+  const [filter,setFilter] = useState<ShelfFilter>('全部作品');
+  const [options,setOptions] = useState(false);
+  const [selected,select] = useState<LibrarySeries>();
   const visible = useMemo(() => shelfItems(series, query, sort, filter), [query, series, sort, filter]);
-  const [mode, setMode] = useState(session?.mode ?? 'cover');
-  const [volumes, setVolumes] = useState<Volume[]>();
-  const [loadError, setLoadError] = useState(false);
-  const [editingSpine, setEditingSpine] = useState(false);
-  const [target, setTarget] = useState<Spine>();
-  const spine = mode === 'spine';
-  useEffect(() => {
-    if (session) Object.assign(session, { query, sort, filter });
-  }, [session, query, sort, filter]);
-  useEffect(() => {
-    if (!spine) {
-      setVolumes(undefined);
-      return;
-    }
-    let active = true;
-    setLoadError(false);
-    indexedVolumes()
-      .then((rows) => {
-        if (active) setVolumes(rows);
-      })
-      .catch(() => {
-        if (active) setLoadError(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [spine, series]);
-  function toggleMode() {
-    const next = spine ? 'cover' : 'spine';
-    if (session) session.mode = next;
-    setMode(next);
-    const prefs = require('../../preferences') as typeof import('../../preferences');
-    prefs.saveShelfMode(next).catch(() => Alert.alert('无法保存书架模式'));
-  }
-  const rows = useMemo(
-    () => (spine && volumes ? packRows(visible, volumes, width - grid.pageInset * 2, fontScale) : []),
-    [visible, volumes, width, grid.pageInset, fontScale, spine],
-  );
-  const list = React.useRef<FlashList<LibrarySeries | SpineRow>>(null);
-  // A rotation can emit several intermediate layouts. Only a user scroll
-  // can replace the saved volume, never the recycled rows during restoration.
-  const dragged = React.useRef(false);
-  const listKey = spine ? 'spine-' + width + '-' + fontScale + '-' + !!volumes : 'cover-' + grid.columns;
-  React.useLayoutEffect(() => {
-    dragged.current = false;
-  }, [listKey]);
-  const anchor = session?.anchor;
-  const anchorIndex = !anchor
-    ? 0
-    : spine
-      ? rows.findIndex((row) =>
-          row.books.some((book) =>
-            anchor.volumeId != null ? book.volume.id === anchor.volumeId : book.series.id === anchor.seriesId,
-          ),
-        )
-      : visible.findIndex((book) => book.id === anchor.seriesId);
-  const remember = React.useCallback(
-    ({ viewableItems }: { viewableItems: { item: LibrarySeries | SpineRow }[] }) => {
-      const top = viewableItems[0]?.item;
-      if (!session || !top || !dragged.current || 'books' in top) return;
-      session.anchor = { seriesId: top.id };
-    },
-    [session],
-  );
-  const open = React.useCallback((book: Spine) => openVolume?.(book.series, book.volume.id), [openVolume]);
-  const manage = React.useCallback((book: Spine) => {
-    setTarget(book);
-    select(book.series);
-  }, []);
   const featured = series
     .filter((item) => item.currentChapterId !== null)
     .reduce<
@@ -165,43 +88,13 @@ function SeriesLibrary({
   }, [searching]);
   return (
     <>
-      <FlashList<LibrarySeries | SpineRow>
-        key={listKey}
-        onScrollBeginDrag={() => {
-          dragged.current = true;
-        }}
-        onScroll={
-          spine
-            ? (event) => {
-                if (!session || !dragged.current) return;
-                const offset = event.nativeEvent.contentOffset.y - (list.current?.firstItemOffset ?? 0);
-                const first = rows[Math.max(0, Math.floor(offset / SPINE_ROW_HEIGHT))]?.books[0];
-                if (first) session.anchor = { seriesId: first.series.id, volumeId: first.volume.id };
-              }
-            : undefined
-        }
-        ref={list}
-        initialScrollIndex={anchorIndex > 0 ? anchorIndex : undefined}
-        onLoad={() => {
-          if (anchorIndex <= 0) return;
-          const mounted = list.current;
-          requestAnimationFrame(() => {
-            if (!mounted || list.current !== mounted || dragged.current) return;
-            if (spine)
-              mounted.scrollToOffset({
-                offset: mounted.firstItemOffset + anchorIndex * SPINE_ROW_HEIGHT,
-                animated: false,
-              });
-            else mounted.scrollToIndex({ index: anchorIndex, animated: false });
-          });
-        }}
-        drawDistance={spine ? 160 : undefined}
-        onViewableItemsChanged={remember}
+      <FlashList
+        key={grid.columns}
         estimatedListSize={{ width, height }}
-        estimatedItemSize={spine ? SPINE_ROW_HEIGHT : grid.cardWidth * 1.5 + 80 * fontScale}
+        estimatedItemSize={grid.cardWidth * 1.5 + 80 * fontScale}
         extraData={`${width}:${fontScale}`}
-        data={spine ? rows : visible}
-        numColumns={spine ? 1 : grid.columns}
+        data={visible}
+        numColumns={grid.columns}
         keyExtractor={(item) => String(item.id)}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ padding: compactSearch ? 4 : 16, paddingHorizontal: grid.pageInset }}
@@ -275,27 +168,18 @@ function SeriesLibrary({
             <SectionHeader
               title={searching ? '搜索结果' : filter}
               trailing={
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
-                    {visible.length} 部
-                  </Text>
-                  <IconButton
-                    name={spine ? 'grid-outline' : 'library-outline'}
-                    label={spine ? '切换封面模式' : '切换书脊模式'}
-                    onPress={toggleMode}
-                  />
-                  <IconButton name="options-outline" label="排序和筛选" onPress={() => setOptions(true)} />
+                <View style={{flexDirection:'row', alignItems:'center'}}>
+                <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
+                  {visible.length} 部
+                </Text>
+                <IconButton name="options-outline" label="排序和筛选" onPress={() => setOptions(true)} />
                 </View>
               }
             />
           </View>
         }
         ListEmptyComponent={
-          spine && loadError ? (
-            <Notice message="无法读取卷册索引，请切换视图重试" error />
-          ) : spine && !volumes ? (
-            <ActivityIndicator />
-          ) : series.length === 0 ? (
+          series.length === 0 ? (
             <EmptyState
               title="尚未设置漫画库"
               description="选择漫画源，每个一级子文件夹会作为一本作品，其中的文件按章节整理。"
@@ -310,135 +194,35 @@ function SeriesLibrary({
             />
           )
         }
-        renderItem={({ item, index }) =>
-          'books' in item ? (
-            <SpineStrip row={item} open={open} manage={manage} />
-          ) : (
-            <View
-              style={{
-                paddingLeft: (grid.gutter * (index % grid.columns)) / grid.columns,
-                paddingRight: (grid.gutter * (grid.columns - 1 - (index % grid.columns))) / grid.columns,
-              }}
-            >
-              <SeriesCard
-                coverFit="cover"
-                onLongPress={() => {
-                  setTarget(undefined);
-                  select(item);
-                }}
-                series={item}
-                index={index}
-                onPress={() => openSeries(item)}
-              />
-            </View>
-          )
-        }
+        renderItem={({ item, index }) => (
+          <View
+            style={{
+              paddingLeft: (grid.gutter * (index % grid.columns)) / grid.columns,
+              paddingRight: (grid.gutter * (grid.columns - 1 - (index % grid.columns))) / grid.columns,
+            }}
+          >
+            <SeriesCard coverFit="cover" onLongPress={() => select(item)} series={item} index={index} onPress={() => openSeries(item)} />
+          </View>
+        )}
       />
       <FloatingPanel visible={options} onClose={() => setOptions(false)} maxHeight="85%">
-        <PanelHeader
-          title="排序和筛选"
-          trailing={<IconButton name="checkmark" label="完成" onPress={() => setOptions(false)} />}
-        />
-        <ScrollView style={{ flexShrink: 1 }}>
+        <PanelHeader title="排序和筛选" trailing={<IconButton name="checkmark" label="完成" onPress={() => setOptions(false)} />} />
+        <ScrollView style={{ flexShrink:1 }}>
           <SectionHeader compact title="排序方式" />
-          {sorts.map((value) => (
-            <SettingsRow
-              key={value}
-              title={value}
-              onPress={() => setSort(value)}
-              control={
-                sort === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.primary} /> : false
-              }
-            />
-          ))}
+          {sorts.map(value => <SettingsRow key={value} title={value} onPress={() => setSort(value)}
+            control={sort === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.primary}/> : false} />)}
           <SectionHeader compact title="阅读状态" />
-          {filters.map((value) => (
-            <SettingsRow
-              key={value}
-              title={value}
-              onPress={() => setFilter(value)}
-              control={
-                filter === value ? (
-                  <Ionicons name="checkmark" size={22} color={tokens.colors.primary} />
-                ) : (
-                  false
-                )
-              }
-            />
-          ))}
+          {filters.map(value => <SettingsRow key={value} title={value} onPress={() => setFilter(value)}
+            control={filter === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.primary}/> : false} />)}
         </ScrollView>
       </FloatingPanel>
-      <FloatingPanel
-        visible={!!selected}
-        onClose={() => {
-          setEditingSpine(false);
-          select(undefined);
-        }}
-      >
-        {editingSpine && target ? (
-          <SpineEditor
-            book={target}
-            close={() => {
-              setEditingSpine(false);
-              select(undefined);
-            }}
-            saved={(spineUri) => {
-              setVolumes((old) => old?.map((v) => (v.id === target.volume.id ? { ...v, spineUri } : v)));
-              setEditingSpine(false);
-              select(undefined);
-            }}
-          />
-        ) : (
-          selected && (
-            <ScrollView style={{ flexShrink: 1 }}>
-              <PanelHeader
-                title={selected.title}
-                trailing={<IconButton name="close" label="关闭操作" onPress={() => select(undefined)} />}
-              />
-              {target ? (
-                <SettingsRow
-                  title="打开此卷"
-                  description={target.label}
-                  onPress={() => {
-                    select(undefined);
-                    open(target);
-                  }}
-                />
-              ) : (
-                <SettingsRow
-                  title={selected.currentChapterId ? '继续阅读' : '开始阅读'}
-                  onPress={() => {
-                    select(undefined);
-                    continueSeries(selected);
-                  }}
-                />
-              )}
-              {target && Platform.OS === 'android' && (
-                <SettingsRow
-                  title="原版书脊"
-                  description={
-                    target.volume.spineUri ? '已设置 · 查看或更换' : '当前为默认样式 · 从本卷查找或导入'
-                  }
-                  onPress={() => setEditingSpine(true)}
-                />
-              )}
-              <SettingsRow
-                title="作品详情"
-                onPress={() => {
-                  select(undefined);
-                  openSeries(selected);
-                }}
-              />
-              <SettingsRow
-                title="作品设置"
-                onPress={() => {
-                  select(undefined);
-                  openSeries(selected, true);
-                }}
-              />
-            </ScrollView>
-          )
-        )}
+      <FloatingPanel visible={!!selected} onClose={() => select(undefined)}>
+        {selected && <ScrollView style={{flexShrink:1}}>
+          <PanelHeader title={selected.title} trailing={<IconButton name="close" label="关闭操作" onPress={() => select(undefined)} />} />
+          <SettingsRow title={selected.currentChapterId ? '继续阅读' : '开始阅读'} onPress={() => { select(undefined); continueSeries(selected); }} />
+          <SettingsRow title="作品详情" onPress={() => { select(undefined); openSeries(selected); }} />
+          <SettingsRow title="作品设置" onPress={() => { select(undefined); openSeries(selected,true); }} />
+        </ScrollView>}
       </FloatingPanel>
     </>
   );

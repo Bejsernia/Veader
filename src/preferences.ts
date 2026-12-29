@@ -16,9 +16,7 @@ export type ReaderPreferences = {
   doubleCoverSolo?: boolean;
   doubleOrder?: 'natural' | 'reverse';
 };
-export type ShelfMode = 'cover' | 'spine';
 type Preferences = {
-  shelfMode?: ShelfMode;
   autoBangumi?: boolean;
   bangumiLanguage?: BangumiLanguage;
   palette?: Palette;
@@ -85,12 +83,3 @@ export async function loadReaderPreferences(): Promise<ReaderPreferences> {
 }
 
 export const saveReaderPreferences = (reader: ReaderPreferences) => updatePreferences({ reader });
-
-export async function loadShelfMode(): Promise<ShelfMode> {
-  await pending;
-  return (await readPreferences()).shelfMode === 'spine' ? 'spine' : 'cover';
-}
-
-export function saveShelfMode(shelfMode: ShelfMode) {
-  return updatePreferences({ shelfMode });
-}

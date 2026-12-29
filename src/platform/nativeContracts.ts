@@ -18,8 +18,7 @@ export type RenderPageInput = {
 export type PrefetchInput = RenderPageInput & { pageIndexes: number[] };
 
 export type DocumentReaderModule = {
-  saveSpine?: (uri: string, key: string, left: number, right: number) => Promise<string>;
-  inspectCover?: (uri: string) => Promise<{ ratio: number; color: string; accent?: number } | null>;
+  inspectCover?: (uri: string) => Promise<{ ratio: number; color: string } | null>;
   getInfo?: (uri: string, format?: BookFormat) => Promise<ContentInfo | { pageCount?: number; title?: string; author?: string; imageRecords?: number[] }>;
   openSession?: (input: OpenSessionInput) => Promise<string>;
   renderPage?: (input: RenderPageInput) => Promise<PageResult | string>;

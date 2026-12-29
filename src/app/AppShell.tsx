@@ -1,5 +1,3 @@
-import { loadShelfMode } from '../preferences';
-import type { ShelfSession } from '../features/library/shelf';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Button } from '../ui/components/button';
 import { useTabLayout } from '../ui/tab-layout';
@@ -21,8 +19,6 @@ import { cleanupStaleSessionCache } from '../cache';
 import { chapterPrefetcher } from '../reader/chapter-prefetcher';
 
 export type LibraryFeatureProps = {
-  session?: ShelfSession;
-  openVolume?: (series: LibrarySeries, id: number) => void;
   series: LibrarySeries[];
   importing: boolean;
   refreshError?: string;
@@ -83,7 +79,6 @@ export type FeatureComponents = {
 export function AppShell({ features }: { features: FeatureComponents }) {
   const { isDark, tokens } = useTheme();
   const { railWidth, bottomSpace } = useTabLayout();
-  const shelf = useRef<ShelfSession>({});
   const [tab, setTab] = useState<Tab>('library');
   const [categoryTag, setCategoryTag] = useState<LibraryTag>();
   const [screen, setScreen] = useState<Screen>('main');
@@ -175,8 +170,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     const bootstrap = async () => {
       try {
         await libraryRepository.initialize();
-        const [fastSeries, mode] = await Promise.all([libraryRepository.listSeries(), loadShelfMode()]);
-        shelf.current.mode = mode;
+        const fastSeries = await libraryRepository.listSeries();
         if (!active) return;
         setSeries(fastSeries);
         setLibraryReady(true);
@@ -272,7 +266,6 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     chapter: StoredChapter | undefined,
     owner: LibrarySeries | undefined = selectedSeries,
     position?: 'start' | 'end',
-    volumeId?: number,
   ) => {
     const generation = ++openingGeneration.current;
     setManageSeries(false);
@@ -282,10 +275,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       if (!chapter && owner) {
         const chapters = await libraryRepository.listChapters(owner.id);
         if (generation !== openingGeneration.current) return;
-        chapter = volumeId == null
-          ? chapters.find(item => item.id === owner.currentChapterId) || chapters[0]
-          : chapters.find(item => item.id === volumeId);
-        if (!chapter && volumeId != null) throw new Error('章节已不存在，请刷新作品');
+        chapter = chapters.find(item => item.id === owner.currentChapterId) || chapters[0];
         if (!chapter) return;
         setSelectedSeries(owner);
         setSeriesChapters(chapters);
@@ -306,7 +296,6 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       sourceRelease.current?.();
       sourceRelease.current = acquired.release;
       const localChapter = acquired.chapter;
-      if (tab === 'library') shelf.current.anchor = {seriesId:latest.seriesId,volumeId:latest.id};
       setReaderInitialPosition(position);
       setSelectedStored({ ...localChapter, author: owner?.author || localChapter.author || '' });
       setScreen('document');
@@ -315,7 +304,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       if (screen === 'document') throw reason;
       Alert.alert('无法打开章节', reason instanceof Error ? reason.message : String(reason), [
         { text: '取消', style: 'cancel' },
-        { text: '重试', onPress: () => void openChapter(chapter, owner, position, volumeId) },
+        { text: '重试', onPress: () => void openChapter(chapter, owner, position) },
       ]);
     } finally {
       if (generation === openingGeneration.current) setOpening(false);
@@ -443,8 +432,6 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     </View>
   ) : tab === 'library' ? (
     <features.Library
-      session={shelf.current}
-      openVolume={(owner,id) => void openChapter(undefined,owner,undefined,id)}
       series={series}
       importing={importing}
       refreshError={refreshError}

@@ -1,5 +1,5 @@
 import {
-  loadAppearance, loadShelfMode, saveShelfMode,
+  loadAppearance,
   loadAutoBangumi,
   loadBangumiLanguage,
   saveBangumiLanguage,
@@ -47,12 +47,4 @@ it('requires explicit consent for automatic lookup and persists it alongside rea
   expect(await loadBangumiLanguage()).toBe('ja');
   expect(await loadAutoBangumi()).toBe(true);
   expect(await loadReaderPreferences()).toEqual({ volume: true, crop: true });
-});
-
-it('defaults to covers and serializes spine preference with reader updates', async () => {
-  mockStored = '{}';
-  expect(await loadShelfMode()).toBe('cover');
-  await Promise.all([saveShelfMode('spine'),saveReaderPreferences({crop:true})]);
-  expect(await loadShelfMode()).toBe('spine');
-  expect(await loadReaderPreferences()).toEqual({crop:true});
 });

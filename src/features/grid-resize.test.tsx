@@ -1,15 +1,3 @@
-import { SpineEditor } from './library/SpineEditor';
-import { getDocumentReader } from '../platform/nativeContracts';
-jest.mock('../platform/nativeContracts', () => ({...jest.requireActual('../platform/nativeContracts'),getDocumentReader:jest.fn()}));
-jest.mock('expo-file-system',()=>({documentDirectory:'file:///docs/'}));
-jest.mock('./library/jacket-pages',()=>({jacketPages:async()=>({
-  matches:[{width:2400,height:1600,uri:'file:///wrap.jpg',strip:{left:0.47,right:0.53},page:2}],
-  checked:8,count:150,failed:0,close:async()=>undefined,
-})}));
-import { rowBindings, SpineStrip } from './library/SpineStrip';
-import { indexedVolumes } from './library/spines';
-jest.mock('./library/spines', () => ({...jest.requireActual('./library/spines'),indexedVolumes: jest.fn()}));
-jest.mock('../preferences', () => ({saveShelfMode: jest.fn(async()=>undefined)}));
 import { FlashList } from '@shopify/flash-list';
 import React from 'react';
 import { FlatList } from 'react-native';
@@ -162,36 +150,6 @@ it.each([true, false].flatMap(dark => [320, 390, 768, 1024].flatMap(width =>
   expect(shelf.UNSAFE_getByType(FlashList).props.data).toHaveLength(0);
   fireEvent.press(shelf.getByText('在读'));
   expect(shelf.UNSAFE_getByType(FlashList).props.data).toHaveLength(1);
-  fireEvent.press(shelf.getByLabelText('完成'));
-  const file = {id:3,seriesId:1,filename:'Sample_02.pdf',title:'Sample',progress:0.5};
-  jest.mocked(indexedVolumes).mockResolvedValueOnce([file]);
-  fireEvent.press(shelf.getByLabelText('切换书脊模式'));
-  await waitFor(()=> expect(shelf.UNSAFE_getByType(FlashList).props.data[0]?.books[0].volume).toEqual(file));
-  const row = shelf.UNSAFE_getByType(FlashList).props.data[0];
-  const bindings = rowBindings(row,dark);
-  expect(bindings[0]).toMatchObject({id:3, dark, series:1, number:'2', source:'',read:true,vertical:true});
-  expect(bindings[0]?.description).toContain('第2卷，Sample_02，已读50%');
-  const manage = jest.fn();
-  const openBook = jest.fn();
-  const strip = render(<SpineStrip row={row} open={openBook} manage={manage}/>);
-  const binding = strip.getByLabelText(/第2卷，Sample_02，已读50%/);
-  fireEvent.press(binding);
-  fireEvent(binding,'longPress');
-  expect(openBook).toHaveBeenCalledWith(row.books[0]);
-  expect(manage).toHaveBeenCalledWith(row.books[0]);
-  const saveSpine = jest.fn(async()=> 'file:///docs/covers/spines/1-3.png');
-  jest.mocked(getDocumentReader).mockReturnValue({saveSpine} as any);
-  const saved = jest.fn();
-  const editor=render(<SpineEditor book={row.books[0]} close={jest.fn()} saved={saved}/>);
-  expect(editor.getByText('导入书衣或书脊图')).toBeTruthy();
-  fireEvent.press(editor.getByText('从本卷查找书衣'));
-  fireEvent.press(await editor.findByLabelText('左边界右移0.2%'));
-  expect(saveSpine).not.toHaveBeenCalled();
-  fireEvent.press(editor.getByText('确认使用这条书脊'));
-  await waitFor(()=>expect(saved).toHaveBeenCalledWith('file:///docs/covers/spines/1-3.png'));
-  expect(saveSpine).toHaveBeenCalledWith('file:///wrap.jpg','1-3',0.472,0.53);
-  editor.unmount();
-  jest.mocked(getDocumentReader).mockReset();
 });
 
 it.each([0, 3, 100, 1000])('keeps %i books in a virtualized searchable library', (count) => {
@@ -243,42 +201,4 @@ it('switches to one column at large text without columnWrapperStyle', () => {
   );
   expect(screen.UNSAFE_getByType(FlashList).props.numColumns).toBe(1);
   mockWindow.fontScale = 1;
-});
-
-it('keeps the actual volume during intermediate rotation layouts until another user scroll', async () => {
-  const files = Array.from({length:100}, (_,index) => ({
-    id:index+1,seriesId:1,title:'Book',filename:'Book_' + (index+1) + '.pdf',progress:0,
-  }));
-  jest.mocked(indexedVolumes).mockResolvedValueOnce(files);
-  const session = {mode:'spine' as const,anchor:{seriesId:1,volumeId:50}};
-  const library = <SeriesLibrary session={session} series={[{id:1,title:'Book',currentChapterId:null} as LibrarySeries]}
-    importing={false} refreshLibraries={jest.fn()} openSeries={jest.fn()} continueSeries={jest.fn()} openSources={jest.fn()} />;
-  const screen = render(library);
-  const list = () => screen.UNSAFE_getByType(FlashList).props;
-  await waitFor(()=>expect(list().data.length).toBeGreaterThan(2));
-  for (const width of [700,900,375]) {
-    mockWindow.width = width;
-    screen.rerender(React.cloneElement(library));
-    const props = list();
-    props.onScroll({nativeEvent:{contentOffset:{y:0}}});
-    props.onViewableItemsChanged({viewableItems:[{item:props.data[0]}]});
-    expect(props.data[props.initialScrollIndex].books.some((book:any)=>book.volume.id===50)).toBe(true);
-    expect(session.anchor.volumeId).toBe(50);
-  }
-  list().onScrollBeginDrag();
-  list().onScroll({nativeEvent:{contentOffset:{y:0}}});
-  expect(session.anchor.volumeId).toBe(1);
-});
-
-it('keeps series typography and independent progress without inventing original imagery', () => {
-  const series = {id:8,title:'短篇集',chapterCount:3} as LibrarySeries;
-  const books = ['sample','卷02','卷03'].map((label,i) => ({
-    series, volume:{id:i+1,seriesId:8,title:label,filename:label,progress:i===0 ? 0.5 : 0},
-    label, width:26, gap:1, number:i===0 ? undefined : String(i+1),
-  }));
-  const entries = rowBindings({id:'row',books},false);
-  expect(entries.map(b=>b.number)).toEqual(['◇','2','3']);
-  expect(new Set(entries.map(b=>b.title)).size).toBe(1);
-  expect(entries.map(b=>b.source)).toEqual(['','','']);
-  expect(entries.map(b=>b.read)).toEqual([true,false,false]);
 });

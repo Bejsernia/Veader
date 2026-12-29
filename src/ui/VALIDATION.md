@@ -117,41 +117,8 @@ Remote details passed 24 component combinations (light/dark, 320/390/768/1024 dp
 
 Checked light/dark × 320/390/768/1024 dp × 1/1.3/2 in component tests for the filter, long title, missing artwork and independent actions. Reader tests cover slow movement, acceleration, cancellation, duplicate release, RTL, LTR, vertical and both double-page layouts. Release build on Android 14 emulator showed portrait and landscape shelves in dark mode and light tablet detail at 220 dpi / 1.3. Slow drag 1→3, fast 3→8, swipe to volume 2 page 1. Frame-by-frame motion and every native matrix combination remain unverified.
 
-## 2026-12-29 · Volume shelf
+## 2026-12-29 · 恢复封面书架
 
-- React Native tests cover both themes × 320/390/768/1024 dp × font scales 1/1.3/2. Assertions cover status, mode switch, row data, full accessibility label, press and long press. An additional regression test keeps the chosen volume across transient width changes. These tests do not measure native glyph bounds.
-- Emulator 5562, Android 14 release, 1080×2400 at 420 dpi, emulation renderer. 81 series / 1,602 entries including two offline eight-page PDFs and 1,600 index-only fixtures. The FTP server stayed off. Missing artwork, series thumbnails, Latin rotation and vertical Chinese were sampled visually. At 320 dp and 2× text in light mode the section title wrapped and both buttons remained visible. Long press reached the correct series settings. Tapping adjacent spines restored Sample_01 page 8 and Sample_02 page 1. Relaunch retained the mode.
-- Measurements below are individual runs with a warm filesystem and a cold app process. Android launch and warm return use am start -W. Shelf is the first visible sample of the populated continue panel, not a synchronization barrier for every thumbnail. PDF times include input and screen sampling overhead. Swipe from volume 1 page 8 to volume 2 page 1. gfxinfo reset then six 330 ms swipes, meminfo after settling. T7 native rendering measurements precede the final rotation-anchor change.
-
-| Build | Cold ms | Shelf sample ms | Hot ms | PDF page 1 ms | Across chapters ms | P95 ms | Janky frames | PSS KiB |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| T6 covers | 430 | 2828 | 44 | 1578 | 1890 | 17 | 1/187 | 176376 |
-| T7 covers | 416 | 2968 | 32 | 1391 | 1297 | 24 | 2/190 | 180117 |
-| T7 spines | 411 | 2375 | 53 | 1922 | 1328 | 36 | 3/192 | 192542 |
-
-The initial layered implementation reached 46 ms P95 and 220591 KiB. Android custom drawing reduced the number of views. Two further scroll passes measured 29/29 ms and 193945/191333 KiB. Spines remain heavier than covers. These short emulator samples cannot establish long-term memory stability or predict hardware performance. No iOS device was tested.
-
-The final build kept Sample Book 10 volume 17 in view in landscape and restored it at the left edge on rotating back. Final scroll P95 36 ms, 3/190 janky frames and PSS 193732 KiB. PSS after 2/4/6 mode switches was 197571/194947/198839 KiB. On the original 24-series device, long press on 伊藤润二爱藏版 volume 2 showed the right file and opened the 11-entry detail with the Bangumi volume titles. Restored cover mode without opening a chapter.
-
-## 2026-12-29 · Original device, real library and printed spines
-
-Android 14 emulator 5560 only, 1080×2400 at 420 dpi, same software renderer, same 24-series shelf (21 NAS and 3 local), release APK. The five local samples matched SHA-256 of the original PDFs/EPUBs/MOBIs under book/. Search for sample returned death-note ×3, one-piece and fuji. Each series opened the correct long-press menu. NAS 銀魂 volume 2 resolved to the correct file. The five local spines fit on one row, so no separate local scroll estimate is meaningful. No reading positions were intentionally changed. No synthetic library was used.
-
-Reset gfxinfo per pass, then three 330 ms swipes in each direction. Each pair of columns reports P95 in ms for each pass and total missed deadlines. Sequence C S S C C S, reversed for the second final block. Results include all slow runs.
-
-| Build / condition | Cover P95 | Spine P95 | Cover jank | Spine jank |
-| --- | --- | --- | --- | --- |
-| Original | 36, 42, 32 | 46, 40, 44 | 23/449 | 49/425 |
-| Row renderer, first design | 32, 28, 31 | 29, 22, 21 | 11/463 | 7/449 |
-| Final, slowdown began mid-run | 31, 113, 129 | 26, 20, 113 | 116/279 | 65/375 |
-| Final, reversed | 150, 113, 129 | 101, 113, 105 | 155/190 | 168/204 |
-| Final, window activated | 101, 121 | 105, 101 | 113/139 | 122/147 |
-| Final, app restarted | 117 | 113 | 59/73 | 56/74 |
-
-The Android Settings list also measured 44/58 janky frames and 200 ms P95 during the slow period. The cause is unconfirmed. The final modes were comparable in paired slow tests, but stable absolute smoothness remains unverified. Cold app launch 728 ms initially, 3254 ms during the slowdown. Post-restart PSS 200142 KiB cover and 225067 KiB spine. No emulator restart or system tuning. Component tests covered both themes × 320/390/768/1024 dp × 1/1.3/2 for row data, labels and controls. Native layout and printed color sampled at the existing phone settings only. No iOS run.
-
-## 2026-12-29 · Original spine and default binding
-
-Android 14 emulator 5560, existing 24 works. Visually checked default title, number, series colors and imprint for Gintama. Long press → 原版书脊 → 从本卷查找书衣 examined eight boundary pages in the 208-page NAS volume 1. No match. The local 44-page Fuji PDF exposed a narrow afterword on page 44. Verified that it required confirmation and dismissed it without saving. The continue position stayed on Gintama 71. None of the 18 local source books had a wide jacket in the inspected page/image dimensions.
-
-Component tests ran at 320/390/768/1024 dp, light/dark, font scales 1/1.3/2 with a mocked jacket, crop adjustment and explicit confirmation. Tests cover isolation by series and chapter, missing images, invalid pages, release and cancellation. No true jacket was available for an on-device positive save test. Automatic fold detection and iOS editing are not included.
+书脊默认样式未获认可，撤回 c891762 至 1ded828 的原型，暂停排期。探索记录见 docs/design/spine-exploration.md，源代码保留在本地分支 codex/spine-exploration。
+恢复 cb322f4 的布局，npm run test:all 通过 44 套件、303 项测试。布局自动化覆盖明暗主题、320/390/768/1024dp 与字号 1/1.3/2 的 24 种组合，未逐一重拍截图。
+在原 emulator-5560 从书脊模式覆盖安装回退版后冷启动，深色双列封面正常，显示 24 部作品、《银魂》第 71/77 章及排序和筛选入口，未见书脊按钮。
