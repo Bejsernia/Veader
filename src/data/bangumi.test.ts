@@ -1,8 +1,22 @@
 import { getBangumiCatalog, getBangumiSubject, identifyBangumi, preferredLanguage, searchBangumi, searchTitle, subjectId } from './bangumi';
 import { loadBangumiLanguage } from '../preferences';
 jest.mock('../preferences', () => ({ loadBangumiLanguage: jest.fn(async () => 'zh') }));
-import { catalogTitle } from './bangumi-catalog';
+import { catalogTitle, parseCatalog, volumeList } from './bangumi-catalog';
 import type { LibrarySeries } from '../domain/models';
+
+it('matches numbered single volumes across title formats and repairs cached missing numbers', () => {
+  const entries = volumeList([
+    { type: 1, relation: '单行本', name: '漫画 ０１', name_cn: '开端' },
+    { type: 1, relation: '单行本', name: '続き', name_cn: '漫画 第2卷' },
+  ]);
+  expect(catalogTitle('[漫画]卷01.epub', entries)).toBe('开端');
+  expect(catalogTitle('漫画 Vol-02.pdf', entries)).toBe('漫画 第2卷');
+  expect(catalogTitle('第1卷-第2卷.pdf', entries)).toBeUndefined();
+  expect(catalogTitle('Vol.1–Vol.2.pdf', entries)).toBeUndefined();
+  expect(catalogTitle('卷[01]-卷[02].pdf', entries)).toBeUndefined();
+  const cached = parseCatalog(JSON.stringify([{ kind: 'volume', title: '开端', originalTitle: '漫画 01' }]));
+  expect(catalogTitle('卷[01].mobi', cached)).toBe('开端');
+});
 
 const signal = new AbortController().signal;
 const manga = {

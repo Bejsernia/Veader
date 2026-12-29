@@ -13,13 +13,22 @@ function entry(kind: CatalogEntry['kind'], number: number | undefined, item: Vol
   return { kind, number, title, originalTitle: title !== item.name ? item.name : undefined };
 }
 
+function volumeNumber(title?: string) {
+  const text = title?.normalize('NFKC').trim();
+  if (!text || isRange(normalizeTitle(text))) return undefined;
+  const match = text.match(/(?:巻|卷|册|冊|vol\.?)\s*(\d+)|(\d+)\s*[卷巻册冊]/i)
+    ?? text.match(/[\[(]\s*(\d+)\s*[\])]/)
+    ?? text.match(/第\s*(\d+)$/)
+    ?? text.match(/(?:^|\s)(\d{1,3})$/);
+  const number = Number(match?.[1] ?? match?.[2]);
+  return number > 0 ? number : undefined;
+}
+
 export function volumeList(rows: Volume[]) {
-  return rows.filter(item => item.type === 1 && item.relation === '单行本' && item.name?.trim())
+  return rows.filter(item => item.type === 1 && item.relation === '单行本' && (item.name?.trim() || item.name_cn?.trim()))
     .map(item => {
-      const text = item.name.normalize('NFKC');
-      const n = text.match(/\((\d+)\)|(?:第|巻|卷|vol\.?)\s*(\d+)|(\d+)\s*[卷巻册冊]/i);
-      const number = Number(n?.[1] ?? n?.[2] ?? n?.[3]);
-      return entry('volume', number > 0 ? number : undefined, item);
+      const number = volumeNumber(item.name) ?? volumeNumber(item.name_cn);
+      return entry('volume', number, item);
     })
     .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity));
 }
@@ -34,11 +43,15 @@ function normalizeTitle(name: string) {
     .replace(/^\[kmoe\]/i, '').replace(/[\s_·:：]/g, '');
 }
 
+function isRange(name: string) {
+  return /\d+[\])]?([卷巻册冊话話章回])?[-~〜—–至到](?:第|[卷巻册冊话話章回]|vol\.?|ch\.?)?[.\-]?[\[(]?\d+/.test(name);
+}
+
 // The file's index in a folder is not the volume number. A file can span several chapters.
 export function catalogTitle(filename: string, catalog: CatalogEntry[]) {
   const name = normalizeTitle(filename);
-  if (/\d+[卷巻册冊话話章回]?[-~—–至到]\d+/.test(name)) return undefined;
-  const numbered = name.match(/(?:第)?([卷巻册冊话話章回]|vol\.?|ch\.?)(\d+)|(?:第)?(\d+)([卷巻册冊话話章回])/);
+  if (isRange(name)) return undefined;
+  const numbered = name.match(/(?:第)?([卷巻册冊话話章回]|vol\.?|ch\.?)[.\-]?[\[(]?(\d+)|(?:第)?(\d+)([卷巻册冊话話章回])/);
   const bareNumber = name.match(/^(?:\d+|\(\d+\))$/);
   const inferred = bareNumber && catalog.every(item => item.kind === catalog[0]?.kind);
   const kind = numbered && /[卷巻册冊]|vol/.test(numbered[1] ?? numbered[4]!) ? 'volume' : 'episode';
@@ -53,7 +66,10 @@ export function parseCatalog(json?: string | null): CatalogEntry[] {
   if (!json) return [];
   try {
     const entries = JSON.parse(json);
-    return Array.isArray(entries) ? entries.filter(item => typeof item?.title === 'string') : [];
+    return Array.isArray(entries) ? entries.filter(item => typeof item?.title === 'string').map(item =>
+      item.kind === 'volume' && item.number == null
+        ? { ...item, number: volumeNumber(item.originalTitle) ?? volumeNumber(item.title) }
+        : item) : [];
   } catch {
     return [];
   }

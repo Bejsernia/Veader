@@ -119,6 +119,19 @@ it('applies all available automatic fields before any pending catalog and keeps 
   expect(mockDelete).not.toHaveBeenCalledWith(series.coverUri, expect.anything());
 });
 
+it('keeps same-subject volume titles when only episodes arrive, including late writes', async () => {
+  const old = { ...series, bangumi: { id: 3510, originalTitle: 'ONE PIECE', manual: true } };
+  const volume = { kind: 'volume', number: 1, title: '第一卷' };
+  const episode = { kind: 'episode' as const, number: 1, title: '第一话' };
+  const row = { ...current, matched: 7, subject_id: 3510, catalog_json: JSON.stringify([volume]) };
+  mockFirst.mockResolvedValueOnce(row);
+  await applyBangumi(old, { ...subject, catalog: [episode] }, defaultFields());
+  expect(JSON.parse(mockRun.mock.calls[0][9])).toEqual([volume, episode]);
+  mockFirst.mockResolvedValueOnce(row);
+  await storeBangumiCatalog(7, 3510, [episode]);
+  expect(JSON.parse(mockRun.mock.calls.at(-1)[1])).toEqual([volume, episode]);
+});
+
 it('clears a previous catalog when disabled and prevents a late response from restoring it', async () => {
   const old = { ...series, bangumi: { id: 3510, originalTitle: 'ONE PIECE', manual: true } };
   const entries = [{ kind: 'volume' as const, title: '第一册', number: 1 }];

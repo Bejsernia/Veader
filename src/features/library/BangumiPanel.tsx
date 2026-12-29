@@ -68,6 +68,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
   const request = useRef<AbortController>();
   const catalogRequest = useRef<AbortController>();
   const pendingCatalog = useRef<Promise<CatalogEntry[]>>();
+  const pendingVolumes = useRef<Promise<CatalogEntry[]>>();
   const pendingDetail = useRef<Promise<BangumiSubject>>();
   const cache = useRef(new Map<number, BangumiSubject>());
   const applying = useRef(false);
@@ -89,7 +90,10 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     const { signal } = controller;
     setCatalogError('');
     setCatalogLoading(true);
+    let publishVolumes!: (entries: CatalogEntry[]) => void;
+    pendingVolumes.current = new Promise(resolve => { publishVolumes = resolve; });
     pendingCatalog.current = getBangumiCatalog(subject.id, signal, entries => {
+      publishVolumes(signal.aborted ? [] : entries);
       if (!signal.aborted && entries.length) setCatalog(entries);
     }).then(result => {
       if (signal.aborted) return [];
@@ -112,7 +116,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
         setCatalogLoading(false);
       }
       return [];
-    });
+    }).finally(() => publishVolumes([]));
   };
 
   const preview = (subject: BangumiSubject, complete = false) => {
@@ -181,6 +185,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     setSaving(true);
     setError('');
     const lateCatalog = subject && fields?.catalog && catalogLoading ? pendingCatalog.current : undefined;
+    const lateVolumes = lateCatalog && !catalog.length ? pendingVolumes.current : undefined;
     try {
       const detail = subject ? await pendingDetail.current ?? subject : undefined;
       await applyBangumi(series, detail && { ...detail, catalog }, fields);
@@ -197,9 +202,12 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
       Alert.alert('资料已保存', '请重新打开书架查看更新');
     }
     if (lateCatalog && subject) {
-      void lateCatalog.then(async entries => {
-        if (await storeBangumiCatalog(series.id, subject.id, entries)) await onChanged();
-      }).catch(console.warn);
+      const saveEntries = async (entries: CatalogEntry[]) => {
+        if (entries.length && await storeBangumiCatalog(series.id, subject.id, entries)) await onChanged();
+      };
+      // Long series can take many episode requests. Show volumes as soon as they arrive.
+      void lateVolumes?.then(saveEntries).catch(console.warn);
+      void lateCatalog.then(saveEntries).catch(console.warn);
     }
   };
 

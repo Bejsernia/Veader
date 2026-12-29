@@ -142,6 +142,26 @@ it('saves the late catalog even if it finishes during the metadata write', async
   expect(changed).toHaveBeenCalledTimes(2);
 });
 
+it('refreshes late volumes without waiting for episode pagination', async () => {
+  let publish!: NonNullable<Parameters<typeof getBangumiCatalog>[2]>;
+  jest.mocked(getBangumiCatalog).mockImplementationOnce((_id, _signal, onVolumes) => {
+    publish = onVolumes!;
+    return new Promise(() => {});
+  });
+  jest.mocked(storeBangumiCatalog).mockResolvedValueOnce(true);
+  const changed = jest.fn();
+  const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={changed} />);
+  fireEvent.press(page.getByLabelText('搜索 Bangumi'));
+  fireEvent.press(await page.findByLabelText('选择 航海王 3510'));
+  fireEvent.press(page.getByLabelText('一键应用'));
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  page.unmount();
+  const volumes = [{ kind: 'volume' as const, number: 1, title: '第一卷' }];
+  await act(async () => publish(volumes));
+  expect(storeBangumiCatalog).toHaveBeenCalledWith(series.id, subject.id, volumes);
+  expect(changed).toHaveBeenCalledTimes(2);
+});
+
 it('does not apply pending titles after turning off the catalog', async () => {
   let finish!: (value: Awaited<ReturnType<typeof getBangumiCatalog>>) => void;
   jest.mocked(getBangumiCatalog).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));

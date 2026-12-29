@@ -2,7 +2,7 @@ import * as FileSystem from 'expo-file-system';
 import type { LibrarySeries } from '../domain/models';
 import { loadAutoBangumi } from '../preferences';
 import { BANGUMI_AGENT, getBangumiCatalog, getBangumiSubject, identifyBangumi, type BangumiSubject } from './bangumi';
-import type { CatalogEntry } from './bangumi-catalog';
+import { parseCatalog, type CatalogEntry } from './bangumi-catalog';
 import { getLibraryDatabase } from './database';
 import { isUnknownAuthor, replaceBangumiTags } from './tag-repository';
 import { runTransaction } from './transaction-queue';
@@ -50,12 +50,21 @@ type Current = {
   catalog_json?: string;
 };
 
+// Volume and episode lookups finish independently. Replace only the returned kinds.
+function mergedCatalog(entries: CatalogEntry[], previous?: string | null) {
+  const kinds = new Set(entries.map(item => item.kind));
+  const retained = kinds.size === 2 ? [] : parseCatalog(previous).filter(item => !kinds.has(item.kind));
+  return JSON.stringify(kinds.has('volume') ? [...entries, ...retained] : [...retained, ...entries]);
+}
+
 export async function storeBangumiCatalog(seriesId: number, subjectId: number, entries: CatalogEntry[]) {
   if (!entries.length) return false;
   const db = await getLibraryDatabase();
-  const json = JSON.stringify(entries);
   let changed = false;
   await runTransaction(db, async () => {
+    const current = await db.getFirstAsync<{ catalog_json: string | null }>(
+      'SELECT catalog_json FROM bangumi_matches WHERE series_id = ? AND subject_id = ?', seriesId, subjectId);
+    const json = mergedCatalog(entries, current?.catalog_json);
     // [] records an explicit opt-out. NULL means the initial lookup has not finished.
     const result = await db.runAsync(`UPDATE bangumi_matches SET catalog_json = ?
       WHERE series_id = ? AND subject_id = ? AND catalog_json IS NOT '[]' AND catalog_json IS NOT ?`,
@@ -101,7 +110,7 @@ export async function applyBangumi(
       const sameSubject = !!subject && subject.id === current.subject_id;
       let catalog: string | null = null;
       if (subject && fields?.catalog === false) catalog = '[]';
-      else if (subject?.catalog?.length) catalog = JSON.stringify(subject.catalog);
+      else if (subject?.catalog?.length) catalog = mergedCatalog(subject.catalog, sameSubject ? current.catalog_json : null);
       else if (sameSubject && current.catalog_json !== '[]') catalog = current.catalog_json ?? null;
       await db.runAsync(`INSERT OR REPLACE INTO bangumi_matches
         (series_id, subject_id, manual, original_title, title, author, cover_uri, summary, catalog_json)
