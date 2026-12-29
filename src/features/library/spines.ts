@@ -7,7 +7,7 @@ export type Volume = {
   filename: string;
   pages?: number;
   progress: number;
-  coverUri?: string;
+  spineUri?: string;
 };
 export type Spine = {
   volume: Volume;
@@ -85,8 +85,40 @@ export function packRows(series: LibrarySeries[], volumes: Volume[], space: numb
 export async function indexedVolumes() {
   const { getLibraryDatabase } = require('../../data/database') as typeof import('../../data/database');
   const db = await getLibraryDatabase();
-  return db.getAllAsync<Volume>(
+  const rows = await db.getAllAsync<Volume>(
     'SELECT id, series_id AS seriesId, chapter_title AS title, original_name AS filename, page_count AS pages, progress ' +
       'FROM chapters ORDER BY series_id, chapter_number, original_name, id',
   );
+  const fs = require('expo-file-system') as typeof import('expo-file-system');
+  const folder = fs.documentDirectory + 'covers/spines/';
+  const names = await fs.readDirectoryAsync(folder).catch(() => [] as string[]);
+  return attachSpines(rows, names, folder);
+}
+
+export function attachSpines(rows: Volume[], names: string[], folder: string) {
+  const latest = new Map<string, string>();
+  for (const name of names) {
+    const match = /^(\d+-\d+)-(\d{13})-[a-z0-9-]+\.png$/.exec(name);
+    if (match && name > (latest.get(match[1]!) ?? '')) latest.set(match[1]!, name);
+  }
+  return rows.map((row) => {
+    const file = latest.get(row.seriesId + '-' + row.id);
+    return file ? { ...row, spineUri: folder + file } : row;
+  });
+}
+
+export type Strip = { left: number; right: number };
+export function jacketStrip(width: number, height: number): Strip | undefined {
+  if (![width, height].every((value) => Number.isFinite(value) && value > 0)) return;
+  const ratio = width / height;
+  if (ratio >= 0.025 && ratio <= 0.28) return { left: 0, right: 1 };
+  if (ratio < 1.08 || ratio > 3.5) return;
+  const half = 0.045 / ratio;
+  return { left: 0.5 - half, right: 0.5 + half };
+}
+
+export function adjustStrip(strip: Strip, edge: keyof Strip, delta: number): Strip {
+  return edge === 'left'
+    ? { ...strip, left: Math.max(0, Math.min(strip.right - 0.005, strip.left + delta)) }
+    : { ...strip, right: Math.min(1, Math.max(strip.left + 0.005, strip.right + delta)) };
 }

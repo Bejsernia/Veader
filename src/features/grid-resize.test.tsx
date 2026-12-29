@@ -1,3 +1,11 @@
+import { SpineEditor } from './library/SpineEditor';
+import { getDocumentReader } from '../platform/nativeContracts';
+jest.mock('../platform/nativeContracts', () => ({...jest.requireActual('../platform/nativeContracts'),getDocumentReader:jest.fn()}));
+jest.mock('expo-file-system',()=>({documentDirectory:'file:///docs/'}));
+jest.mock('./library/jacket-pages',()=>({jacketPages:async()=>({
+  matches:[{width:2400,height:1600,uri:'file:///wrap.jpg',strip:{left:0.47,right:0.53},page:2}],
+  checked:8,count:150,failed:0,close:async()=>undefined,
+})}));
 import { rowBindings, SpineStrip } from './library/SpineStrip';
 import { indexedVolumes } from './library/spines';
 jest.mock('./library/spines', () => ({...jest.requireActual('./library/spines'),indexedVolumes: jest.fn()}));
@@ -171,6 +179,19 @@ it.each([true, false].flatMap(dark => [320, 390, 768, 1024].flatMap(width =>
   fireEvent(binding,'longPress');
   expect(openBook).toHaveBeenCalledWith(row.books[0]);
   expect(manage).toHaveBeenCalledWith(row.books[0]);
+  const saveSpine = jest.fn(async()=> 'file:///docs/covers/spines/1-3.png');
+  jest.mocked(getDocumentReader).mockReturnValue({saveSpine} as any);
+  const saved = jest.fn();
+  const editor=render(<SpineEditor book={row.books[0]} close={jest.fn()} saved={saved}/>);
+  expect(editor.getByText('导入书衣或书脊图')).toBeTruthy();
+  fireEvent.press(editor.getByText('从本卷查找书衣'));
+  fireEvent.press(await editor.findByLabelText('左边界右移0.2%'));
+  expect(saveSpine).not.toHaveBeenCalled();
+  fireEvent.press(editor.getByText('确认使用这条书脊'));
+  await waitFor(()=>expect(saved).toHaveBeenCalledWith('file:///docs/covers/spines/1-3.png'));
+  expect(saveSpine).toHaveBeenCalledWith('file:///wrap.jpg','1-3',0.472,0.53);
+  editor.unmount();
+  jest.mocked(getDocumentReader).mockReset();
 });
 
 it.each([0, 3, 100, 1000])('keeps %i books in a virtualized searchable library', (count) => {
@@ -249,7 +270,7 @@ it('keeps the actual volume during intermediate rotation layouts until another u
   expect(session.anchor.volumeId).toBe(1);
 });
 
-it('reuses series typography but gives adjacent volumes separate art and progress', () => {
+it('keeps series typography and independent progress without inventing original imagery', () => {
   const series = {id:8,title:'短篇集',chapterCount:3} as LibrarySeries;
   const books = ['sample','卷02','卷03'].map((label,i) => ({
     series, volume:{id:i+1,seriesId:8,title:label,filename:label,progress:i===0 ? 0.5 : 0},
@@ -258,6 +279,6 @@ it('reuses series typography but gives adjacent volumes separate art and progres
   const entries = rowBindings({id:'row',books},false);
   expect(entries.map(b=>b.number)).toEqual(['◇','2','3']);
   expect(new Set(entries.map(b=>b.title)).size).toBe(1);
-  expect(new Set(entries.map(b=>b.illustration)).size).toBe(3);
+  expect(entries.map(b=>b.source)).toEqual(['','','']);
   expect(entries.map(b=>b.read)).toEqual([true,false,false]);
 });

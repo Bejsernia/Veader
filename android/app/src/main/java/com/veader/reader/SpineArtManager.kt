@@ -14,7 +14,7 @@ import com.facebook.react.uimanager.annotations.ReactProp
 import com.facebook.react.uimanager.events.RCTEventEmitter
 import kotlin.math.roundToInt
 
-internal data class SpineSample(val image: Bitmap, val accent: Int)
+internal data class SpineSample(val image: Bitmap)
 internal val spineSamples = LruCache<String, SpineSample>(128)
 
 class SpineArtManager : SimpleViewManager<SpineArt>() {
@@ -61,10 +61,15 @@ class SpineArt(private val react: ThemedReactContext) : ViewGroup(react) {
       button.number = item.getString("number").orEmpty()
       button.read = item.getBoolean("read")
       val sample = spineSamples.get(item.getString("source").orEmpty())
-      button.setIllustration(sample?.image, item.getInt("illustration"))
+      button.setOriginal(sample?.image)
+      if (sample != null) {
+        button.art = null
+        button.invalidate()
+        return@forEachIndexed
+      }
       val key = Template(item.getInt("series"), item.getBoolean("dark"),
         item.getString("title").orEmpty(), item.getBoolean("vertical"),
-        button.end - button.start, button.tall, dp, sample)
+        button.end - button.start, button.tall, dp, item.getInt("accent"))
       button.art = templates.get(key) ?: key.render().also { templates.put(key, it) }
       button.invalidate()
     }
@@ -93,17 +98,15 @@ private class VolumeButton(context: ThemedReactContext) : View(context) {
   var read = false
   var art: Bitmap? = null
   var illustration: Bitmap? = null
-  private val crop = Rect()
   private val panel = RectF()
   private val photo = Paint(Paint.FILTER_BITMAP_FLAG)
-  fun setIllustration(image: Bitmap?, index: Int) {
+  fun setOriginal(image: Bitmap?) {
     illustration = image
     if (image == null) return
-    // Use different details of the local illustration without decoding seven copies.
-    val size = (minOf(image.width,image.height) * 0.46f).roundToInt().coerceAtLeast(1)
-    val x = ((image.width - size) * ((index * 3) % 7) / 6f).roundToInt()
-    val y = ((image.height - size) * (0.24f + ((index * 5) % 7) * 0.076f)).roundToInt()
-    crop.set(x,y,x+size,y+size)
+    val w = (end-start).toFloat()
+    val scale = minOf(w/image.width, tall.toFloat()/image.height)
+    val left = (w - image.width*scale)/2
+    panel.set(left, tall-image.height*scale, w-left, tall.toFloat())
   }
   private val dp = resources.displayMetrics.density
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -121,15 +124,16 @@ private class VolumeButton(context: ThemedReactContext) : View(context) {
   }
   override fun onDraw(canvas: Canvas) {
     art?.let { canvas.drawBitmap(it, 0f, 0f, null) }
-    illustration?.let { image ->
-      val side = minOf(width - 4*dp, 22*dp)
-      panel.set((width-side)/2,height-15.5f*dp-side/2,(width+side)/2,height-15.5f*dp+side/2)
-      canvas.drawBitmap(image,crop,panel,photo)
+    val original = illustration
+    if (original != null) {
+      // The scan includes the actual title, publisher and number.
+      canvas.drawBitmap(original,null,panel,photo)
+    } else {
+      paint.color = Color.WHITE
+      paint.textSize = 13*dp
+      paint.textSize *= minOf(1f, (width-5*dp)/paint.measureText(number).coerceAtLeast(1f))
+      canvas.drawText(number,width/2f,height-33*dp,paint)
     }
-    paint.color = Color.WHITE
-    paint.textSize = 13*dp
-    paint.textSize *= minOf(1f, (width-5*dp)/paint.measureText(number).coerceAtLeast(1f))
-    canvas.drawText(number,width/2f,height-33*dp,paint)
     if (read) {
       paint.color = 0xff35ca93.toInt()
       canvas.drawRect(dp,height-4*dp,width-dp,height-1*dp,paint)
@@ -143,7 +147,7 @@ private val templates = object : LruCache<Template,Bitmap>(8 * 1024 * 1024) {
 }
 
 private data class Template(val series: Int, val dark: Boolean, val title: String, val vertical: Boolean,
-  val w: Int, val h: Int, val dp: Float, val sample: SpineSample?) {
+  val w: Int, val h: Int, val dp: Float, val coverHue: Int) {
   fun render(): Bitmap {
     val result = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
     val c = Canvas(result)
@@ -152,7 +156,7 @@ private data class Template(val series: Int, val dark: Boolean, val title: Strin
     val height = h/dp
     val mid = width/2
     val variant = series % 3
-    val hue = (sample?.accent?.takeIf { it >= 0 } ?: ((series * 137L) % 360).toInt()).toFloat()
+    val hue = (coverHue.takeIf { it >= 0 } ?: ((series * 137L) % 360).toInt()).toFloat()
     fun tone(s: Float, v: Float) = Color.HSVToColor(floatArrayOf(hue,s,v))
     val ink = tone(0.61f,0.28f)
     val accent = tone(0.8f,0.61f)
@@ -228,11 +232,20 @@ private data class Template(val series: Int, val dark: Boolean, val title: Strin
     }
     p.style = Paint.Style.FILL
     c.restore()
-    if (sample != null) {
-      val side = minOf(width-4,22f)/2+0.6f
-      p.color = foil
-      c.drawRect(mid-side,height-15.5f-side,mid+side,height-15.5f+side,p)
+    // A small publisher-style imprint, distinct from a scan.
+    p.color = ink
+    c.drawCircle(mid,height-15,8f,p)
+    p.color = foil
+    p.style = Paint.Style.STROKE
+    p.strokeWidth = 1f
+    c.drawCircle(mid,height-15,7.2f,p)
+    c.save()
+    for (i in 0..5) {
+      c.rotate(60f,mid,height-15)
+      c.drawOval(mid-1.3f,height-20.5f,mid+1.3f,height-15,p)
     }
+    c.restore()
+    p.style = Paint.Style.FILL
     band(height-3,2f,if (variant == 1) foil else accent)
     p.shader = LinearGradient(0f,0f,width,0f,
       intArrayOf(0x50000000,0x42ffffff,0x00ffffff,0x00000000,0x56000000),

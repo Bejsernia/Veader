@@ -1,7 +1,7 @@
 import React from 'react';
 import { getDocumentReader } from '../platform/nativeContracts';
 
-export type Tone = { ratio: number; color: string };
+export type Tone = { ratio: number; color: string; accent?: number };
 const samples = new Map<string, Promise<Tone | null>>();
 const ready = new Map<string, Tone>();
 

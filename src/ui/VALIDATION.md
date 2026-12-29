@@ -149,3 +149,9 @@ Reset gfxinfo per pass, then three 330 ms swipes in each direction. Each pair of
 | Final, app restarted | 117 | 113 | 59/73 | 56/74 |
 
 The Android Settings list also measured 44/58 janky frames and 200 ms P95 during the slow period. The cause is unconfirmed. The final modes were comparable in paired slow tests, but stable absolute smoothness remains unverified. Cold app launch 728 ms initially, 3254 ms during the slowdown. Post-restart PSS 200142 KiB cover and 225067 KiB spine. No emulator restart or system tuning. Component tests covered both themes × 320/390/768/1024 dp × 1/1.3/2 for row data, labels and controls. Native layout and printed color sampled at the existing phone settings only. No iOS run.
+
+## 2026-12-29 · Original spine and default binding
+
+Android 14 emulator 5560, existing 24 works. Visually checked default title, number, series colors and imprint for Gintama. Long press → 原版书脊 → 从本卷查找书衣 examined eight boundary pages in the 208-page NAS volume 1. No match. The local 44-page Fuji PDF exposed a narrow afterword on page 44. Verified that it required confirmation and dismissed it without saving. The continue position stayed on Gintama 71. None of the 18 local source books had a wide jacket in the inspected page/image dimensions.
+
+Component tests ran at 320/390/768/1024 dp, light/dark, font scales 1/1.3/2 with a mocked jacket, crop adjustment and explicit confirmation. Tests cover isolation by series and chapter, missing images, invalid pages, release and cancellation. No true jacket was available for an on-device positive save test. Automatic fold detection and iOS editing are not included.

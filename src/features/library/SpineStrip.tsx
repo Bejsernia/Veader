@@ -26,12 +26,15 @@ const Art =
 
 export function rowBindings(row: SpineRow, dark: boolean) {
   return row.books.map(({ series, volume, number, label, width, gap }) => {
-    const source = volume.coverUri || series.coverUri || '';
+    const source = volume.spineUri ?? '';
     const height = Math.round(spineHeight(cachedTone(series.coverUri)?.ratio));
     const single = series.chapterCount === 1;
     const short = label.replace(/^(?:【[^】]*】|\[[^\]]*\])+/, '').trim() || label;
     const generic = /^(?:sample|book|file)$/i.test(short);
-    const title = titleLines(number || single || generic ? series.title : short, Math.floor((height - 65) / 13));
+    const title = titleLines(
+      number || single || generic ? series.title : short,
+      Math.floor((height - 65) / 13),
+    );
     return {
       id: volume.id,
       width,
@@ -39,11 +42,12 @@ export function rowBindings(row: SpineRow, dark: boolean) {
       height,
       dark,
       series: series.id,
+      accent: cachedTone(series.coverUri)?.accent ?? -1,
       source: cachedTone(source) ? source : '',
       title: title.text,
       vertical: title.vertical,
       number: number ?? (single ? '◆' : '◇'),
-      illustration: Number(number ?? volume.id) % 7,
+
       read: volume.progress > 0,
       description:
         series.title +
@@ -64,7 +68,7 @@ function NativeStrip({ row, open, manage }: Actions & { row: SpineRow }) {
     let active = true;
     const uris = new Set<string>();
     for (const { series, volume } of row.books) {
-      for (const uri of [series.coverUri, volume.coverUri])
+      for (const uri of [series.coverUri, volume.spineUri])
         if (uri?.startsWith('file://') && !cachedTone(uri)) uris.add(uri);
     }
     if (uris.size)
@@ -94,11 +98,11 @@ type Actions = { open: (book: Spine) => void; manage: (book: Spine) => void };
 function Binding({ book, open, manage }: Actions & { book: Spine }) {
   const { series, volume, width, gap, number, label } = book;
   const { isDark, tokens } = useTheme();
-  const source = volume.coverUri || series.coverUri;
+  const source = volume.spineUri;
   const tone = useCoverTone(series.coverUri);
-  const own = useCoverTone(volume.coverUri);
+
   const height = spineHeight(tone?.ratio);
-  const color = own?.color ?? tone?.color ?? 'hsl(' + ((series.id * 137) % 360) + ',32%,53%)';
+  const color = 'hsl(' + ((series.id * 137) % 360) + ',32%,53%)';
   const ink = isDark ? '#fffaf1' : '#221f26';
   const text = titleLines(number ? series.title : label, Math.floor((height - 62) / 14));
   const progress = Math.round(100 * volume.progress);
@@ -123,91 +127,85 @@ function Binding({ book, open, manage }: Actions & { book: Spine }) {
         borderBottomColor: '#00000044',
       })}
     >
-      <>
-        <View
-          style={{
-            position: 'absolute',
-            width: '100%',
-            height: '100%',
-            backgroundColor: color,
-            opacity: 0.32,
-          }}
-        />
-        <View style={{ width: '100%', height: 5, backgroundColor: color }} />
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-          <Text
-            allowFontScaling={false}
-            numberOfLines={text.vertical ? 8 : 1}
+      {source ? (
+        <Image source={source} recyclingKey={source} contentFit="contain" style={{ width, height }} />
+      ) : (
+        <>
+          <View
             style={{
-              fontSize: 12,
-              lineHeight: 14,
-              fontWeight: '600',
-              textAlign: 'center',
+              position: 'absolute',
+              width: '100%',
+              height: '100%',
+              backgroundColor: color,
+              opacity: 0.32,
+            }}
+          />
+          <View style={{ width: '100%', height: 5, backgroundColor: color }} />
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+            <Text
+              allowFontScaling={false}
+              numberOfLines={text.vertical ? 8 : 1}
+              style={{
+                fontSize: 12,
+                lineHeight: 14,
+                fontWeight: '600',
+                textAlign: 'center',
+                color: ink,
+                width: text.vertical ? width - 3 : height - 62,
+                transform: [{ rotate: text.vertical ? '0deg' : '90deg' }],
+              }}
+            >
+              {text.text}
+            </Text>
+          </View>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            maxFontSizeMultiplier={1.35}
+            style={{
               color: ink,
-              width: text.vertical ? width - 3 : height - 62,
-              transform: [{ rotate: text.vertical ? '0deg' : '90deg' }],
+              fontSize: 13,
+              fontWeight: '800',
+              height: 23,
+              width: width - 3,
+              textAlign: 'center',
+              fontVariant: ['tabular-nums'],
             }}
           >
-            {text.text}
+            {number ?? Array.from(label).slice(-2).join('')}
           </Text>
-        </View>
-        <Text
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          maxFontSizeMultiplier={1.35}
-          style={{
-            color: ink,
-            fontSize: 13,
-            fontWeight: '800',
-            height: 23,
-            width: width - 3,
-            textAlign: 'center',
-            fontVariant: ['tabular-nums'],
-          }}
-        >
-          {number ?? Array.from(label).slice(-2).join('')}
-        </Text>
-        <View style={{ height: 26, width: '100%', backgroundColor: color }}>
-          {source?.startsWith('file://') && (
-            <Image
-              source={source}
-              recyclingKey={source}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              style={{ height: 26, width: '100%' }}
-            />
-          )}
-        </View>
-        <View
-          style={{
-            width: '100%',
-            height: 4,
-            backgroundColor: volume.progress > 0 ? tokens.colors.accent : color,
-          }}
-        />
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            left: 1,
-            top: 0,
-            bottom: 0,
-            width: 3,
-            backgroundColor: '#ffffff27',
-          }}
-        />
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            right: 0,
-            top: 0,
-            bottom: 0,
-            width: 3,
-            backgroundColor: '#00000025',
-          }}
-        />
-      </>
+          <View style={{ height: 26, width: '100%', backgroundColor: color }}></View>
+          <View
+            style={{
+              width: '100%',
+              height: 4,
+              backgroundColor: volume.progress > 0 ? tokens.colors.accent : color,
+            }}
+          />
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: 1,
+              top: 0,
+              bottom: 0,
+              width: 3,
+              backgroundColor: '#ffffff27',
+            }}
+          />
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: 3,
+              backgroundColor: '#00000025',
+            }}
+          />
+        </>
+      )}
     </Pressable>
   );
 }

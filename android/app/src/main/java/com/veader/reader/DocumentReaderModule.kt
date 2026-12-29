@@ -36,6 +36,45 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
 
   private val coverWorker = NativeWorker()
 
+  // Only save a user-confirmed strip from a flat jacket or a standalone scan.
+  @ReactMethod
+  fun saveSpine(uri: String, key: String, left: Double, right: Double, promise: Promise) =
+    coverWorker.submit(promise) {
+      var temp: File? = null
+      try {
+        require(key.matches(Regex("[0-9]+-[0-9]+")))
+        require(left >= 0 && right <= 1 && left < right)
+        require(Uri.parse(uri).scheme in setOf("file", "content"))
+        val folder = File(context.filesDir, "covers/spines").apply { mkdirs() }
+        val id = "$key-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}"
+        val output = File(folder, "$id.png")
+        val part = File(folder, "$id.part")
+        temp = part
+        openInput(uri).use { input ->
+          @Suppress("DEPRECATION")
+          val decoder = requireNotNull(android.graphics.BitmapRegionDecoder.newInstance(input, false))
+          try {
+            val w = decoder.width
+            val h = decoder.height
+            val region = Rect((w*left).toInt(), 0, kotlin.math.ceil(w*right).toInt(), h)
+            require(region.width() >= 2 && region.width().toDouble()/h in 0.015..0.30)
+            val options = BitmapFactory.Options().apply {
+              inSampleSize = 1
+              while (h / inSampleSize > 2048) inSampleSize *= 2
+            }
+            val bitmap = requireNotNull(decoder.decodeRegion(region, options))
+            try {
+              part.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally { bitmap.recycle() }
+          } finally { decoder.recycle() }
+        }
+        check(part.renameTo(output))
+        promise.resolve(Uri.fromFile(output).toString())
+      } catch (e: Exception) {
+        promise.reject("SAVE_SPINE", "无法保存书脊，请检查图片和选区宽度", e)
+      } finally { temp?.delete() }
+    }
+
   @ReactMethod
   fun inspectCover(uri: String, promise: Promise) = coverWorker.submit(promise) {
     try {
@@ -44,11 +83,21 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       openInput(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
       val edge = maxOf(bounds.outWidth, bounds.outHeight)
       require(minOf(bounds.outWidth, bounds.outHeight) > 0)
+      val original = uri.contains("/covers/spines/")
+      val maxEdge = if (original) 768 else 112
       val options = BitmapFactory.Options().apply {
-        while (edge / inSampleSize.coerceAtLeast(1) > 112) inSampleSize = inSampleSize.coerceAtLeast(1) * 2
+        while (edge / inSampleSize.coerceAtLeast(1) > maxEdge) inSampleSize = inSampleSize.coerceAtLeast(1) * 2
       }
       val image = requireNotNull(openInput(uri).use { BitmapFactory.decodeStream(it, null, options) })
       try {
+        if (original) {
+          spineSamples.put(uri, SpineSample(image.copy(Bitmap.Config.ARGB_8888, false)))
+          promise.resolve(Arguments.createMap().apply {
+            putDouble("ratio", bounds.outHeight.toDouble() / bounds.outWidth)
+            putString("color", "transparent")
+          })
+          return@submit
+        }
         val accents = IntArray(24)
         val hsv = FloatArray(3)
         var r = 0
@@ -63,11 +112,10 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
           g += (pixel shr 8) and 255
           b += pixel and 255
         }
-        val dominant = accents.indices.maxByOrNull { accents[it] } ?: 0
-        val accent = if (accents[dominant] * 100 >= image.width * image.height) dominant * 15 + 7 else -1
-        spineSamples.put(uri, SpineSample(image.copy(Bitmap.Config.ARGB_8888, false), accent))
         val n = image.width * image.height
         promise.resolve(Arguments.createMap().apply {
+          val dominant = accents.indices.maxByOrNull { accents[it] } ?: 0
+          putInt("accent", if (accents[dominant] * 100 >= n) dominant * 15 + 7 else -1)
           putDouble("ratio", bounds.outHeight.toDouble() / bounds.outWidth)
           putString("color", "rgb(${r/n},${g/n},${b/n})")
         })

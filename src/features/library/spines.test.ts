@@ -1,3 +1,4 @@
+import { adjustStrip, attachSpines, jacketStrip } from './spines';
 import { packRows, spineHeight, thickness, titleLines, volumeLabel, Volume } from './spines';
 import type { LibrarySeries } from '../../domain/models';
 
@@ -46,3 +47,29 @@ test.each([256, 350, 720, 960])(
     );
   },
 );
+
+test('recognizes wrap and separate strip candidates without accepting a portrait cover', () => {
+  expect(jacketStrip(1000, 1500)).toBeUndefined();
+  expect(jacketStrip(0, 1000)).toBeUndefined();
+  expect(jacketStrip(140, 1500)).toEqual({ left: 0, right: 1 });
+  expect(jacketStrip(2400, 1600)).toEqual({ left: 0.47, right: 0.53 });
+  const strip = { left: 0.47, right: 0.53 };
+  expect(adjustStrip(strip, 'left', 1).left).toBeCloseTo(0.525);
+  expect(adjustStrip(strip, 'right', -1).right).toBeCloseTo(0.475);
+  expect(adjustStrip(strip, 'right', 1).right).toBe(1);
+});
+test('only attaches completed spine scans to the exact series and volume', () => {
+  const result = attachSpines(
+    volumes.slice(0, 2),
+    [
+      '1-1-1800000000000-old.png',
+      '1-1-1900000000000-new.png',
+      '2-2-1900000000000-other.png',
+      '1-2-1900000000000-a.part',
+      'cover.jpg',
+    ],
+    'file:///spines/',
+  );
+  expect(result[0]?.spineUri).toBe('file:///spines/1-1-1900000000000-new.png');
+  expect(result[1]?.spineUri).toBeUndefined();
+});

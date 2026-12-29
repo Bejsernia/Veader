@@ -1,3 +1,4 @@
+import { SpineEditor } from './SpineEditor';
 import { SpineStrip } from './SpineStrip';
 import { SPINE_ROW_HEIGHT, indexedVolumes, packRows, Spine, SpineRow, Volume } from './spines';
 import { shelfItems, sorts, filters, ShelfSort, ShelfFilter, ShelfSession } from './shelf';
@@ -13,6 +14,7 @@ import {
   ActivityIndicator,
   Alert,
   BackHandler,
+  Platform,
   FlatList,
   ScrollView,
   SectionList,
@@ -81,6 +83,7 @@ function SeriesLibrary({
   const [mode, setMode] = useState(session?.mode ?? 'cover');
   const [volumes, setVolumes] = useState<Volume[]>();
   const [loadError, setLoadError] = useState(false);
+  const [editingSpine, setEditingSpine] = useState(false);
   const [target, setTarget] = useState<Spine>();
   const spine = mode === 'spine';
   useEffect(() => {
@@ -365,46 +368,76 @@ function SeriesLibrary({
           ))}
         </ScrollView>
       </FloatingPanel>
-      <FloatingPanel visible={!!selected} onClose={() => select(undefined)}>
-        {selected && (
-          <ScrollView style={{ flexShrink: 1 }}>
-            <PanelHeader
-              title={selected.title}
-              trailing={<IconButton name="close" label="关闭操作" onPress={() => select(undefined)} />}
-            />
-            {target ? (
+      <FloatingPanel
+        visible={!!selected}
+        onClose={() => {
+          setEditingSpine(false);
+          select(undefined);
+        }}
+      >
+        {editingSpine && target ? (
+          <SpineEditor
+            book={target}
+            close={() => {
+              setEditingSpine(false);
+              select(undefined);
+            }}
+            saved={(spineUri) => {
+              setVolumes((old) => old?.map((v) => (v.id === target.volume.id ? { ...v, spineUri } : v)));
+              setEditingSpine(false);
+              select(undefined);
+            }}
+          />
+        ) : (
+          selected && (
+            <ScrollView style={{ flexShrink: 1 }}>
+              <PanelHeader
+                title={selected.title}
+                trailing={<IconButton name="close" label="关闭操作" onPress={() => select(undefined)} />}
+              />
+              {target ? (
+                <SettingsRow
+                  title="打开此卷"
+                  description={target.label}
+                  onPress={() => {
+                    select(undefined);
+                    open(target);
+                  }}
+                />
+              ) : (
+                <SettingsRow
+                  title={selected.currentChapterId ? '继续阅读' : '开始阅读'}
+                  onPress={() => {
+                    select(undefined);
+                    continueSeries(selected);
+                  }}
+                />
+              )}
+              {target && Platform.OS === 'android' && (
+                <SettingsRow
+                  title="原版书脊"
+                  description={
+                    target.volume.spineUri ? '已设置 · 查看或更换' : '当前为默认样式 · 从本卷查找或导入'
+                  }
+                  onPress={() => setEditingSpine(true)}
+                />
+              )}
               <SettingsRow
-                title="打开此卷"
-                description={target.label}
+                title="作品详情"
                 onPress={() => {
                   select(undefined);
-                  open(target);
+                  openSeries(selected);
                 }}
               />
-            ) : (
               <SettingsRow
-                title={selected.currentChapterId ? '继续阅读' : '开始阅读'}
+                title="作品设置"
                 onPress={() => {
                   select(undefined);
-                  continueSeries(selected);
+                  openSeries(selected, true);
                 }}
               />
-            )}
-            <SettingsRow
-              title="作品详情"
-              onPress={() => {
-                select(undefined);
-                openSeries(selected);
-              }}
-            />
-            <SettingsRow
-              title="作品设置"
-              onPress={() => {
-                select(undefined);
-                openSeries(selected, true);
-              }}
-            />
-          </ScrollView>
+            </ScrollView>
+          )
         )}
       </FloatingPanel>
     </>
