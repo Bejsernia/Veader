@@ -4,6 +4,24 @@ jest.mock('../preferences', () => ({ loadBangumiLanguage: jest.fn(async () => 'z
 import { catalogTitle, parseCatalog, volumeList } from './bangumi-catalog';
 import type { LibrarySeries } from '../domain/models';
 
+it('maps #316522 single volumes by the number before the subtitle, including pre-fix saved catalogs', () => {
+  const names = ['富江 上', '富江 下', '双一の勝手な呪い', '死びとの恋わずらい', '脱走兵のいる家',
+    '路地裏', '首のない彫刻', 'うめく排水管', '墓標の町', 'フランケンシュタイン', '潰談'];
+  const rows = names.map((subtitle, i) => ({
+    type: 1, relation: '单行本', name: '伊藤潤二傑作集 ' + (i + 1) + ' ' + subtitle, name_cn: '',
+  }));
+  const saved = JSON.stringify(rows.map(row => ({ kind: 'volume', title: row.name })));
+  for (const catalog of [volumeList([...rows].reverse()), parseCatalog(saved)]) {
+    rows.forEach((row, i) => {
+      const local = '[Kmoe][伊藤潤二愛藏版]卷' + String(i + 1).padStart(2, '0') + (i === 0 ? '富江上' : '') + '.epub';
+      expect(catalogTitle(local, catalog)).toBe(row.name);
+    });
+  }
+  for (const name of ['漫画 1 2 副题', '漫画 2024 特别篇', '漫画 1-2 合集']) {
+    expect(volumeList([{ type: 1, relation: '单行本', name }])[0]?.number).toBeUndefined();
+  }
+});
+
 it('matches numbered single volumes across title formats and repairs cached missing numbers', () => {
   const entries = volumeList([
     { type: 1, relation: '单行本', name: '漫画 ０１', name_cn: '开端' },

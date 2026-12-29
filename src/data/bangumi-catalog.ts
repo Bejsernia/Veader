@@ -18,9 +18,11 @@ function volumeNumber(title?: string) {
   if (!text || isRange(normalizeTitle(text))) return undefined;
   const match = text.match(/(?:巻|卷|册|冊|vol\.?)\s*(\d+)|(\d+)\s*[卷巻册冊]/i)
     ?? text.match(/[\[(]\s*(\d+)\s*[\])]/)
-    ?? text.match(/第\s*(\d+)$/)
-    ?? text.match(/(?:^|\s)(\d{1,3})$/);
-  const number = Number(match?.[1] ?? match?.[2]);
+    ?? text.match(/第\s*(\d+)$/);
+  // Bangumi also uses “series 1 subtitle”. Reject ambiguous numeric tokens and years.
+  const tokens = match ? [] : text.split(/\s+/).filter(token => /^\d+$/.test(token));
+  const standalone = tokens.length === 1 && tokens[0]!.length <= 3 && !/^\d+\s/.test(text) ? tokens[0] : undefined;
+  const number = Number(match?.[1] ?? match?.[2] ?? standalone);
   return number > 0 ? number : undefined;
 }
 
