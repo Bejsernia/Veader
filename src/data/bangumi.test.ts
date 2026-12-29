@@ -138,6 +138,52 @@ it('requires 75 points, a clear lead and verified details even when the volume c
   await expect(searchBangumi('  ', signal)).rejects.toThrow('请输入书名、Bangumi 链接或 ID');
 });
 
+it.each(['死神-全彩', '死神（黑白版）', '死神_電子版'])('searches the base title of %s and verifies author variants', async title => {
+  const book = { ...manga, name_cn: '死神', name: 'BLEACH', volumes: 74,
+    infobox: [{ key: '作者', value: '久保帯人' }] };
+  fetchMock.mockResolvedValueOnce(ok({ data: [book] })).mockResolvedValueOnce(ok(book));
+  const series = { title, author: '久保帶人', chapterCount: 30 } as LibrarySeries;
+  expect((await identifyBangumi(series, signal))?.originalTitle).toBe('BLEACH');
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body).keyword).toBe('死神');
+});
+
+it('tries another keyword after irrelevant results and deduplicates candidates', async () => {
+  const series = { title: '海贼王-黑白', author: '尾田荣一郎', chapterCount: 52, chapterSearchText: '1-7卷' } as LibrarySeries;
+  const book = { ...manga, name_cn: '航海王', name: 'ONE PIECE', id: 3510,
+    infobox: [{ key: '作者', value: '尾田栄一郎' }] };
+  const other = { ...book, id: 9, name_cn: '海贼王的求婚', name: '别的作品' };
+  fetchMock.mockResolvedValueOnce(ok({ data: [other] })).mockResolvedValueOnce(ok({ data: [other, book] }))
+    .mockResolvedValueOnce(ok(book));
+  expect((await identifyBangumi(series, signal))?.id).toBe(3510);
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).keyword).toBe('航海王');
+});
+
+it('uses the main file count to distinguish an edition from a plain-title alias', async () => {
+  const series = { title: '七龙珠', author: '', chapterCount: 45, mainFileCount: 42 } as LibrarySeries;
+  const book = { ...manga, name_cn: '龙珠', name: 'DRAGON BALL', id: 27466, volumes: 42,
+    infobox: [{ key: '作者', value: '鳥山明' }] };
+  const other = { ...book, id: 26476, name_cn: '龙珠 完全版', name: 'DRAGON BALL 完全版', volumes: 34,
+    infobox: [{ key: '别名', value: [{ v: '七龙珠' }] }] };
+  fetchMock.mockResolvedValueOnce(ok({ data: [other] })).mockResolvedValueOnce(ok({ data: [other, book] }))
+    .mockResolvedValueOnce(ok(book));
+  expect((await identifyBangumi(series, signal))?.id).toBe(27466);
+});
+
+it('verifies a standalone manga by full title and author or by numbered subtitle and author', async () => {
+  const series = { title: '東京都立咒術高等專門學校', author: '芥見下々', chapterCount: 1, chapterSearchText: '前传-卷0' } as LibrarySeries;
+  const book = { ...manga, series: false, name_cn: '咒术回战 0 东京都立咒术高等专门学校',
+    name: '呪術廻戦 (0) 東京都立呪術高等専門学校', infobox: [{ key: '作者', value: series.author }] };
+  fetchMock.mockResolvedValueOnce(ok({ data: [book] })).mockResolvedValueOnce(ok(book));
+  expect((await identifyBangumi(series, signal))?.id).toBe(book.id);
+  const standalone = { ...book, name: '独立短篇', name_cn: '独立短篇' };
+  fetchMock.mockResolvedValueOnce(ok({ data: [standalone] })).mockResolvedValueOnce(ok(standalone));
+  expect((await identifyBangumi({ ...series, title: '独立短篇' }, signal))?.id).toBe(book.id);
+  for (const change of [{ chapterSearchText: '卷1' }, { chapterCount: 4 }, { author: '另一作者' }]) {
+    fetchMock.mockResolvedValueOnce(ok({ data: [book] })).mockResolvedValueOnce(ok({ data: [book] }));
+    expect(await identifyBangumi({ ...series, ...change }, signal)).toBeUndefined();
+  }
+});
+
 it('accepts supported links and IDs without requesting arbitrary URLs', async () => {
   expect(subjectId('https://bgm.tv/subject/3510?x=1')).toBe(3510);
   expect(subjectId('https://chii.in/subject/6540')).toBe(6540);

@@ -138,7 +138,7 @@ export async function matchShelf(
   for (const series of shelf) {
     if (signal.aborted) return;
     if (series.bangumiPaused) continue;
-    const key = JSON.stringify([series.id, series.title, series.author, series.chapterCount]);
+    const key = JSON.stringify([series.id, series.title, series.author, series.chapterCount, series.mainFileCount]);
     if (attempted.has(key)) continue;
     try {
       if (series.bangumi) {

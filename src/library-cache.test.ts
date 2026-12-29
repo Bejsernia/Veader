@@ -105,6 +105,14 @@ it('uses persisted volume names offline but leaves original names and chapter id
   expect(chapter).toMatchObject({ id: 22, originalName: '卷02.epub', chapterTitle: '合流', chapterNumber: 1 });
 });
 
+it('keeps extras searchable while excluding their files from the matching count', async () => {
+  const names = ['书名 第01卷', '书名 第02卷', '番外篇', '原画集', '設定集'];
+  mockRows.mockResolvedValueOnce([{ id: 7, chapter_count: 5, chapter_search: names.join('\x1f') }])
+    .mockResolvedValueOnce([]);
+  const [book] = await listSeries({ fast: true });
+  expect(book).toMatchObject({ chapterCount: 5, mainFileCount: 2, chapterSearchText: names.join(' ') });
+});
+
 it('uses the same original filename for the shelf, chapter list and the reader', async () => {
   const catalog_json = JSON.stringify([{ kind: 'volume', number: 2, title: '合流' }]);
   const row = { id: 22, series_id: 7, original_name: '卷02.epub', chapter_title: '原始标题', chapter_number: 1, catalog_json };
