@@ -112,3 +112,7 @@
 ## 2026-12-29 · Offline copies
 
 Remote details passed 24 component combinations (light/dark, 320/390/768/1024 dp, font scales 1/1.3/2) for long titles, no cover and independent reading and download actions. Android 14 UI Automator confirmed a 12 MB SMB PDF download on the library device. The separate fixture device paused FTP at 1,050,016 bytes, resumed with REST, verified both SHA-256 checksums, opened both 8-page PDFs with the server stopped and retained both after clearing page cache. Native layout was sampled at default density and scale only.
+
+## 2026-12-29 · Shelf controls and reading ruler
+
+Checked light/dark × 320/390/768/1024 dp × 1/1.3/2 in component tests for the filter, long title, missing artwork and independent actions. Reader tests cover slow movement, acceleration, cancellation, duplicate release, RTL, LTR, vertical and both double-page layouts. Release build on Android 14 emulator showed portrait and landscape shelves in dark mode and light tablet detail at 220 dpi / 1.3. Slow drag 1→3, fast 3→8, swipe to volume 2 page 1. Frame-by-frame motion and every native matrix combination remain unverified.

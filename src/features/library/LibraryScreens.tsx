@@ -1,3 +1,4 @@
+import { shelfItems, sorts, filters, ShelfSort, ShelfFilter } from './shelf';
 import { useTabLayout } from '../../ui/tab-layout';
 import { FeaturedCover, CoverBackdrop } from '../../ui/components/featured-cover';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -56,7 +57,7 @@ function SeriesLibrary({
   importing: boolean;
   refreshError?: string;
   refreshLibraries: () => void;
-  openSeries: (value: LibrarySeries) => void;
+  openSeries: (value: LibrarySeries, manage?: boolean) => void;
   continueSeries: (value: LibrarySeries) => void;
   openSources: () => void;
 }) {
@@ -66,16 +67,11 @@ function SeriesLibrary({
   const { width, height, fontScale, rail } = useTabLayout();
   const grid = getGridLayout(width, fontScale);
   const compactSearch = searching && rail;
-  const visible = useMemo(() => {
-    const search = query.trim().toLowerCase();
-    if (!search) return series;
-    return series.filter((item) =>
-      [item.title, item.localTitle, item.bangumi?.originalTitle, item.author, item.tags.map((tag) => tag.name).join(' '), item.chapterSearchText]
-        .join(' ')
-        .toLowerCase()
-        .includes(search),
-    );
-  }, [query, series]);
+  const [sort,setSort] = useState<ShelfSort>('默认顺序');
+  const [filter,setFilter] = useState<ShelfFilter>('全部作品');
+  const [options,setOptions] = useState(false);
+  const [selected,select] = useState<LibrarySeries>();
+  const visible = useMemo(() => shelfItems(series, query, sort, filter), [query, series, sort, filter]);
   const featured = series
     .filter((item) => item.currentChapterId !== null)
     .reduce<
@@ -170,11 +166,14 @@ function SeriesLibrary({
               <ContinueReading series={featured} onPress={() => continueSeries(featured)} />
             )}
             <SectionHeader
-              title={searching ? '搜索结果' : '全部作品'}
+              title={searching ? '搜索结果' : filter}
               trailing={
+                <View style={{flexDirection:'row', alignItems:'center'}}>
                 <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
                   {visible.length} 部
                 </Text>
+                <IconButton name="options-outline" label="排序和筛选" onPress={() => setOptions(true)} />
+                </View>
               }
             />
           </View>
@@ -202,10 +201,29 @@ function SeriesLibrary({
               paddingRight: (grid.gutter * (grid.columns - 1 - (index % grid.columns))) / grid.columns,
             }}
           >
-            <SeriesCard coverFit="cover" series={item} index={index} onPress={() => openSeries(item)} />
+            <SeriesCard coverFit="cover" onLongPress={() => select(item)} series={item} index={index} onPress={() => openSeries(item)} />
           </View>
         )}
       />
+      <FloatingPanel visible={options} onClose={() => setOptions(false)} maxHeight="85%">
+        <PanelHeader title="排序和筛选" trailing={<IconButton name="checkmark" label="完成" onPress={() => setOptions(false)} />} />
+        <ScrollView style={{ flexShrink:1 }}>
+          <SectionHeader compact title="排序方式" />
+          {sorts.map(value => <SettingsRow key={value} title={value} onPress={() => setSort(value)}
+            control={sort === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.primary}/> : false} />)}
+          <SectionHeader compact title="阅读状态" />
+          {filters.map(value => <SettingsRow key={value} title={value} onPress={() => setFilter(value)}
+            control={filter === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.primary}/> : false} />)}
+        </ScrollView>
+      </FloatingPanel>
+      <FloatingPanel visible={!!selected} onClose={() => select(undefined)}>
+        {selected && <ScrollView style={{flexShrink:1}}>
+          <PanelHeader title={selected.title} trailing={<IconButton name="close" label="关闭操作" onPress={() => select(undefined)} />} />
+          <SettingsRow title={selected.currentChapterId ? '继续阅读' : '开始阅读'} onPress={() => { select(undefined); continueSeries(selected); }} />
+          <SettingsRow title="作品详情" onPress={() => { select(undefined); openSeries(selected); }} />
+          <SettingsRow title="作品设置" onPress={() => { select(undefined); openSeries(selected,true); }} />
+        </ScrollView>}
+      </FloatingPanel>
     </>
   );
 }
@@ -225,6 +243,7 @@ function groupRow(index: number, count: number, tokens: ReturnType<typeof useThe
 }
 
 function SeriesDetail({
+  manage,
   series,
   chapters: seriesChapters,
   back,
@@ -235,6 +254,7 @@ function SeriesDetail({
   onSeriesChanged,
 }: {
   series: LibrarySeries;
+  manage?: boolean;
   chapters: StoredChapter[];
   back: () => void;
   openChapter: (chapter: StoredChapter) => void;
@@ -248,7 +268,7 @@ function SeriesDetail({
   const hasHistory = series.currentChapterId !== null;
   const remote = seriesChapters.some(item => item.remotePath);
   const files = useOfflineFiles(remote);
-  const [seriesActions, setSeriesActions] = useState(false);
+  const [seriesActions, setSeriesActions] = useState(!!manage);
   const [editingInfo, setEditingInfo] = useState(false);
   const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
   const [tagName, setTagName] = useState('');

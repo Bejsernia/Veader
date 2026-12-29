@@ -6,6 +6,7 @@ import { PressableScale } from './pressable-scale';
 import { ProgressBar } from './progress-bar';
 
 type Props = {
+  onLongPress?: () => void;
   naturalCover?: boolean;
   coverFit?: 'contain' | 'cover';
   title: string;
@@ -24,6 +25,7 @@ export function BookCard({
   progress,
   footer,
   onPress,
+  onLongPress,
   naturalCover = false,
   coverFit = 'contain',
 }: Props) {
@@ -35,7 +37,7 @@ export function BookCard({
         scale={0.985}
         accessibilityRole="button"
         accessibilityLabel={title}
-        onPress={onPress}
+        onLongPress={onLongPress} onPress={onPress}
         disabled={!onPress}
         style={{ minWidth: 0 }}
       >

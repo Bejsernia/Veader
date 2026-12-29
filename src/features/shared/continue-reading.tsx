@@ -47,6 +47,16 @@ export function ContinueReading({ series, onPress }: { series: LibrarySeries; on
         <View
           style={{ flex: wide ? 1 : undefined, minWidth: 0, alignItems: stacked ? 'center' : 'flex-start' }}
         >
+          <Text
+            numberOfLines={2}
+            style={[
+              tokens.typography.workTitle,
+              { color: tokens.colors.text, marginTop: 5, textAlign: stacked ? 'center' : 'left' },
+            ]}
+          >
+            {series.title}
+          </Text>
+          {!!series.author && <Text numberOfLines={1} style={[tokens.typography.caption,{color:tokens.colors.mutedText,marginVertical:4}]}>{series.author}</Text>}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <Ionicons name="bookmark" size={15} color={tokens.colors.accent} />
             <Text
@@ -59,15 +69,6 @@ export function ContinueReading({ series, onPress }: { series: LibrarySeries; on
               {series.currentChapterTitle || '正在阅读'}
             </Text>
           </View>
-          <Text
-            numberOfLines={2}
-            style={[
-              tokens.typography.workTitle,
-              { color: tokens.colors.text, marginTop: 5, textAlign: stacked ? 'center' : 'left' },
-            ]}
-          >
-            {series.title}
-          </Text>
           <Text
             style={[
               tokens.typography.caption,

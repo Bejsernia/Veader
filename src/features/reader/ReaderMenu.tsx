@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import NativeSlider from '@react-native-community/slider';
+import { PageRuler } from './PageRuler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import type { EpubComic } from '../../content';
 import type { ReaderDirection } from '../../reader/chapter-boundary';
-import { controlTrack } from '../../ui/components/control-track';
+import { spreadLayout } from '../../reader/spread-layout';
 import { IconButton } from '../../ui/components/icon-button';
 import { PressableScale } from '../../ui/components/pressable-scale';
 import { motionEasing } from '../../ui/motion';
@@ -88,12 +88,11 @@ export function ReaderMenu({
     text: menuPrimary,
     muted: menuMuted,
     overlay: menuBackground,
-    track: menuTrack,
+
   } = readerAppearance[menuDark ? 'dark' : 'light'];
+  React.useEffect(() => setSliderPage(undefined), [width, pageMode, readingDirection, doubleCoverSolo, comic.pages.length]);
   if (!visible && !present) return null;
   const page = sliderPage ?? currentPage;
-  const last = Math.max(1, comic.pages.length - 1);
-  const inverted = readingDirection === 'rtl';
   const showPairing = pageMode === 'double' && !!onToggleDoubleCoverSolo;
   return (
     <>
@@ -154,54 +153,12 @@ export function ReaderMenu({
         ]}
       >
         <View style={{ flex: wide ? 1 : undefined, height: 48, justifyContent: 'center' }}>
-          <View
-            pointerEvents="none"
-            style={[
-              controlTrack.rail,
-              {
-                backgroundColor: menuTrack,
-                flexDirection: inverted ? 'row-reverse' : 'row',
-              },
-            ]}
-          >
-            <View
-              style={[
-                controlTrack.rail,
-                {
-                  flexGrow: page / last,
-                  flexBasis: 30,
-                  padding: 4,
-                  alignItems: inverted ? 'flex-start' : 'flex-end',
-                  backgroundColor: comic.pages.length > 1 ? tokens.colors.accent : menuTrack,
-                },
-              ]}
-            >
-              <View style={controlTrack.thumb} />
-            </View>
-          </View>
-          <NativeSlider
-            accessibilityLabel="阅读进度"
-            inverted={inverted}
-            style={{ position: 'absolute', width: '100%', height: 48, opacity: 0.01 }}
-            minimumValue={0}
-            maximumValue={last}
-            step={1}
-            value={currentPage}
-            disabled={comic.pages.length < 2}
-            accessibilityValue={{ min: 1, max: comic.pages.length, now: page + 1 }}
-            onSlidingStart={() => {
-              sliderDraggingRef.current = true;
-            }}
-            onValueChange={(value) => {
-              if (sliderDraggingRef.current) setSliderPage(Math.round(value));
-            }}
-            onSlidingComplete={(value) => {
-              sliderDraggingRef.current = false;
-              const target = Math.round(value);
-              setSliderPage(undefined);
-              onSeek(target);
-            }}
-          />
+          {visible && comic.pages.length > 0 && <PageRuler
+            key={readingDirection + pageMode + doubleCoverSolo + comic.pages.length + ':' + width}
+            layout={spreadLayout(comic.pages.length, readingDirection, pageMode === 'double', doubleCoverSolo)}
+            page={currentPage} count={comic.pages.length} double={pageMode === 'double'}
+            color={menuMuted} dragging={sliderDraggingRef} preview={setSliderPage} seek={onSeek}
+          />}
         </View>
         <View
           style={[

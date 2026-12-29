@@ -34,6 +34,39 @@ import java.util.UUID
 class DocumentReaderModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "DocumentReader"
 
+  private val coverWorker = NativeWorker()
+
+  @ReactMethod
+  fun inspectCover(uri: String, promise: Promise) = coverWorker.submit(promise) {
+    try {
+      require(uri.startsWith("file://"))
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      openInput(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+      val edge = maxOf(bounds.outWidth, bounds.outHeight)
+      require(minOf(bounds.outWidth, bounds.outHeight) > 0)
+      val options = BitmapFactory.Options().apply {
+        while (edge / inSampleSize.coerceAtLeast(1) > 32) inSampleSize = inSampleSize.coerceAtLeast(1) * 2
+      }
+      val image = requireNotNull(openInput(uri).use { BitmapFactory.decodeStream(it, null, options) })
+      try {
+        var r = 0
+        var g = 0
+        var b = 0
+        for (y in 0 until image.height) for (x in 0 until image.width) {
+          val pixel = image.getPixel(x, y)
+          r += (pixel shr 16) and 255
+          g += (pixel shr 8) and 255
+          b += pixel and 255
+        }
+        val n = image.width * image.height
+        promise.resolve(Arguments.createMap().apply {
+          putDouble("ratio", bounds.outHeight.toDouble() / bounds.outWidth)
+          putString("color", "rgb(${r/n},${g/n},${b/n})")
+        })
+      } finally { image.recycle() }
+    } catch (_: Exception) { promise.resolve(null) }
+  }
+
   /** Stable cross-platform contract. Legacy format-specific methods remain as aliases. */
   @ReactMethod
   fun getInfo(uri: String, format: String?, promise: Promise) {
@@ -370,6 +403,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   }
 
   override fun invalidate() {
+    coverWorker.shutdown {}
     worker.shutdown {
       pdfReaders.values.forEach { runCatching { it.close() } }
       mobiReaders.values.forEach { runCatching { it.first.close() } }

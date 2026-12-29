@@ -25,6 +25,8 @@ export function ChapterRow({ rowHeight, number, title, meta, progress, current =
       onPress={onPress}
       disabled={!onPress}
       style={{
+        backgroundColor: current ? tokens.colors.selectedContainer : undefined,
+        borderRadius: tokens.radius.md,
         minHeight: 68,
         height: rowHeight,
         flexDirection: 'row',

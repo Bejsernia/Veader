@@ -23,7 +23,7 @@ export type LibraryFeatureProps = {
   importing: boolean;
   refreshError?: string;
   refreshLibraries: () => void | Promise<void>;
-  openSeries: (series: LibrarySeries) => void | Promise<void>;
+  openSeries: (series: LibrarySeries, manage?: boolean) => void | Promise<void>;
   continueSeries: (series: LibrarySeries) => void | Promise<void>;
   openSources: () => void;
 };
@@ -58,6 +58,7 @@ export type FeatureComponents = {
   Recent: React.ComponentType<RecentFeatureProps>;
   Me: React.ComponentType<{ navigate: (screen: Screen) => void }>;
   SeriesDetail: React.ComponentType<{
+    manage?: boolean;
     series: LibrarySeries;
     chapters: StoredChapter[];
     back: () => void;
@@ -249,11 +250,13 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     }
   };
 
-  const openSeries = async (value: LibrarySeries) => {
+  const [manageSeries,setManageSeries] = React.useState(false);
+  const openSeries = async (value: LibrarySeries, manage = false) => {
     setOpening(false);
     const generation = ++openingGeneration.current;
     const chapters = await libraryRepository.listChapters(value.id);
     if (generation !== openingGeneration.current) return;
+    setManageSeries(manage);
     setSelectedSeries(value);
     setSeriesChapters(chapters);
     setScreen('seriesDetail');
@@ -265,6 +268,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     position?: 'start' | 'end',
   ) => {
     const generation = ++openingGeneration.current;
+    setManageSeries(false);
     if (screen !== 'document') setOpening(true);
     try {
       // Continue reading also needs the chapter list before acquisition.
@@ -385,6 +389,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   if (screen === 'seriesDetail' && selectedSeries) {
     return page(
       <features.SeriesDetail
+        manage={manageSeries}
         series={selectedSeries}
         chapters={seriesChapters}
         back={goBack}

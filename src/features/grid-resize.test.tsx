@@ -142,6 +142,14 @@ it.each([true, false].flatMap(dark => [320, 390, 768, 1024].flatMap(width =>
   expect(detail.getByLabelText('下载第 1 章')).toBeTruthy();
   fireEvent.press(detail.getByLabelText('打开第 1 章：远程章节'));
   expect(open).toHaveBeenCalledWith(chapter);
+  detail.unmount();
+  const shelf = render(<SeriesLibrary series={[{...series,currentChapterId:3,chapterCount:2,progress:0.5}]}
+    importing={false} refreshLibraries={jest.fn()} openSeries={jest.fn()} continueSeries={jest.fn()} openSources={jest.fn()} />);
+  fireEvent.press(shelf.getByLabelText('排序和筛选'));
+  fireEvent.press(shelf.getByText('未读'));
+  expect(shelf.UNSAFE_getByType(FlashList).props.data).toHaveLength(0);
+  fireEvent.press(shelf.getByText('在读'));
+  expect(shelf.UNSAFE_getByType(FlashList).props.data).toHaveLength(1);
 });
 
 it.each([0, 3, 100, 1000])('keeps %i books in a virtualized searchable library', (count) => {

@@ -3,7 +3,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert, AppState, DeviceEventEmitter, FlatList } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { ZoomablePage } from './ZoomablePage';
-import NativeSlider from '@react-native-community/slider';
+
 import { ReaderMenu } from './ReaderMenu';
 import { DocumentReader } from './ReaderScreens';
 import { contentLoader } from '../../content/content-loader';
@@ -199,7 +199,9 @@ it('flushes on background and waits for saving before returning; save failure ke
   // Opening the menu exposes the reader's return action.
   tap(screen, 180, 200);
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-  fireEvent(screen.UNSAFE_getByType(NativeSlider), 'slidingComplete', 7);
+  const ruler = screen.getByLabelText('阅读进度');
+  fireEvent(ruler, 'responderGrant', {nativeEvent:{pageX:150,timestamp:0}});
+  fireEvent(ruler, 'responderRelease', {nativeEvent:{pageX:46,timestamp:500}});
   onProgress.mockRejectedValueOnce(new Error('disk busy'));
   fireEvent.press(screen.getByLabelText('返回作品'));
   await waitFor(() => expect(alert).toHaveBeenCalledWith('进度保存失败', expect.any(String)));
@@ -343,14 +345,19 @@ it.each(['ltr', 'rtl', 'vertical'] as const)(
         onSeek={seek}
       />,
     );
-    const slider = screen.UNSAFE_getByType(NativeSlider);
-    expect(slider.props.inverted).toBe(direction === 'rtl');
-    fireEvent(slider, 'slidingStart', 2);
-    fireEvent(slider, 'valueChange', 7);
+    const slider = screen.getByLabelText('阅读进度');
+    const drag = (type: string, dx: number, timestamp: number) =>
+      fireEvent(slider, 'responder' + type, {nativeEvent:{pageX:300 + (direction === 'rtl' ? dx : -dx),timestamp}});
+    drag('Grant',0,0);
+    drag('Move',260,600);
     expect(screen.getByLabelText('第 8 页，共 11 页')).toBeTruthy();
+    drag('Terminate',260,610);
+    expect(screen.getByLabelText('第 3 页，共 11 页')).toBeTruthy();
     expect(seek).not.toHaveBeenCalled();
-    fireEvent(slider, 'slidingComplete', 10);
-    fireEvent(slider, 'valueChange', 10);
+    drag('Grant',0,700);
+    drag('Move',80,720);
+    drag('Release',80,725);
+    drag('Release',80,730);
     expect(dragging.current).toBe(false);
     expect(seek).toHaveBeenCalledTimes(1);
     expect(seek).toHaveBeenCalledWith(10);
@@ -527,4 +534,16 @@ it('coalesces rapid turns and flushes the latest page before the statistics sess
   } finally {
     jest.useRealTimers();
   }
+});
+
+it.each([true,false])('shows actual paired groups on the RTL ruler, solo=%s', doubleCoverSolo => {
+  const seek = jest.fn();
+  const screen = render(<ReaderMenu visible comic={{pages:Array(5),title:'paired'} as any}
+    currentPage={0} readingDirection="rtl" pageMode="double" doubleCoverSolo={doubleCoverSolo}
+    notch={false} sliderDraggingRef={{current:false}} back={jest.fn()} openDirectory={jest.fn()}
+    openSettings={jest.fn()} onSeek={seek} />);
+  expect(screen.getByText(doubleCoverSolo ? '2–3' : '1–2')).toBeTruthy();
+  expect(screen.getByText(doubleCoverSolo ? '4–5' : '5')).toBeTruthy();
+  fireEvent(screen.getByLabelText('阅读进度'),'accessibilityAction',{nativeEvent:{actionName:'increment'}});
+  expect(seek).toHaveBeenCalledWith(doubleCoverSolo ? 1 : 2);
 });

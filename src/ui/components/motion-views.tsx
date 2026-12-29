@@ -12,13 +12,14 @@ export function PageTransition({
   children: React.ReactNode;
 }) {
   const { tokens, reducedMotion } = useTheme();
-  const distance = kind === 'back' ? -10 : 14;
+  const distance = kind === 'back' ? -5 : 8;
   const duration = kind === 'back' ? tokens.motion.normal : tokens.motion.navigation;
   const progress = useSharedValue(reducedMotion || kind === 'tab' ? 1 : 0);
   useEffect(() => {
     progress.value = reducedMotion || kind === 'tab' ? 1 : withTiming(1, { duration, easing: motionEasing });
   }, [progress, reducedMotion, duration, kind]);
   const style = useAnimatedStyle(() => ({
+    opacity: 0.9 + progress.value * 0.1,
     transform: [{ translateX: distance * (1 - progress.value) }],
   }));
   // The selection indicator already animates the tab change. Fading the

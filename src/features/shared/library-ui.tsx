@@ -43,12 +43,14 @@ export function SeriesCard({
   series,
   index,
   onPress,
+  onLongPress,
   naturalCover = false,
   coverFit = 'contain',
 }: {
   series: LibrarySeries;
   index: number;
   onPress: () => void;
+  onLongPress?: () => void;
   naturalCover?: boolean;
   coverFit?: 'contain' | 'cover';
 }) {
@@ -59,7 +61,7 @@ export function SeriesCard({
       title={series.title}
       coverUri={series.coverUri}
       index={index}
-      onPress={onPress}
+      onLongPress={onLongPress} onPress={onPress}
       footer={<SeriesProgress series={series} />}
     />
   );
