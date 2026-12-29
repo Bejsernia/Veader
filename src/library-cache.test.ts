@@ -163,7 +163,9 @@ it('reopens a verified remote cache hit without updating the chapter or blocking
     expect(second.chapter).toBe(first.chapter);
     expect(mockRun).not.toHaveBeenCalled();
     expect(FileSystem.readDirectoryAsync).not.toHaveBeenCalled();
-    expect(FileSystem.getInfoAsync).toHaveBeenCalledTimes(1);
+    expect(FileSystem.getInfoAsync).toHaveBeenCalledTimes(2);
+    expect(FileSystem.getInfoAsync).toHaveBeenNthCalledWith(1, expect.stringContaining('/offline-books/'), { size: true });
+    expect(FileSystem.getInfoAsync).toHaveBeenNthCalledWith(2, first.chapter.localUri, { size: true });
   } finally { first.release(); second.release(); }
   await trimSourceCacheToLimit();
 });

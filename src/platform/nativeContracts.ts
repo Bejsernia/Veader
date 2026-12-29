@@ -57,6 +57,8 @@ export type RemoteEpubIndex = {
 };
 
 export type RemoteSourceModule = {
+  saveOffline?: (job: string, type: string, endpoint: string, path: string, filename: string, size: number) => Promise<number>;
+  cancelOffline?: (job: string) => void;
   indexSmbDocument?: (uri: string, format: string, cover: boolean) => Promise<Omit<RemoteEpubIndex, 'pages' | 'direction'>>;
   indexSmbEpub?: (uri: string, cover: boolean) => Promise<Omit<RemoteEpubIndex, 'pages'>>;
   finishSmbIndex?: () => void;

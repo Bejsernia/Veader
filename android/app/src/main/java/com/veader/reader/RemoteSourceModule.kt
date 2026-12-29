@@ -73,6 +73,91 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
     } catch (error: Exception) { promise.reject("REMOTE_DOWNLOAD_FAILED", error.message, error) }
   }
 
+  private val offlineWorker = NativeWorker()
+  private val transfers = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>()
+
+  @ReactMethod
+  fun cancelOffline(job: String) { transfers[job]?.set(true) }
+
+  @ReactMethod
+  fun saveOffline(job: String, type: String, endpoint: String, path: String, filename: String, size: Double, promise: Promise) {
+    val stopped = java.util.concurrent.atomic.AtomicBoolean()
+    transfers[job] = stopped
+    offlineWorker.submit(promise) {
+      try {
+        require(filename.matches(Regex("[0-9_-]+[.](pdf|epub|mobi)")))
+        val directory = File(context.filesDir, "offline-books").apply { mkdirs() }
+        val final = File(directory, filename)
+        val part = File(directory, "$filename.part")
+        val expected = size.toLong()
+        val (user, pass) = resolveCredentials(endpoint, "", "")
+        fun checkActive() {
+          if (stopped.get()) throw java.io.InterruptedIOException("已暂停下载")
+        }
+        checkActive()
+        if (part.exists() && (expected <= 0 || part.length() >= expected)) check(part.delete())
+        val buffer = ByteArray(128 * 1024)
+        when (type) {
+          "smb" -> withSmbShare(endpoint, user, pass) { share, _ ->
+            openFile(share, path).use { file ->
+              var position = part.length()
+              FileOutputStream(part, true).use { out ->
+                while (true) {
+                  checkActive()
+                  val n = file.read(buffer, position, 0, buffer.size)
+                  if (n <= 0) break
+                  out.write(buffer, 0, n)
+                  position += n
+                }
+              }
+            }
+          }
+          "ftp" -> withFtp(endpoint, user, pass) { client, _ ->
+            val offset = part.length()
+            client.restartOffset = offset
+            var append = offset > 0
+            var input = client.retrieveFileStream(path)
+            if (input == null && offset > 0) {
+              // Some servers reject REST. Only truncate once a fresh stream is available.
+              append = false
+              client.restartOffset = 0L
+              input = client.retrieveFileStream(path)
+            }
+            (input ?: error("FTP 文件读取失败")).use { stream ->
+              FileOutputStream(part, append).use { out ->
+                while (true) {
+                  checkActive()
+                  val n = stream.read(buffer)
+                  if (n < 0) break
+                  out.write(buffer, 0, n)
+                }
+              }
+            }
+            check(client.completePendingCommand()) { "FTP 传输未完成" }
+          }
+          else -> error("不支持的来源")
+        }
+        checkActive()
+        check(part.length() > 0 && (expected <= 0 || part.length() == expected)) { "下载不完整，请重试" }
+        check(part.renameTo(final)) { "无法保存离线副本" }
+        promise.resolve(final.length().toDouble())
+      } catch (error: Exception) {
+        val reason = when {
+          stopped.get() -> "已暂停下载"
+          error is com.hierynomus.mssmb2.SMBApiException -> "SMB 读取失败：" + error.status.name
+          error is java.net.SocketTimeoutException -> "服务器响应超时，请重试"
+          error is java.net.SocketException || error is java.net.UnknownHostException -> "无法连接漫画源，请检查服务器和网络"
+          error is java.io.IOException && error.message?.contains("ENOSPC") == true -> "本机存储空间不足"
+          error.message?.startsWith("无法读取已保存") == true -> "请在漫画源中重新保存登录信息"
+          error.message == "FTP 登录失败" -> "FTP 登录失败，请检查登录信息"
+          else -> "下载未完成，请重试（" + error.javaClass.simpleName + "）"
+        }
+        android.util.Log.w("VeaderOffline", generateSequence<Throwable>(error) { it.cause }.take(5).joinToString("/") { it.javaClass.name })
+        promise.reject("OFFLINE_DOWNLOAD", reason)
+      } finally { transfers.remove(job) }
+    }
+  }
+
   private data class Entry(val name: String, val path: String, val size: Long, val directory: Boolean, val modifiedAt: Long? = null)
 
   private fun resolveCredentials(endpoint: String, username: String, password: String): Pair<String, String> {
@@ -327,6 +412,8 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
   }
 
   override fun invalidate() {
+    transfers.values.forEach { it.set(true) }
+    offlineWorker.shutdown()
     ioWorker.shutdown()
     indexWorker.shutdown { closeIndex() }
     readerWorker.shutdown {

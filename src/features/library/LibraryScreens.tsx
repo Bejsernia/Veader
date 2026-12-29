@@ -41,6 +41,7 @@ import { IconButton } from '../../ui/components/icon-button';
 import { ProgressBar } from '../../ui/components/progress-bar';
 import { SeriesCard, compactAuthor, formatReadingDuration } from '../shared/library-ui';
 import { BangumiPanel } from './BangumiPanel';
+import { ChapterDownload, downloadState, SeriesDownload, useOfflineFiles } from './offline-controls';
 
 function SeriesLibrary({
   series,
@@ -245,6 +246,8 @@ function SeriesDetail({
   const { styles, layoutStyles } = useScreenStyles();
   const { tokens } = useTheme();
   const hasHistory = series.currentChapterId !== null;
+  const remote = seriesChapters.some(item => item.remotePath);
+  const files = useOfflineFiles(remote);
   const [seriesActions, setSeriesActions] = useState(false);
   const [editingInfo, setEditingInfo] = useState(false);
   const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
@@ -424,20 +427,24 @@ function SeriesDetail({
           ListHeaderComponent={
             <>
               {!wide && header}
-              <SectionHeader title="目录" />
+              {remote && <SeriesDownload chapters={seriesChapters} files={files} />}
+              <SectionHeader title="目录" compact={remote} />
             </>
           }
           ListEmptyComponent={<EmptyState title="尚未找到章节" />}
           renderItem={({ item: chapter, index }) => (
-            <View style={groupRow(index, seriesChapters.length, tokens)}>
+            <View style={[groupRow(index, seriesChapters.length, tokens), { flexDirection: 'row', alignItems: 'center' }]}>
+              <View style={{ flex: 1 }}>
               <ChapterRow
                 number={chapter.chapterNumber}
                 title={chapter.chapterTitle}
-                meta={chapter.format.toUpperCase()}
+                meta={[chapter.format.toUpperCase(), chapter.remotePath && downloadState(chapter, files)].filter(Boolean).join(' · ')}
                 progress={chapter.progress}
                 current={chapter.id === series.currentChapterId}
                 onPress={() => openChapter(chapter)}
               />
+              </View>
+              {!!chapter.remotePath && <ChapterDownload item={chapter} files={files} />}
             </View>
           )}
         />

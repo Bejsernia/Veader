@@ -10,6 +10,8 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }),
 }));
 const mockWindow = { width: 375, height: 800, scale: 1, fontScale: 1 };
+let mockDark = false;
+afterEach(() => { mockDark = false; Object.assign(mockWindow, { width: 375, height: 800, fontScale: 1 }); });
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
   __esModule: true,
   default: () => mockWindow,
@@ -17,9 +19,9 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
 jest.mock('../ui/theme', () => ({
   ...jest.requireActual('../ui/theme'),
   useTheme: () => ({
-    isDark: false,
+    isDark: mockDark,
     reducedMotion: true,
-    tokens: jest.requireActual('../ui/theme').lightTokens,
+    tokens: jest.requireActual('../ui/theme')[mockDark ? 'darkTokens' : 'lightTokens'],
   }),
 }));
 jest.mock('../ui/components/floating-panel', () => ({
@@ -124,6 +126,22 @@ it('opens matching categories directly from detail author and topic links', asyn
   const category = render(<CategoriesScreen series={[book, { ...book, id: 2, tags: [] }]} openSeries={jest.fn()} initialTag={topic} />);
   expect(await category.findByText('1 部作品')).toBeTruthy();
   expect(category.UNSAFE_getByType(FlatList).props.data).toEqual([book]);
+});
+
+it.each([true, false].flatMap(dark => [320, 390, 768, 1024].flatMap(width =>
+  [1, 1.3, 2].map(fontScale => ({ dark, width, fontScale })))))
+('keeps remote reading and download actions separate at $width dp, scale $fontScale, dark=$dark', async ({dark,width,fontScale}) => {
+  mockDark = dark;
+  Object.assign(mockWindow, { width, fontScale });
+  const series = { id: 1, title: '长标题'.repeat(18), author: '作者', currentChapterId: null, tags: [] } as unknown as LibrarySeries;
+  const chapter = { id: 3, seriesId: 1, sourceId: 2, remotePath: '/sample.pdf', format: 'pdf', chapterTitle: '远程章节', chapterNumber: 1 };
+  const open = jest.fn();
+  const detail = render(<SeriesDetail series={series} chapters={[chapter as any]} back={jest.fn()} openChapter={open}
+    continueReading={jest.fn()} uploadCover={jest.fn()} openCategory={jest.fn()} />);
+  expect(await detail.findByText('离线下载')).toBeTruthy();
+  expect(detail.getByLabelText('下载第 1 章')).toBeTruthy();
+  fireEvent.press(detail.getByLabelText('打开第 1 章：远程章节'));
+  expect(open).toHaveBeenCalledWith(chapter);
 });
 
 it.each([0, 3, 100, 1000])('keeps %i books in a virtualized searchable library', (count) => {

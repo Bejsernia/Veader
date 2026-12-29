@@ -21,6 +21,9 @@
 -dontwarn com.github.luben.zstd.ZstdInputStream
 
 # SMBJ discovers message handlers by annotation at runtime.
+# MBassador also creates its internal dispatchers via reflective constructors.
+# Keeping only the annotated SMBJ methods leaves a release-only NoSuchMethodException.
+-keep class net.engio.mbassy.** { *; }
 -keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
 -keepclassmembers class com.hierynomus.** {
     @net.engio.mbassy.listener.Handler <methods>;

@@ -8,6 +8,7 @@ import { getDocumentReader, getFolderPicker, getRemoteSource, getSafScanner } fr
 import { createRemoteSourceAdapter } from './protocols';
 import { trimSourceCacheToLimit, withPageCacheWrite } from './cache';
 import { acquireCacheLease } from './data/cache-leases';
+import { acquireOffline } from './data/offline';
 import { getLibraryDatabase, initializeDatabase } from './data/database';
 import { smbChapterUri, supportsSmbReading, waitForSmbIdle } from './data/smb-reading';
 import { downloadRemoteFile } from './data/remote-download';
@@ -511,6 +512,8 @@ async function importRemoteChapter(
 
 export async function acquireChapterLocal(chapter: StoredChapter): Promise<{ chapter: StoredChapter; release: () => void }> {
   if (!chapter.remotePath || !chapter.sourceId) return { chapter, release: () => undefined };
+  const offline = await acquireOffline(chapter);
+  if (offline) return offline;
   const db = await getDatabase();
   const source = await db.getFirstAsync<any>('SELECT type, endpoint FROM sources WHERE id = ?', chapter.sourceId);
   if (!source || (source.type !== 'ftp' && source.type !== 'smb')) throw new Error('远程来源不存在');

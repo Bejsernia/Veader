@@ -108,3 +108,7 @@
 
 - React Native component tests covered light and dark themes at 320, 390, 768 and 1024 dp with font scales 1, 1.3 and 2. All 24 combinations exposed the prefilled title, a single optional author label and the search action. These tests do not measure native line wrapping.
 - Android 14 emulator, current display settings, release APK. UI Automator confirmed "书名、Bangumi 链接或 ID", "作者（可选）" and the existing #316522 association. No change to the stored manual match. Other native configurations were not visually inspected.
+
+## 2026-12-29 · Offline copies
+
+Remote details passed 24 component combinations (light/dark, 320/390/768/1024 dp, font scales 1/1.3/2) for long titles, no cover and independent reading and download actions. Android 14 UI Automator confirmed a 12 MB SMB PDF download on the library device. The separate fixture device paused FTP at 1,050,016 bytes, resumed with REST, verified both SHA-256 checksums, opened both 8-page PDFs with the server stopped and retained both after clearing page cache. Native layout was sampled at default density and scale only.

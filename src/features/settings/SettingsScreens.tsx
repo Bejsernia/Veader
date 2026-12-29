@@ -1,4 +1,5 @@
 import { Toggle } from '../../ui/components/toggle';
+import { OfflineStorage } from '../library/offline-controls';
 import { Notice } from '../../ui/components/notice';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
@@ -510,6 +511,7 @@ export function CacheSettings({ back }: { back: () => void }) {
   return (
     <Screen scroll contentStyle={{ paddingHorizontal: 14 }}>
       <ScreenHeader style={{ marginHorizontal: 16 }} title="缓存" back={back} />
+        <SettingsGroup><OfflineStorage /></SettingsGroup>
       <SettingsGroup>
         <View style={{ paddingTop: 16, paddingBottom: 12, gap: 6 }}>
           <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>总占用</Text>
