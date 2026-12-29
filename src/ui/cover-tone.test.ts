@@ -1,4 +1,4 @@
-import { sampleCover } from './cover-tone';
+import { cachedTone, sampleCover } from './cover-tone';
 import { getDocumentReader } from '../platform/nativeContracts';
 
 jest.mock('../platform/nativeContracts', () => ({ getDocumentReader: jest.fn() }));
@@ -11,6 +11,8 @@ it('shares pending work by local cover version, retries failures and bounds the 
   const other = 'file:///covers/2-v1.jpg';
   await Promise.all([sampleCover(old), sampleCover(old), sampleCover(other)]);
   expect(inspectCover).toHaveBeenCalledTimes(2);
+  expect(cachedTone(old)?.color).toBe(old);
+  expect(cachedTone(replacement)).toBeUndefined();
   expect(await sampleCover(replacement)).toMatchObject({ color: replacement });
   expect(await sampleCover(other)).toMatchObject({ color: other });
   expect(inspectCover).toHaveBeenCalledTimes(3);
@@ -19,6 +21,7 @@ it('shares pending work by local cover version, retries failures and bounds the 
   expect(await sampleCover(failed)).toBeNull();
   expect(await sampleCover(failed)).toMatchObject({ color: failed });
   for (let i = 0; i < 128; i++) await sampleCover('file:///covers/test-' + i);
+  expect(cachedTone(old)).toBeUndefined();
   inspectCover.mockClear();
   await sampleCover(old);
   expect(inspectCover).toHaveBeenCalledTimes(1);

@@ -132,3 +132,20 @@ Checked light/dark × 320/390/768/1024 dp × 1/1.3/2 in component tests for the 
 The initial layered implementation reached 46 ms P95 and 220591 KiB. Android custom drawing reduced the number of views. Two further scroll passes measured 29/29 ms and 193945/191333 KiB. Spines remain heavier than covers. These short emulator samples cannot establish long-term memory stability or predict hardware performance. No iOS device was tested.
 
 The final build kept Sample Book 10 volume 17 in view in landscape and restored it at the left edge on rotating back. Final scroll P95 36 ms, 3/190 janky frames and PSS 193732 KiB. PSS after 2/4/6 mode switches was 197571/194947/198839 KiB. On the original 24-series device, long press on 伊藤润二爱藏版 volume 2 showed the right file and opened the 11-entry detail with the Bangumi volume titles. Restored cover mode without opening a chapter.
+
+## 2026-12-29 · Original device, real library and printed spines
+
+Android 14 emulator 5560 only, 1080×2400 at 420 dpi, same software renderer, same 24-series shelf (21 NAS and 3 local), release APK. The five local samples matched SHA-256 of the original PDFs/EPUBs/MOBIs under book/. Search for sample returned death-note ×3, one-piece and fuji. Each series opened the correct long-press menu. NAS 銀魂 volume 2 resolved to the correct file. The five local spines fit on one row, so no separate local scroll estimate is meaningful. No reading positions were intentionally changed. No synthetic library was used.
+
+Reset gfxinfo per pass, then three 330 ms swipes in each direction. Each pair of columns reports P95 in ms for each pass and total missed deadlines. Sequence C S S C C S, reversed for the second final block. Results include all slow runs.
+
+| Build / condition | Cover P95 | Spine P95 | Cover jank | Spine jank |
+| --- | --- | --- | --- | --- |
+| Original | 36, 42, 32 | 46, 40, 44 | 23/449 | 49/425 |
+| Row renderer, first design | 32, 28, 31 | 29, 22, 21 | 11/463 | 7/449 |
+| Final, slowdown began mid-run | 31, 113, 129 | 26, 20, 113 | 116/279 | 65/375 |
+| Final, reversed | 150, 113, 129 | 101, 113, 105 | 155/190 | 168/204 |
+| Final, window activated | 101, 121 | 105, 101 | 113/139 | 122/147 |
+| Final, app restarted | 117 | 113 | 59/73 | 56/74 |
+
+The Android Settings list also measured 44/58 janky frames and 200 ms P95 during the slow period. The cause is unconfirmed. The final modes were comparable in paired slow tests, but stable absolute smoothness remains unverified. Cold app launch 728 ms initially, 3254 ms during the slowdown. Post-restart PSS 200142 KiB cover and 225067 KiB spine. No emulator restart or system tuning. Component tests covered both themes × 320/390/768/1024 dp × 1/1.3/2 for row data, labels and controls. Native layout and printed color sampled at the existing phone settings only. No iOS run.

@@ -1,4 +1,4 @@
-import { SpineStrip } from './library/SpineStrip';
+import { rowBindings, SpineStrip } from './library/SpineStrip';
 import { indexedVolumes } from './library/spines';
 jest.mock('./library/spines', () => ({...jest.requireActual('./library/spines'),indexedVolumes: jest.fn()}));
 jest.mock('../preferences', () => ({saveShelfMode: jest.fn(async()=>undefined)}));
@@ -160,6 +160,9 @@ it.each([true, false].flatMap(dark => [320, 390, 768, 1024].flatMap(width =>
   fireEvent.press(shelf.getByLabelText('切换书脊模式'));
   await waitFor(()=> expect(shelf.UNSAFE_getByType(FlashList).props.data[0]?.books[0].volume).toEqual(file));
   const row = shelf.UNSAFE_getByType(FlashList).props.data[0];
+  const bindings = rowBindings(row,dark);
+  expect(bindings[0]).toMatchObject({id:3, dark, series:1, number:'2', source:'',read:true,vertical:true});
+  expect(bindings[0]?.description).toContain('第2卷，Sample_02，已读50%');
   const manage = jest.fn();
   const openBook = jest.fn();
   const strip = render(<SpineStrip row={row} open={openBook} manage={manage}/>);
@@ -244,4 +247,17 @@ it('keeps the actual volume during intermediate rotation layouts until another u
   list().onScrollBeginDrag();
   list().onScroll({nativeEvent:{contentOffset:{y:0}}});
   expect(session.anchor.volumeId).toBe(1);
+});
+
+it('reuses series typography but gives adjacent volumes separate art and progress', () => {
+  const series = {id:8,title:'短篇集',chapterCount:3} as LibrarySeries;
+  const books = ['sample','卷02','卷03'].map((label,i) => ({
+    series, volume:{id:i+1,seriesId:8,title:label,filename:label,progress:i===0 ? 0.5 : 0},
+    label, width:26, gap:1, number:i===0 ? undefined : String(i+1),
+  }));
+  const entries = rowBindings({id:'row',books},false);
+  expect(entries.map(b=>b.number)).toEqual(['◇','2','3']);
+  expect(new Set(entries.map(b=>b.title)).size).toBe(1);
+  expect(new Set(entries.map(b=>b.illustration)).size).toBe(3);
+  expect(entries.map(b=>b.read)).toEqual([true,false,false]);
 });

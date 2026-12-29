@@ -45,20 +45,27 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       val edge = maxOf(bounds.outWidth, bounds.outHeight)
       require(minOf(bounds.outWidth, bounds.outHeight) > 0)
       val options = BitmapFactory.Options().apply {
-        while (edge / inSampleSize.coerceAtLeast(1) > 32) inSampleSize = inSampleSize.coerceAtLeast(1) * 2
+        while (edge / inSampleSize.coerceAtLeast(1) > 112) inSampleSize = inSampleSize.coerceAtLeast(1) * 2
       }
       val image = requireNotNull(openInput(uri).use { BitmapFactory.decodeStream(it, null, options) })
       try {
+        val accents = IntArray(24)
+        val hsv = FloatArray(3)
         var r = 0
         var g = 0
         var b = 0
         for (y in 0 until image.height) for (x in 0 until image.width) {
           val pixel = image.getPixel(x, y)
+          Color.colorToHSV(pixel, hsv)
+          if (hsv[1] > 0.33f && hsv[2] > 0.3f && Color.alpha(pixel) > 128)
+            accents[(hsv[0] / 15).toInt().coerceIn(0, 23)]++
           r += (pixel shr 16) and 255
           g += (pixel shr 8) and 255
           b += pixel and 255
         }
-        spineSamples.put(uri, image.copy(Bitmap.Config.ARGB_8888, false))
+        val dominant = accents.indices.maxByOrNull { accents[it] } ?: 0
+        val accent = if (accents[dominant] * 100 >= image.width * image.height) dominant * 15 + 7 else -1
+        spineSamples.put(uri, SpineSample(image.copy(Bitmap.Config.ARGB_8888, false), accent))
         val n = image.width * image.height
         promise.resolve(Arguments.createMap().apply {
           putDouble("ratio", bounds.outHeight.toDouble() / bounds.outWidth)
