@@ -3,7 +3,7 @@
 > 每个 AI 会话结束时更新本页；新会话读完 `AGENTS.md` + 本页即可开工，不需要聊天记录。
 > 历史验证细节见 `src/ui/VALIDATION.md`，本页只保留当前状态。
 
-- 最后更新：2026-12-29（Codex 接入 CI，基于 develop @ f708e57）
+- 最后更新：2026-12-29（Muse 对齐 README 目录结构，基于 develop @ df4093b）
 - 分支：`develop`（默认分支），版本 0.1.0
 - 协作分工：Codex 主力开发；Gemini/Antigravity 审查与建议；Muse 项目协调、产品/交互设计、第三方审查与开发
 
@@ -24,16 +24,20 @@
 - 真机未系统验证（目前以 Android 14 模拟器为主）；远程服务器失败模式、双指捏合、超大书库性能未测
 - 阅读器帧率目标（jank < 5%）未达成，模拟器样本约 10%（见 VALIDATION.md）
 - CI 已接入：push develop / PR 时自动跑 npm run test:all
-- README「目录结构」一节已过期（仍写 App.tsx 为主界面、src/library.ts 为数据库层），与实际 `src/app|features|data|domain|reader|ui` 分层不符
 
 ## 下一步候选（待 Bryce 拍板排序）
 
-1. 更新 README 目录结构与当前状态，与代码对齐
-2. 真机验证清单：大图内存、翻页帧率、远程源断网恢复、SAF 权限失效
-3. `src/library.ts` 渐进拆分到 `src/data/` repository（先补测试）
-4. Expo 51 升级评估（单独分支，先列原生模块兼容清单）
+1. 真机验证清单：大图内存、翻页帧率、远程源断网恢复、SAF 权限失效
+2. `src/library.ts` 渐进拆分到 `src/data/` repository（先补测试）
+3. Expo 51 升级评估（单独分支，先列原生模块兼容清单）
 
 ## 交接记录
+
+### 2026-12-29 Muse 对齐 README 目录结构
+
+- 做了什么：README「目录结构」按实际 `src/app|features|reader|data|domain|content|platform|ui` 分层重写，补 CI 与 AGENTS.md/STATE.md 入口；「Git 工作流」补 PR + CI 说明
+- 改了哪些文件：`README.md`、本文件；未改代码
+- 测试：文档改动，由 PR 上的 CI 跑 `test:all` 验证
 
 ### 2026-12-29 Codex 提交 CI workflow（Muse 因 App 权限无法创建 workflow 文件），PR 合并后 CI 生效
 
