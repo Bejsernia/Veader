@@ -1,3 +1,7 @@
+import { SpineStrip } from './library/SpineStrip';
+import { indexedVolumes } from './library/spines';
+jest.mock('./library/spines', () => ({...jest.requireActual('./library/spines'),indexedVolumes: jest.fn()}));
+jest.mock('../preferences', () => ({saveShelfMode: jest.fn(async()=>undefined)}));
 import { FlashList } from '@shopify/flash-list';
 import React from 'react';
 import { FlatList } from 'react-native';
@@ -150,6 +154,20 @@ it.each([true, false].flatMap(dark => [320, 390, 768, 1024].flatMap(width =>
   expect(shelf.UNSAFE_getByType(FlashList).props.data).toHaveLength(0);
   fireEvent.press(shelf.getByText('在读'));
   expect(shelf.UNSAFE_getByType(FlashList).props.data).toHaveLength(1);
+  fireEvent.press(shelf.getByLabelText('完成'));
+  const file = {id:3,seriesId:1,filename:'Sample_02.pdf',title:'Sample',progress:0.5};
+  jest.mocked(indexedVolumes).mockResolvedValueOnce([file]);
+  fireEvent.press(shelf.getByLabelText('切换书脊模式'));
+  await waitFor(()=> expect(shelf.UNSAFE_getByType(FlashList).props.data[0]?.books[0].volume).toEqual(file));
+  const row = shelf.UNSAFE_getByType(FlashList).props.data[0];
+  const manage = jest.fn();
+  const openBook = jest.fn();
+  const strip = render(<SpineStrip row={row} open={openBook} manage={manage}/>);
+  const binding = strip.getByLabelText(/第2卷，Sample_02，已读50%/);
+  fireEvent.press(binding);
+  fireEvent(binding,'longPress');
+  expect(openBook).toHaveBeenCalledWith(row.books[0]);
+  expect(manage).toHaveBeenCalledWith(row.books[0]);
 });
 
 it.each([0, 3, 100, 1000])('keeps %i books in a virtualized searchable library', (count) => {
@@ -201,4 +219,29 @@ it('switches to one column at large text without columnWrapperStyle', () => {
   );
   expect(screen.UNSAFE_getByType(FlashList).props.numColumns).toBe(1);
   mockWindow.fontScale = 1;
+});
+
+it('keeps the actual volume during intermediate rotation layouts until another user scroll', async () => {
+  const files = Array.from({length:100}, (_,index) => ({
+    id:index+1,seriesId:1,title:'Book',filename:'Book_' + (index+1) + '.pdf',progress:0,
+  }));
+  jest.mocked(indexedVolumes).mockResolvedValueOnce(files);
+  const session = {mode:'spine' as const,anchor:{seriesId:1,volumeId:50}};
+  const library = <SeriesLibrary session={session} series={[{id:1,title:'Book',currentChapterId:null} as LibrarySeries]}
+    importing={false} refreshLibraries={jest.fn()} openSeries={jest.fn()} continueSeries={jest.fn()} openSources={jest.fn()} />;
+  const screen = render(library);
+  const list = () => screen.UNSAFE_getByType(FlashList).props;
+  await waitFor(()=>expect(list().data.length).toBeGreaterThan(2));
+  for (const width of [700,900,375]) {
+    mockWindow.width = width;
+    screen.rerender(React.cloneElement(library));
+    const props = list();
+    props.onScroll({nativeEvent:{contentOffset:{y:0}}});
+    props.onViewableItemsChanged({viewableItems:[{item:props.data[0]}]});
+    expect(props.data[props.initialScrollIndex].books.some((book:any)=>book.volume.id===50)).toBe(true);
+    expect(session.anchor.volumeId).toBe(50);
+  }
+  list().onScrollBeginDrag();
+  list().onScroll({nativeEvent:{contentOffset:{y:0}}});
+  expect(session.anchor.volumeId).toBe(1);
 });

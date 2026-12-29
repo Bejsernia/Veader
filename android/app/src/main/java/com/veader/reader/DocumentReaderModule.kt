@@ -58,6 +58,7 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
           g += (pixel shr 8) and 255
           b += pixel and 255
         }
+        spineSamples.put(uri, image.copy(Bitmap.Config.ARGB_8888, false))
         val n = image.width * image.height
         promise.resolve(Arguments.createMap().apply {
           putDouble("ratio", bounds.outHeight.toDouble() / bounds.outWidth)

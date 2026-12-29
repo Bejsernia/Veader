@@ -116,3 +116,19 @@ Remote details passed 24 component combinations (light/dark, 320/390/768/1024 dp
 ## 2026-12-29 · Shelf controls and reading ruler
 
 Checked light/dark × 320/390/768/1024 dp × 1/1.3/2 in component tests for the filter, long title, missing artwork and independent actions. Reader tests cover slow movement, acceleration, cancellation, duplicate release, RTL, LTR, vertical and both double-page layouts. Release build on Android 14 emulator showed portrait and landscape shelves in dark mode and light tablet detail at 220 dpi / 1.3. Slow drag 1→3, fast 3→8, swipe to volume 2 page 1. Frame-by-frame motion and every native matrix combination remain unverified.
+
+## 2026-12-29 · Volume shelf
+
+- React Native tests cover both themes × 320/390/768/1024 dp × font scales 1/1.3/2. Assertions cover status, mode switch, row data, full accessibility label, press and long press. An additional regression test keeps the chosen volume across transient width changes. These tests do not measure native glyph bounds.
+- Emulator 5562, Android 14 release, 1080×2400 at 420 dpi, emulation renderer. 81 series / 1,602 entries including two offline eight-page PDFs and 1,600 index-only fixtures. The FTP server stayed off. Missing artwork, series thumbnails, Latin rotation and vertical Chinese were sampled visually. At 320 dp and 2× text in light mode the section title wrapped and both buttons remained visible. Long press reached the correct series settings. Tapping adjacent spines restored Sample_01 page 8 and Sample_02 page 1. Relaunch retained the mode.
+- Measurements below are individual runs with a warm filesystem and a cold app process. Android launch and warm return use am start -W. Shelf is the first visible sample of the populated continue panel, not a synchronization barrier for every thumbnail. PDF times include input and screen sampling overhead. Swipe from volume 1 page 8 to volume 2 page 1. gfxinfo reset then six 330 ms swipes, meminfo after settling. T7 native rendering measurements precede the final rotation-anchor change.
+
+| Build | Cold ms | Shelf sample ms | Hot ms | PDF page 1 ms | Across chapters ms | P95 ms | Janky frames | PSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| T6 covers | 430 | 2828 | 44 | 1578 | 1890 | 17 | 1/187 | 176376 |
+| T7 covers | 416 | 2968 | 32 | 1391 | 1297 | 24 | 2/190 | 180117 |
+| T7 spines | 411 | 2375 | 53 | 1922 | 1328 | 36 | 3/192 | 192542 |
+
+The initial layered implementation reached 46 ms P95 and 220591 KiB. Android custom drawing reduced the number of views. Two further scroll passes measured 29/29 ms and 193945/191333 KiB. Spines remain heavier than covers. These short emulator samples cannot establish long-term memory stability or predict hardware performance. No iOS device was tested.
+
+The final build kept Sample Book 10 volume 17 in view in landscape and restored it at the left edge on rotating back. Final scroll P95 36 ms, 3/190 janky frames and PSS 193732 KiB. PSS after 2/4/6 mode switches was 197571/194947/198839 KiB. On the original 24-series device, long press on 伊藤润二爱藏版 volume 2 showed the right file and opened the 11-entry detail with the Bangumi volume titles. Restored cover mode without opening a chapter.

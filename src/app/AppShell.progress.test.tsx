@@ -7,6 +7,7 @@ import { progressRepository } from '../data/progress-repository';
 import { statsRepository } from '../data/stats-repository';
 import type { LibrarySeries, StoredChapter } from '../domain/models';
 
+jest.mock('../preferences', () => ({loadShelfMode: async () => 'cover'}));
 jest.mock('../ui/theme', () => ({ ...jest.requireActual('../ui/theme'), useTheme: () => ({ isDark: false, tokens: jest.requireActual('../ui/theme').lightTokens }) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('../ui/components/bottom-tab-bar', () => ({ BottomTabBar: () => null }));
@@ -138,4 +139,23 @@ it('retries a failed acquisition and returns to the shelf after a reader render 
     log.mockRestore();
     alert.mockRestore();
   }
+});
+
+it('opens the requested spine instead of the last volume and restores its persisted position',async()=>{
+  const series = {id:1,currentChapterId:2} as LibrarySeries;
+  const chapter = {id:3,seriesId:1,currentLocation:'pdf:3'} as StoredChapter;
+  const empty = () => null;
+  const features: FeatureComponents = {
+    Library: ({openVolume}) => <Text onPress={()=>openVolume!(series,3)}>第三卷</Text>,
+    DocumentReader: ({book}) => <Text>{book.currentLocation}</Text>,
+    SeriesDetail: empty, Categories: empty, Recent: empty, Me: empty, Sources: empty, CacheSettings: empty,
+    SettingsPage: empty, ReadingStats: empty, ReaderSettings: empty,
+  };
+  jest.mocked(libraryRepository.listChapters).mockResolvedValue([{...chapter,id:2},chapter]);
+  jest.mocked(libraryRepository.getChapter).mockResolvedValue(chapter);
+  jest.mocked(libraryRepository.acquireChapterLocal).mockResolvedValue({chapter,release:jest.fn()});
+  const screen = render(<AppShell features={features}/>);
+  fireEvent.press(await screen.findByText('第三卷'));
+  expect(await screen.findByText('pdf:3')).toBeTruthy();
+  expect(libraryRepository.getChapter).toHaveBeenLastCalledWith(1,3);
 });
