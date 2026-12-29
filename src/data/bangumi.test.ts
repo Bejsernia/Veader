@@ -22,6 +22,25 @@ it('maps #316522 single volumes by the number before the subtitle, including pre
   }
 });
 
+it('maps NAS edition suffixes to unique volumes for #8491 without guessing mixed or ambiguous entries', () => {
+  const volumes = volumeList(Array.from({ length: 34 }, (_, i) => ({
+    type: 1, relation: '单行本', name: '進撃の巨人 (' + (i + 1) + ')',
+  })));
+  const prefix = '进击的巨人(DongLi电子版)_';
+  for (let n = 1; n <= 34; n++) {
+    expect(catalogTitle(prefix + String(n).padStart(2, '0') + '.pdf', volumes)).toBe('進撃の巨人 (' + n + ')');
+  }
+  expect(catalogTitle('巨人前传_０１.PDF', volumes)).toBe('進撃の巨人 (1)');
+  expect(catalogTitle('漫画 02.epub', volumes)).toBe('進撃の巨人 (2)');
+  expect(catalogTitle('漫画-03.mobi', volumes)).toBe('進撃の巨人 (3)');
+  for (const suffix of ['01-03', '01_03', '35', '2024']) {
+    expect(catalogTitle(prefix + suffix + '.pdf', volumes)).toBeUndefined();
+  }
+  expect(catalogTitle(prefix + '01.pdf', [...volumes, volumes[0]!])).toBeUndefined();
+  expect(catalogTitle(prefix + '01.pdf', [...volumes, { kind: 'episode', number: 1, title: '第一话' }])).toBeUndefined();
+  expect(catalogTitle('第2话_01.pdf', volumes)).toBeUndefined();
+});
+
 it('matches numbered single volumes across title formats and repairs cached missing numbers', () => {
   const entries = volumeList([
     { type: 1, relation: '单行本', name: '漫画 ０１', name_cn: '开端' },

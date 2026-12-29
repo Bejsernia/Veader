@@ -61,7 +61,14 @@ export function catalogTitle(filename: string, catalog: CatalogEntry[]) {
   const matches = catalog.filter(item => numbered || inferred
     ? (!numbered || item.kind === kind) && item.number === number
     : [item.title, item.originalTitle].some(title => title && normalizeTitle(title) === name));
-  return matches.length === 1 ? matches[0]!.title : undefined;
+  if (matches.length || numbered || bareNumber) return matches.length === 1 ? matches[0]!.title : undefined;
+
+  // Keep separators here: normalization for title comparison strips the "_" in "Series_01".
+  const stem = filename.normalize('NFKC').trim().replace(/\.(epub|mobi|pdf)$/i, '');
+  const suffix = stem.match(/^(.+?)[_\s-]+(\d{1,3})$/);
+  if (!suffix || /(?:^|[_\s-])\d+$/.test(suffix[1]!) || !catalog.every(item => item.kind === 'volume')) return undefined;
+  const volumes = catalog.filter(item => item.number === Number(suffix[2]));
+  return volumes.length === 1 ? volumes[0]!.title : undefined;
 }
 
 export function parseCatalog(json?: string | null): CatalogEntry[] {
