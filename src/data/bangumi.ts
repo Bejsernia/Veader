@@ -8,6 +8,8 @@ export type BangumiSubject = {
   originalTitle: string;
   chineseTitle?: string;
   volumeCount?: number;
+  aliases?: string[];
+  mangaCollection?: boolean;
   author: string;
   version: string;
   manga: boolean;
@@ -123,6 +125,7 @@ function parseSubject(item: Subject, language: 'zh' | 'ja', people: Person[] = [
     return names.length ? names : typeof value === 'string' ? [value] : [];
   });
   const chineseTitle = item.name_cn?.trim();
+  const aliases = item.infobox?.find(field => field.key === '别名')?.value;
   const title = language === 'zh' && chineseTitle ? chineseTitle : item.name.trim();
   const platform = item.platform || '书籍';
   const edition = /小说|小説/.test(platform + chineseTitle + item.name) ? '小说'
@@ -140,6 +143,9 @@ function parseSubject(item: Subject, language: 'zh' | 'ja', people: Person[] = [
     title,
     originalTitle: item.name.trim(),
     chineseTitle, volumeCount: item.volumes,
+    aliases: Array.isArray(aliases) ? aliases.flatMap(alias =>
+      typeof alias?.v === 'string' && alias.v.trim() ? [alias.v.trim()] : []) : [],
+    mangaCollection: platform === '漫画' && edition === '合集' && item.series === true,
     details,
     author: [...new Set(creators.map(name => name.trim()).filter(Boolean))].join('、'),
     version: platform + ' · ' + edition,
@@ -199,7 +205,7 @@ export async function searchBangumi(input: string, signal: AbortSignal, author =
   const id = subjectId(input);
   if (id) return [await getBangumiSubject(id, signal)];
   const keyword = input.trim();
-  if (!keyword) throw new Error('请输入作品名、作者或条目 ID');
+  if (!keyword) throw new Error('请输入书名、Bangumi 链接或 ID');
   const result = await request<{ data: Subject[] }>('search/subjects?limit=10', signal, keyword);
   if (!Array.isArray(result.data)) throw new Error('搜索结果异常，请稍后重试');
   const language = preferredLanguage(await loadBangumiLanguage());
@@ -246,7 +252,7 @@ function normalized(value: string) {
 }
 
 function namesOf(item: BangumiSubject) {
-  return [item.title, item.originalTitle, item.chineseTitle ?? ''].map(normalized);
+  return [item.title, item.originalTitle, item.chineseTitle ?? '', ...(item.aliases ?? [])].map(normalized);
 }
 
 function authors(value: string) {
@@ -254,17 +260,44 @@ function authors(value: string) {
     .map(name => name.replace(/^大場鶇$/, '大場つぐみ').replace(/^伊藤润二$/, '伊藤潤二')).sort();
 }
 
+const MIN_AUTO_SCORE = 75;
+const MIN_AUTO_LEAD = 10;
+
+function editionBase(title: string) {
+  return title.replace(/[(【\[]?(?:完全版|爱藏版|愛藏版|愛蔵版|新装版|新裝版|电子版|電子版)[)】\]]?$/, '');
+}
+
 export async function identifyBangumi(series: LibrarySeries, signal: AbortSignal) {
   const title = searchTitle(series.title);
+  if (!title || /[\\/]|https?:/i.test(title)) return;
+  const key = normalized(title);
+  const base = editionBase(key);
   const localAuthors = authors(series.author);
-  if (!title || !localAuthors.length || /[\\/]|https?:/i.test(title)) return;
-  const candidates = await searchBangumi(title, signal);
-  const exact = candidates.filter(item => item.manga && namesOf(item).includes(normalized(title)));
-  if (exact.length !== 1) return;
-  const subject = await getBangumiSubject(exact[0]!.id, signal);
-  if (!subject.manga || !namesOf(subject).includes(normalized(title))) return;
-  const names = authors(subject.author);
-  if (names.length === localAuthors.length && names.every((name, i) => name === localAuthors[i])) {
-    return subject;
+  // The index counts files. Explicit episode files must not vote for a volume count.
+  const episodic = /(?:[话話回章]|\bch\.?)\s*\d|\d\s*[话話回章]|\d\s*[-~～至]\s*\d/i;
+  const count = episodic.test(series.chapterSearchText ?? '') ? 0 : series.chapterCount;
+  if (!localAuthors.length && !(count > 1)) return;
+
+  function score(item: BangumiSubject, preview: boolean) {
+    const sameCount = count > 1 && count === item.volumeCount;
+    if (!item.manga && !(item.mangaCollection && sameCount)) return 0;
+    const names = namesOf(item);
+    const exact = names.includes(key);
+    if (!exact && !(base.length >= 2 && names.some(name =>
+      (key === base || name === base) && editionBase(name) === base))) return 0;
+    const credits = authors(item.author);
+    if (localAuthors.length && credits.length &&
+        (credits.length !== localAuthors.length || credits.some((name, i) => name !== localAuthors[i]))) return 0;
+    // Search results may omit credits. Verify the winning entry against its full details.
+    const authorPoints = localAuthors.length && (credits.length || preview) ? 25 : 0;
+    return (exact ? 60 : 45) + authorPoints + (sameCount ? 15 : 0);
   }
+
+  const candidates = await searchBangumi(title, signal);
+  const [best, second] = candidates.map(item => ({ item, score: score(item, true) }))
+    .sort((a, b) => b.score - a.score);
+  const required = Math.max(MIN_AUTO_SCORE, (second?.score ?? 0) + MIN_AUTO_LEAD);
+  if (!best || best.score < required) return;
+  const subject = await getBangumiSubject(best.item.id, signal);
+  if (score(subject, false) >= required) return subject;
 }

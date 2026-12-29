@@ -137,8 +137,8 @@ export async function matchShelf(
   if (!await loadAutoBangumi()) return;
   for (const series of shelf) {
     if (signal.aborted) return;
-    if (series.bangumiPaused || (!series.bangumi && isUnknownAuthor(series.author))) continue;
-    const key = JSON.stringify([series.id, series.title, series.author]);
+    if (series.bangumiPaused) continue;
+    const key = JSON.stringify([series.id, series.title, series.author, series.chapterCount]);
     if (attempted.has(key)) continue;
     try {
       if (series.bangumi) {
@@ -147,7 +147,7 @@ export async function matchShelf(
         await retryAutoCover(series, signal, onChanged);
         continue;
       }
-      const subject = await identifyBangumi(series, signal);
+      const subject = await identifyBangumi(isUnknownAuthor(series.author) ? { ...series, author: '' } : series, signal);
       if (signal.aborted) return;
       if (subject) {
         await applyBangumi(series, subject, defaultFields(), signal);

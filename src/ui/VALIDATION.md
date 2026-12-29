@@ -103,3 +103,8 @@
 - The original whole-file path took about 50.6 seconds to display a 382-page EPUB. Reopening after the 256 MB source limit evicted the archive took over 50 seconds. With range reads, the same volume opened at page 2 in about 8.3 seconds during indexing. A cached reopen was observed at 4.9 seconds and a later build at 7.25 seconds. These are approximate tap-to-screenshot times and include emulator and capture overhead.
 - Verified EPUB page changes and a jump to page 231, plus rendering a 101-page SMB PDF through page 4. The remote source cache reported 0 KB. The index and thumbnails are stored independently of the page cache. SMB MOBI needs a live sample for end-to-end testing.
 - TypeScript and Jest passed (37 suites, 146 tests). APK signature verified. The project emulator was left open.
+
+## 2026-12-29 · Bangumi matching form
+
+- React Native component tests covered light and dark themes at 320, 390, 768 and 1024 dp with font scales 1, 1.3 and 2. All 24 combinations exposed the prefilled title, a single optional author label and the search action. These tests do not measure native line wrapping.
+- Android 14 emulator, current display settings, release APK. UI Automator confirmed "书名、Bangumi 链接或 ID", "作者（可选）" and the existing #316522 association. No change to the stored manual match. Other native configurations were not visually inspected.

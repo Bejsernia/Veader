@@ -96,6 +96,48 @@ it('does not auto-apply a same-title novel, an ambiguous series, a collection or
   expect(await identifyBangumi(series, signal)).toBeUndefined();
 });
 
+it('selects the matching volume count among same-title editions regardless of search order', async () => {
+  const series = { title: '钢之炼金术师', author: '荒川弘', chapterCount: 27 } as LibrarySeries;
+  const book = { ...manga, id: 4923, name: '鋼の錬金術師', name_cn: series.title, volumes: 27,
+    infobox: [{ key: '作者', value: series.author }] };
+  const other = { ...book, id: 40243, volumes: 6 };
+  fetchMock.mockResolvedValueOnce(ok({ data: [other, book] })).mockResolvedValueOnce(ok(book));
+  expect((await identifyBangumi(series, signal))?.id).toBe(4923);
+  expect(fetchMock.mock.calls[1][0]).toContain('/subjects/4923');
+  fetchMock.mockResolvedValueOnce(ok({ data: [book] })).mockResolvedValueOnce(ok(book));
+  expect((await identifyBangumi({ ...series, chapterCount: 4 }, signal))?.id).toBe(4923);
+});
+
+it('accepts #316522 by its listed alias and volume count, but not unrelated works by the same author', async () => {
+  const series = { title: '伊藤润二爱藏版', author: '伊藤润二', chapterCount: 11 } as LibrarySeries;
+  const book = { ...manga, id: 316522, name: '伊藤潤二傑作集', name_cn: '伊藤润二杰作集', volumes: 11,
+    infobox: [{ key: '作者', value: '伊藤潤二' }, { key: '别名', value: [{ v: series.title }] }] };
+  fetchMock.mockResolvedValueOnce(ok({ data: [book] })).mockResolvedValueOnce(ok(book));
+  expect((await identifyBangumi(series, signal))?.id).toBe(316522);
+  fetchMock.mockResolvedValueOnce(ok({ data: [book] }));
+  expect(await identifyBangumi({ ...series, title: '伊藤润二恐怖故事' }, signal)).toBeUndefined();
+});
+
+it('requires 75 points, a clear lead and verified details even when the volume count agrees', async () => {
+  const series = { title: '死亡笔记', author: '', chapterCount: 12 } as LibrarySeries;
+  const book = { ...manga, volumes: 12, infobox: [{ key: '作者', value: '小畑健' }] };
+  fetchMock.mockResolvedValueOnce(ok({ data: [book] })).mockResolvedValueOnce(ok(book));
+  expect((await identifyBangumi(series, signal))?.id).toBe(book.id);
+  expect(await identifyBangumi({ ...series, chapterSearchText: '第01话 第02话' }, signal)).toBeUndefined();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  for (const change of [{ chapterCount: 8 }, { author: '其他作者' }]) {
+    fetchMock.mockResolvedValueOnce(ok({ data: [book] }));
+    expect(await identifyBangumi({ ...series, ...change }, signal)).toBeUndefined();
+  }
+  const edition = { ...book, id: 123, name_cn: '死亡笔记完全版' };
+  const known = { ...series, author: '小畑健' };
+  fetchMock.mockResolvedValueOnce(ok({ data: [edition, { ...book, volumes: 6 }] }));
+  expect(await identifyBangumi(known, signal)).toBeUndefined();
+  fetchMock.mockResolvedValueOnce(ok({ data: [book] })).mockResolvedValueOnce(ok({ ...book, volumes: 10 }));
+  expect(await identifyBangumi(series, signal)).toBeUndefined();
+  await expect(searchBangumi('  ', signal)).rejects.toThrow('请输入书名、Bangumi 链接或 ID');
+});
+
 it('accepts supported links and IDs without requesting arbitrary URLs', async () => {
   expect(subjectId('https://bgm.tv/subject/3510?x=1')).toBe(3510);
   expect(subjectId('https://chii.in/subject/6540')).toBe(6540);

@@ -255,7 +255,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
           </>
         ) : (
           <>
-            <TextField label="书名、作者、Bangumi 链接或 ID" value={query} editable={!busy}
+            <TextField label="书名、Bangumi 链接或 ID" value={query} editable={!busy}
               onChangeText={value => { setQuery(value); setResults(undefined); setError(''); }}
               returnKeyType="search" onSubmitEditing={() => void lookup()} />
             <TextField label="作者（可选）" value={author} editable={!busy}

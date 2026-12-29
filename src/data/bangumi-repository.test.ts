@@ -89,6 +89,10 @@ it('requires opt-in, skips paused books and does not repeat requests for unchang
   await run();
   await run();
   expect(identifyBangumi).toHaveBeenCalledTimes(1);
+  await matchShelf([{ ...series, chapterCount: 12 }], attempted, new AbortController().signal, jest.fn());
+  expect(identifyBangumi).toHaveBeenCalledTimes(2);
+  await matchShelf([{ ...series, author: '未知作者', chapterCount: 12 }], attempted, new AbortController().signal, jest.fn());
+  expect(identifyBangumi).toHaveBeenLastCalledWith(expect.objectContaining({ author: '', chapterCount: 12 }), expect.anything());
 });
 
 it('replaces only previous Bangumi fields and cover on a confirmed rematch', async () => {
