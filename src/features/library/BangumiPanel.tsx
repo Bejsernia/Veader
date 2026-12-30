@@ -72,7 +72,10 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
   const pendingDetail = useRef<Promise<BangumiSubject>>();
   const cache = useRef(new Map<number, BangumiSubject>());
   const applying = useRef(false);
+  const mounted = useRef(true);
+  const catalogRef = useRef<CatalogEntry[]>([]);
   useEffect(() => () => {
+    mounted.current = false;
     request.current?.abort();
     if (!applying.current) catalogRequest.current?.abort();
   }, []);
@@ -94,11 +97,15 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     pendingVolumes.current = new Promise(resolve => { publishVolumes = resolve; });
     pendingCatalog.current = getBangumiCatalog(subject.id, signal, entries => {
       publishVolumes(signal.aborted ? [] : entries);
-      if (!signal.aborted && entries.length) setCatalog(entries);
+      if (!signal.aborted && entries.length) {
+        catalogRef.current = entries;
+        if (mounted.current) setCatalog(entries);
+      }
     }).then(result => {
       if (signal.aborted) return [];
       const { entries, volumeError, episodeError } = result;
-      if (!applying.current) {
+      catalogRef.current = entries;
+      if (mounted.current) {
         setCatalog(entries);
         setCatalogLoading(false);
         if (!entries.length && result.incomplete) setCatalogError('目录暂时无法获取');
@@ -111,7 +118,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
       }
       return entries;
     }).catch(() => {
-      if (!signal.aborted && !applying.current) {
+      if (!signal.aborted && mounted.current) {
         setCatalogError('目录暂时无法获取');
         setCatalogLoading(false);
       }
@@ -132,6 +139,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     setDetailError('');
     setVisibleCount(CATALOG_PAGE);
     setShowCatalog(false);
+    catalogRef.current = initial.catalog ?? [];
     setCatalog(initial.catalog ?? []);
     setCatalogError('');
     setCatalogLoading(false);
@@ -185,10 +193,10 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     setSaving(true);
     setError('');
     const lateCatalog = subject && fields?.catalog && catalogLoading ? pendingCatalog.current : undefined;
-    const lateVolumes = lateCatalog && !catalog.length ? pendingVolumes.current : undefined;
+    const lateVolumes = lateCatalog && !catalogRef.current.length ? pendingVolumes.current : undefined;
     try {
       const detail = subject ? await pendingDetail.current ?? subject : undefined;
-      await applyBangumi(series, detail && { ...detail, catalog }, fields);
+      await applyBangumi(series, detail && { ...detail, catalog: catalogRef.current }, fields);
     } catch (reason) {
       applying.current = false;
       setError(reason instanceof Error ? reason.message : '保存失败，请重试');

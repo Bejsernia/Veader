@@ -28,3 +28,5 @@
 -keepclassmembers class com.hierynomus.** {
     @net.engio.mbassy.listener.Handler <methods>;
 }
+
+-keepclassmembers class com.veader.reader.SmoothGradientManager { *; }

@@ -32,7 +32,9 @@ jest.mock('../ui/components/book-card', () => ({ BookCard: () => null }));
 jest.mock('../data/category-repository', () => ({
   categoryRepository: { listCategories: async () => [{ id: 1, name: '测试分类', tags: [], bookCount: 0 }] },
 }));
-jest.mock('../data/tag-repository', () => ({ tagRepository: { listTags: async () => [] } }));
+const mockListTags = jest.fn(async (): Promise<LibraryTag[]> => []);
+jest.mock('../data/tag-repository', () => ({ tagRepository: { listTags: () => mockListTags() } }));
+afterEach(() => { mockListTags.mockReset().mockResolvedValue([]); });
 
 it('remounts the library grid across column breakpoints without a FlatList invariant', () => {
   const element = (
@@ -51,12 +53,47 @@ it('remounts the library grid across column breakpoints without a FlatList invar
     [600, 4],
     [900, 5], // Landscape leaves space for the navigation rail.
     [1000, 6],
-    [375, 2],
+    [375, 3],
   ] as const) {
     mockWindow.width = width;
     screen.rerender(React.cloneElement(element));
     expect(screen.UNSAFE_getByType(FlashList).props.numColumns).toBe(columns);
   }
+});
+
+it('switches phone shelf density between 3 and 2 columns from the options panel', async () => {
+  mockWindow.width = 390;
+  mockWindow.fontScale = 1;
+  const shelf = render(
+    <SeriesLibrary
+      series={[]}
+      importing={false}
+      refreshLibraries={jest.fn()}
+      openSeries={jest.fn()}
+      continueSeries={jest.fn()}
+      openSources={jest.fn()}
+    />,
+  );
+  expect(shelf.UNSAFE_getByType(FlashList).props.numColumns).toBe(3);
+  fireEvent.press(shelf.getByLabelText('排序和筛选'));
+  fireEvent.press(shelf.getByText('2 列'));
+  await waitFor(() => expect(shelf.UNSAFE_getByType(FlashList).props.numColumns).toBe(2));
+  fireEvent.press(shelf.getByText('3 列'));
+  await waitFor(() => expect(shelf.UNSAFE_getByType(FlashList).props.numColumns).toBe(3));
+});
+
+it('hides automatic author categories that have zero matching books', async () => {
+  mockListTags.mockResolvedValueOnce([
+    { id: 10, name: '旧作者', kind: 'author', sources: ['metadata'] },
+    { id: 11, name: '新作者', kind: 'author', sources: ['bangumi'] },
+  ]);
+  const book = {
+    id: 1, title: '作品', author: '新作者', tags: [{ id: 11, name: '新作者', kind: 'author', sources: ['bangumi'] }],
+    currentChapterId: null,
+  } as unknown as LibrarySeries;
+  const screen = render(<CategoriesScreen series={[book]} openSeries={jest.fn()} />);
+  expect(await screen.findByText('新作者')).toBeTruthy();
+  expect(screen.queryByText('旧作者')).toBeNull();
 });
 
 it('remounts the selected category grid across column breakpoints', async () => {
@@ -69,7 +106,7 @@ it('remounts the selected category grid across column breakpoints', async () => 
     [600, 4],
     [900, 5], // Landscape leaves space for the navigation rail.
     [1000, 6],
-    [375, 2],
+    [375, 3],
   ] as const) {
     mockWindow.width = width;
     screen.rerender(React.cloneElement(element));

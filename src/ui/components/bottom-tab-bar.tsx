@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SelectionTrack } from './motion-views';
+import { SmoothGradient, withAlpha } from './smooth-gradient';
 import React from 'react';
 import { useTabLayout } from '../tab-layout';
 import { Text, View } from 'react-native';
@@ -16,14 +17,23 @@ export type BottomTab = {
 type Props = { tabs: BottomTab[]; value: string; onChange: (key: string) => void };
 
 export function BottomTabBar({ tabs, value, onChange }: Props) {
-  const { tokens } = useTheme();
+  const { tokens, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const { rail, railWidth, bottomSpace, fontScale } = useTabLayout();
   // Android adjustResize can shrink the root without changing the window dimensions.
   const [railHeight, setRailHeight] = React.useState(Infinity);
   const requiredHeight = tabs.length * (36 + 18 * fontScale) + 16 + insets.bottom;
   const hideTabs = rail && railHeight < requiredHeight;
+  const borderColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(29,28,34,0.07)';
   return (
+    <>
+      {!rail && !hideTabs && (
+        <SmoothGradient
+          orientation="vertical"
+          colors={[withAlpha(tokens.colors.background, 0), withAlpha(tokens.colors.background, 0.92)]}
+          style={{ position: 'absolute', left: 0, right: 0, bottom: bottomSpace, height: 14 }}
+        />
+      )}
     <View
       onLayout={rail ? (event) => setRailHeight(event.nativeEvent.layout.height) : undefined}
       style={{
@@ -37,8 +47,8 @@ export function BottomTabBar({ tabs, value, onChange }: Props) {
         overflow: 'hidden',
         borderTopWidth: rail ? 0 : 0.5,
         borderRightWidth: rail ? 0.5 : 0,
-        borderRightColor: tokens.colors.divider,
-        borderTopColor: tokens.colors.divider,
+        borderRightColor: borderColor,
+        borderTopColor: borderColor,
         backgroundColor: hideTabs ? 'transparent' : tokens.colors.surface,
       }}
     >
@@ -111,5 +121,6 @@ export function BottomTabBar({ tabs, value, onChange }: Props) {
         </View>
       )}
     </View>
+    </>
   );
 }

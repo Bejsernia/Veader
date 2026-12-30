@@ -52,7 +52,16 @@ export async function listSeriesTagsForIds(seriesIds: number[]) {
 
 export async function listTagsWithSources() {
   const db = await getLibraryDatabase();
-  const rows = await db.getAllAsync<any>('SELECT t.id, t.name, t.kind, GROUP_CONCAT(DISTINCT st.source) AS sources FROM tags t LEFT JOIN series_tags st ON st.tag_id = t.id GROUP BY t.id ORDER BY t.kind DESC, t.name COLLATE NOCASE');
+  const rows = await db.getAllAsync<any>(`SELECT t.id, t.name, t.kind,
+    GROUP_CONCAT(DISTINCT CASE
+      WHEN st.source = 'metadata' AND t.kind = 'author' AND b.author IS NOT NULL THEN NULL
+      ELSE st.source
+    END) AS sources
+    FROM tags t
+    LEFT JOIN series_tags st ON st.tag_id = t.id
+    LEFT JOIN bangumi_matches b ON b.series_id = st.series_id
+    GROUP BY t.id
+    ORDER BY t.kind DESC, t.name COLLATE NOCASE`);
   return rows.map(row => mapTag(row, String(row.sources ?? '').split(',').filter(Boolean) as TagRelationSource[]));
 }
 

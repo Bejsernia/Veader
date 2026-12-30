@@ -1,4 +1,14 @@
-import { acquireOffline, deleteOffline, downloadChapters, offlineFiles, offlineName, pauseDownloads, queued } from './offline';
+import {
+  acquireOffline,
+  deleteOffline,
+  deleteOfflineForSource,
+  downloadChapters,
+  offlineFiles,
+  offlineName,
+  pauseDownloads,
+  pruneOfflineForSource,
+  queued,
+} from './offline';
 import type { StoredChapter } from '../domain/models';
 
 const mockFiles = new Map<string, number>();
@@ -68,4 +78,32 @@ it('cancels queued chapters and pauses the active transfer', async () => {
   expect(mockCancel).toHaveBeenCalledTimes(1);
   expect(mockSave).toHaveBeenCalledTimes(1);
   expect(queued(item)).toBe(false);
+});
+
+it('tracks negative timestamps and cleans orphan offline files per source while respecting leases', async () => {
+  const negItem = { ...item, id: 9, remoteModifiedAt: -12000 };
+  const negName = offlineName(negItem);
+  const keepName = offlineName({ ...item, id: 10, remoteModifiedAt: 500 });
+  const otherSourceName = offlineName({ ...item, sourceId: 9, id: 11, remoteModifiedAt: 500 });
+  const leasedName = offlineName({ ...item, id: 12, remoteModifiedAt: 500 });
+  mockFiles.set(root + negName, 150);
+  mockFiles.set(root + keepName, 150);
+  mockFiles.set(root + otherSourceName, 150);
+  mockFiles.set(root + leasedName, 150);
+
+  const tracked = await offlineFiles();
+  expect(tracked.has(negName)).toBe(true);
+
+  const leased = await acquireOffline({ ...item, id: 12, remoteModifiedAt: 500 });
+  await pruneOfflineForSource(3, new Set([keepName]));
+  expect(mockFiles.has(root + negName)).toBe(false);
+  expect(mockFiles.has(root + keepName)).toBe(true);
+  expect(mockFiles.has(root + otherSourceName)).toBe(true);
+  expect(mockFiles.has(root + leasedName)).toBe(true);
+
+  leased!.release();
+  await deleteOfflineForSource(3);
+  expect(mockFiles.has(root + keepName)).toBe(false);
+  expect(mockFiles.has(root + leasedName)).toBe(false);
+  expect(mockFiles.has(root + otherSourceName)).toBe(true);
 });

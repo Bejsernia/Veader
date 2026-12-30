@@ -186,6 +186,7 @@ export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: 
           updatedAt: 0,
           automatic: true,
         }))
+        .filter((category) => category.bookCount > 0)
         .sort(
           (left, right) => right.bookCount - left.bookCount || left.name.localeCompare(right.name, 'zh-CN'),
         ),

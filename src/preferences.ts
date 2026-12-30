@@ -19,6 +19,7 @@ export type ReaderPreferences = {
 type Preferences = {
   autoBangumi?: boolean;
   bangumiLanguage?: BangumiLanguage;
+  shelfColumns?: 2 | 3;
   palette?: Palette;
   accentMode?: string;
   themeMode?: ThemeMode;
@@ -76,6 +77,13 @@ export async function loadBangumiLanguage(): Promise<BangumiLanguage> {
 }
 
 export const saveBangumiLanguage = (bangumiLanguage: BangumiLanguage) => updatePreferences({ bangumiLanguage });
+
+export async function loadShelfColumns(): Promise<2 | 3> {
+  await pending;
+  return (await readPreferences()).shelfColumns === 2 ? 2 : 3;
+}
+
+export const saveShelfColumns = (shelfColumns: 2 | 3) => updatePreferences({ shelfColumns });
 
 export async function loadReaderPreferences(): Promise<ReaderPreferences> {
   await pending;

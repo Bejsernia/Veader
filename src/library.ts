@@ -8,7 +8,8 @@ import { getDocumentReader, getFolderPicker, getRemoteSource, getSafScanner } fr
 import { createRemoteSourceAdapter } from './protocols';
 import { trimSourceCacheToLimit, withPageCacheWrite } from './cache';
 import { acquireCacheLease } from './data/cache-leases';
-import { acquireOffline } from './data/offline';
+import { acquireOffline, deleteOfflineForSource, offlineName, pruneOfflineForSource } from './data/offline';
+import { removeBangumiCover } from './data/bangumi-repository';
 import { getLibraryDatabase, initializeDatabase } from './data/database';
 import { smbChapterUri, supportsSmbReading, waitForSmbIdle } from './data/smb-reading';
 import { downloadRemoteFile } from './data/remote-download';
@@ -377,6 +378,7 @@ export async function refreshAllLibraries(
         const prefix = `${source.endpoint}#series=`;
         const stored = await db.getAllAsync<any>('SELECT id, source_uri, source_id FROM series WHERE source_id = ? OR substr(source_uri, 1, ?) = ?', source.id, prefix.length, prefix);
         const byUri = new Map(stored.map(row => [row.source_uri, row]));
+        const removedCovers: string[] = [];
         await runTransaction(db, async () => {
           for (const group of catalog.series) {
             const sourceUri = `${source.endpoint}#series=${encodeURIComponent(group.name)}`;
@@ -404,11 +406,26 @@ export async function refreshAllLibraries(
           }
           for (const item of stored) {
             if (item.source_uri.startsWith(`${source.endpoint}#series=`) && !seenSeriesUris.has(item.source_uri)) {
+              const match = await db.getFirstAsync<{ cover_uri: string | null }>('SELECT cover_uri FROM bangumi_matches WHERE series_id = ?', item.id);
+              if (match?.cover_uri) removedCovers.push(match.cover_uri);
               await db.runAsync('DELETE FROM series WHERE id = ?', item.id);
             }
           }
           await saveSource(source.type, source.name, source.endpoint, catalog.series.length);
         });
+        for (const cover of removedCovers) await removeBangumiCover(cover);
+        const remaining = await db.getAllAsync<{ id: number; source_id: number; remote_size: number | null; remote_modified_at: number | null; format: BookFormat }>(
+          'SELECT id, source_id, remote_size, remote_modified_at, format FROM chapters WHERE source_id = ? AND remote_path IS NOT NULL',
+          source.id,
+        );
+        const validNames = new Set(remaining.map(row => offlineName({
+          id: row.id,
+          sourceId: row.source_id,
+          remoteSize: row.remote_size ?? undefined,
+          remoteModifiedAt: row.remote_modified_at ?? undefined,
+          format: row.format,
+        } as StoredChapter)));
+        await pruneOfflineForSource(source.id, validNames).catch(() => undefined);
         if (source.type === 'smb' && supportsSmbReading()) {
           void hydrateSmbMetadata(source, onMetadata).catch(console.warn);
         }
@@ -645,6 +662,7 @@ export async function renameSource(id: number, name: string) {
 export async function deleteSource(id: number) {
   const db = await getDatabase();
   const source = await db.getFirstAsync<any>('SELECT type, endpoint FROM sources WHERE id = ?', id);
+  const removedCovers: string[] = [];
   if (source) {
     const rows = await db.getAllAsync<any>('SELECT id, source_uri FROM series');
     for (const row of rows) {
@@ -652,15 +670,23 @@ export async function deleteSource(id: number) {
       const owned = source.type === 'local'
         ? isWithinSource(row.source_uri, source.endpoint)
         : row.source_uri.startsWith(`${source.endpoint}#series=`);
-      if (owned) await db.runAsync('DELETE FROM series WHERE id = ?', row.id);
+      if (owned) {
+        const match = await db.getFirstAsync<{ cover_uri: string | null }>('SELECT cover_uri FROM bangumi_matches WHERE series_id = ?', row.id);
+        if (match?.cover_uri) removedCovers.push(match.cover_uri);
+        await db.runAsync('DELETE FROM series WHERE id = ?', row.id);
+      }
     }
   }
-  if (source && (source.type === 'ftp' || source.type === 'smb') && FileSystem.cacheDirectory) {
-    const root = `${FileSystem.cacheDirectory}remote-books/`;
-    try {
-      const files = await FileSystem.readDirectoryAsync(root);
-      await Promise.all(files.filter(file => file.startsWith(`${id}-`)).map(file => FileSystem.deleteAsync(`${root}${file}`, { idempotent: true }).catch(() => undefined)));
-    } catch { /* The remote source may not have downloaded anything. */ }
+  for (const cover of removedCovers) await removeBangumiCover(cover);
+  if (source && (source.type === 'ftp' || source.type === 'smb')) {
+    await deleteOfflineForSource(id).catch(() => undefined);
+    if (FileSystem.cacheDirectory) {
+      const root = `${FileSystem.cacheDirectory}remote-books/`;
+      try {
+        const files = await FileSystem.readDirectoryAsync(root);
+        await Promise.all(files.filter(file => file.startsWith(`${id}-`)).map(file => FileSystem.deleteAsync(`${root}${file}`, { idempotent: true }).catch(() => undefined)));
+      } catch { /* The remote source may not have downloaded anything. */ }
+    }
   }
   if (source?.type === 'local' && Platform.OS === 'ios') await getFolderPicker()?.releaseFolder?.(source.endpoint);
   await db.runAsync('DELETE FROM sources WHERE id = ?', id);

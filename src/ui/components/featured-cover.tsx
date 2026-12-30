@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 import { useTheme } from '../theme';
 import { useCoverTone } from '../cover-tone';
 import { BookCover } from './book-cover';
+import { SmoothGradient, withAlpha } from './smooth-gradient';
 
 // Reuse the local thumbnail, never decode a full comic page for decoration.
 export function CoverBackdrop({ uri, radius }: { uri?: string | null; radius?: number }) {
@@ -18,23 +19,31 @@ export function CoverBackdrop({ uri, radius }: { uri?: string | null; radius?: n
           backgroundColor: tokens.colors.surface,
           overflow: 'hidden',
           borderRadius: radius ?? tokens.radius.xl,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(29,28,34,0.06)',
         },
       ]}
     >
-      {tone && <View style={[StyleSheet.absoluteFill, {backgroundColor:tone.color,opacity:0.14}]} />}
+      {tone && <View style={[StyleSheet.absoluteFill, { backgroundColor: tone.color, opacity: isDark ? 0.16 : 0.10 }]} />}
       {uri?.startsWith('file://') && (
         <Image
-          blurRadius={6}
+          blurRadius={16}
           source={uri}
           recyclingKey={uri}
           contentFit="cover"
           cachePolicy="memory-disk"
-          style={[StyleSheet.absoluteFill, { opacity: isDark ? 0.11 : 0.08 }]}
+          style={[StyleSheet.absoluteFill, { opacity: isDark ? 0.16 : 0.10 }]}
         />
       )}
-      <View style={[StyleSheet.absoluteFill,{flexDirection:'row'}]}>
-        {Array.from({length:12},(_,i)=><View key={i} style={{flex:1,backgroundColor:tokens.colors.surface,opacity:0.85*i/11}} />)}
-      </View>
+      <SmoothGradient
+        orientation="horizontal"
+        colors={[
+          withAlpha(tokens.colors.surface, isDark ? 0.18 : 0.12),
+          withAlpha(tokens.colors.surface, isDark ? 0.84 : 0.82),
+          tokens.colors.surface,
+        ]}
+        style={StyleSheet.absoluteFill}
+      />
     </View>
   );
 }
@@ -58,12 +67,12 @@ export function FeaturedCover({
         aspectRatio: 2 / 3,
         transform: [{ rotate: angle }],
         shadowColor: '#18102C',
-        shadowOffset: { width: 0, height: 5 },
-        shadowOpacity: isDark ? 0.1 : 0.2,
-        shadowRadius: 8,
-        elevation: isDark ? 2 : 5,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: isDark ? 0.4 : 0.18,
+        shadowRadius: 12,
+        elevation: isDark ? 4 : 6,
         backgroundColor: tokens.colors.surface,
-        borderRadius: 6,
+        borderRadius: tokens.radius.sm,
       }}
     >
       <BookCover uri={uri} title={title} coverFit="cover" style={{ width }} />

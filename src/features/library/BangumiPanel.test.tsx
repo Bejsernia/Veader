@@ -195,3 +195,24 @@ it('does not apply pending titles after turning off the catalog', async () => {
   await act(async () => { finish({ entries: [{ kind: 'volume', title: '卷一' }], incomplete: false, volumeError: false, episodeError: false }); });
   expect(storeBangumiCatalog).not.toHaveBeenCalled();
 });
+
+it('clears the catalog loading indicator when apply fails after catalog finishes mid-save', async () => {
+  let rejectApply!: (reason: Error) => void;
+  let finishCatalog!: (value: Awaited<ReturnType<typeof getBangumiCatalog>>) => void;
+  jest.mocked(getBangumiCatalog).mockReturnValueOnce(new Promise(resolve => { finishCatalog = resolve; }));
+  jest.mocked(applyBangumi).mockReturnValueOnce(new Promise((_, reject) => { rejectApply = reject; }));
+  const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={jest.fn()} />);
+  fireEvent.press(page.getByLabelText('搜索 Bangumi'));
+  fireEvent.press(await page.findByLabelText('选择 航海王 3510'));
+  fireEvent.press(page.getByLabelText('一键应用'));
+  await waitFor(() => expect(applyBangumi).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    finishCatalog({ entries: [{ kind: 'volume', number: 1, title: '第一卷' }], incomplete: false, volumeError: false, episodeError: false });
+  });
+  await act(async () => {
+    rejectApply(new Error('封面下载失败'));
+  });
+  expect(page.getByText('封面下载失败')).toBeTruthy();
+  expect(page.queryByText('正在加载卷册与章节…')).toBeNull();
+  expect(page.getByText('1 项')).toBeTruthy();
+});

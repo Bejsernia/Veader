@@ -12,7 +12,7 @@ export function ContinueReading({ series, onPress }: { series: LibrarySeries; on
   const { tokens } = useTheme();
   const stacked = width < 210 + 102 * fontScale;
   const wide = width > height;
-  const size = wide ? 60 : width < 360 || fontScale > 1.3 ? 74 : width >= 600 ? 120 : 94;
+  const size = wide ? 68 : width < 360 || fontScale > 1.3 ? 80 : width >= 600 ? 124 : 104;
   return (
     <PressableScale
       cover
@@ -24,8 +24,8 @@ export function ContinueReading({ series, onPress }: { series: LibrarySeries; on
         flexDirection: stacked ? 'column' : 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: width < 360 ? 16 : 24,
-        padding: wide ? 12 : width < 360 ? 16 : 22,
+        gap: width < 360 ? 14 : 18,
+        padding: wide ? 14 : width < 360 ? 16 : 18,
       }}
     >
       <CoverBackdrop uri={series.coverUri} />
@@ -33,7 +33,7 @@ export function ContinueReading({ series, onPress }: { series: LibrarySeries; on
         width={size}
         uri={series.coverUri}
         title={series.title}
-        angle={stacked ? '0deg' : '-4deg'}
+        angle="0deg"
       />
       <View
         style={{
@@ -85,10 +85,10 @@ export function ContinueReading({ series, onPress }: { series: LibrarySeries; on
             alignItems: 'center',
             justifyContent: 'center',
             gap: 6,
-            paddingHorizontal: 14,
-            paddingVertical: 9,
+            paddingHorizontal: 16,
+            paddingVertical: 8,
             flexDirection: 'row',
-            marginTop: wide ? 0 : 15,
+            marginTop: wide ? 0 : 12,
           }}
         >
           <Ionicons name="play" color={tokens.colors.onPrimary} size={14} />

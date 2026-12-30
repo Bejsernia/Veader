@@ -1,4 +1,5 @@
 import { shelfItems, sorts, filters, ShelfSort, ShelfFilter } from './shelf';
+import { loadShelfColumns, saveShelfColumns } from '../../preferences';
 import { useTabLayout } from '../../ui/tab-layout';
 import { FeaturedCover, CoverBackdrop } from '../../ui/components/featured-cover';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -65,7 +66,16 @@ function SeriesLibrary({
   const [searching, setSearching] = useState(false);
   const { tokens } = useTheme();
   const { width, height, fontScale, rail } = useTabLayout();
-  const grid = getGridLayout(width, fontScale);
+  const [shelfColumns, setShelfColumns] = useState<2 | 3>(3);
+  const editedColumns = React.useRef(false);
+  useEffect(() => {
+    let active = true;
+    void loadShelfColumns().then((value) => {
+      if (active && !editedColumns.current) setShelfColumns((prev) => (prev === value ? prev : value));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+  const grid = getGridLayout(width, fontScale, shelfColumns);
   const compactSearch = searching && rail;
   const [sort,setSort] = useState<ShelfSort>('默认顺序');
   const [filter,setFilter] = useState<ShelfFilter>('全部作品');
@@ -214,6 +224,23 @@ function SeriesLibrary({
           <SectionHeader compact title="阅读状态" />
           {filters.map(value => <SettingsRow key={value} title={value} onPress={() => setFilter(value)}
             control={filter === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.primary}/> : false} />)}
+          {width < 600 && width >= 360 && (
+            <>
+              <SectionHeader compact title="封面列数" />
+              {([3, 2] as const).map(value => (
+                <SettingsRow
+                  key={value}
+                  title={value + ' 列'}
+                  onPress={() => {
+                    editedColumns.current = true;
+                    setShelfColumns(value);
+                    void saveShelfColumns(value).catch(console.warn);
+                  }}
+                  control={shelfColumns === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.primary} /> : false}
+                />
+              ))}
+            </>
+          )}
         </ScrollView>
       </FloatingPanel>
       <FloatingPanel visible={!!selected} onClose={() => select(undefined)}>

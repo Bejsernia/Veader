@@ -4,7 +4,7 @@ import { getRemoteSource } from '../platform/nativeContracts';
 import { acquireCacheLease, isCacheLeased } from './cache-leases';
 
 const root = () => fs.documentDirectory + 'offline-books/';
-const managed = /^\d+_\d+_\d+_\d+\.(pdf|epub|mobi)(\.part)?$/;
+const managed = /^\d+_\d+_\d+_-?\d+\.(pdf|epub|mobi)(\.part)?$/;
 export function offlineName(chapter: StoredChapter) {
   return [chapter.sourceId, chapter.id, chapter.remoteSize ?? 0, chapter.remoteModifiedAt ?? 0].join('_') + '.' + chapter.format;
 }
@@ -127,4 +127,30 @@ export async function deleteOffline(chapters?: StoredChapter[]) {
     await fs.deleteAsync(root() + name, { idempotent: true });
   }
   notify();
+}
+
+export async function deleteOfflineForSource(sourceId: number) {
+  const files = await offlineFiles();
+  const prefix = `${sourceId}_`;
+  for (const name of files.keys()) {
+    if (!name.startsWith(prefix)) continue;
+    const final = name.replace(/\.part$/, '');
+    if (pending.has(final) || isCacheLeased(root() + final)) continue;
+    await fs.deleteAsync(root() + name, { idempotent: true });
+  }
+  notify();
+}
+
+export async function pruneOfflineForSource(sourceId: number, validNames: Set<string>) {
+  const files = await offlineFiles();
+  const prefix = `${sourceId}_`;
+  let deleted = false;
+  for (const name of files.keys()) {
+    if (!name.startsWith(prefix)) continue;
+    const final = name.replace(/\.part$/, '');
+    if (validNames.has(final) || pending.has(final) || isCacheLeased(root() + final)) continue;
+    await fs.deleteAsync(root() + name, { idempotent: true });
+    deleted = true;
+  }
+  if (deleted) notify();
 }

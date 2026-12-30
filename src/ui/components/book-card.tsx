@@ -31,7 +31,7 @@ export function BookCard({
 }: Props) {
   const { tokens } = useTheme();
   return (
-    <View style={{ minWidth: 0, marginBottom: tokens.spacing.xl }}>
+    <View style={{ minWidth: 0, marginBottom: tokens.spacing.lg }}>
       <PressableScale
         cover
         scale={0.985}

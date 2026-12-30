@@ -1,15 +1,18 @@
 import * as FileSystem from 'expo-file-system';
 import { applyBangumi, defaultFields, matchShelf, storeBangumiCatalog } from './bangumi-repository';
 import { getBangumiCatalog, identifyBangumi } from './bangumi';
+import { listTagsWithSources } from './tag-repository';
 import { loadAutoBangumi } from '../preferences';
 import type { LibrarySeries } from '../domain/models';
 
 const mockRun = jest.fn();
+const mockAll = jest.fn();
 const mockFirst = jest.fn();
 const mockDownload = jest.fn();
 const mockDelete = jest.fn();
 const mockDb = {
   runAsync: mockRun,
+  getAllAsync: mockAll,
   getFirstAsync: mockFirst,
   withTransactionAsync: async (task: () => Promise<void>) => task(),
 };
@@ -152,4 +155,12 @@ it('does not carry old volume titles across different candidates', async () => {
   mockFirst.mockResolvedValueOnce({ ...current, matched: 7, subject_id: 123, catalog_json: '[{"title":"旧卷名"}]' });
   await applyBangumi(old, subject, defaultFields());
   expect(mockRun.mock.calls[0][9]).toBeNull();
+});
+
+it('excludes metadata author tags overridden by Bangumi when listing tags with sources', async () => {
+  mockAll.mockResolvedValueOnce([{ id: 1, name: '久保带人', kind: 'author', sources: '' }]);
+  const tags = await listTagsWithSources();
+  expect(mockAll).toHaveBeenCalledWith(expect.stringContaining('LEFT JOIN bangumi_matches b ON b.series_id = st.series_id'));
+  expect(mockAll).toHaveBeenCalledWith(expect.stringContaining("WHEN st.source = 'metadata' AND t.kind = 'author' AND b.author IS NOT NULL THEN NULL"));
+  expect(tags[0]?.sources).toEqual([]);
 });

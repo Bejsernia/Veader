@@ -150,7 +150,10 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
         PdfRenderer(openPdf(uri)).use { renderPdf(it, pageIndex, safeWidth, output, false) }
       }
       promise.resolve(Uri.fromFile(output).toString())
-    } catch (error: Exception) { promise.reject("PDF_RENDER_FAILED", error.message, error) }
+    } catch (error: Exception) {
+      if (isRemote(uri)) runCatching { pdfReaders.remove(uri)?.close() }
+      promise.reject("PDF_RENDER_FAILED", error.message, error)
+    }
   }
 
   private fun renderPdf(renderer: PdfRenderer, pageIndex: Int, width: Int, output: File, cover: Boolean) {
@@ -208,7 +211,10 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
         withChannel(uri) { channel -> renderMobi(channel, readMobiIndex(channel), recordIndex, safeWidth, output) }
       }
       promise.resolve(Uri.fromFile(output).toString())
-    } catch (error: Exception) { promise.reject("MOBI_RENDER_FAILED", error.message, error) }
+    } catch (error: Exception) {
+      if (isRemote(uri)) runCatching { mobiReaders.remove(uri)?.first?.close() }
+      promise.reject("MOBI_RENDER_FAILED", error.message, error)
+    }
   }
 
   private fun renderMobi(channel: SeekableByteChannel, index: MobiIndex, recordIndex: Int, safeWidth: Int, output: File) {
