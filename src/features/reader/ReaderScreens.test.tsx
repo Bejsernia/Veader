@@ -214,7 +214,7 @@ it('flushes on background and waits for saving before returning; save failure ke
   const pan = rulerPan(screen);
   act(() => {
     pan.onStart({ translationX: 0, velocityX: 0 });
-    pan.onUpdate({ translationX: -32, velocityX: -100 });
+    pan.onUpdate({ translationX: -20, velocityX: -100 });
     pan.onEnd({ velocityX: 0 }, true);
   });
   onProgress.mockRejectedValueOnce(new Error('disk busy'));
@@ -364,7 +364,7 @@ it.each(['ltr', 'rtl', 'vertical'] as const)(
     const sign = direction === 'rtl' ? 1 : -1;
     act(() => {
       pan.onStart({ translationX: 0, velocityX: 0 });
-      pan.onUpdate({ translationX: sign * 80, velocityX: sign * 100 });
+      pan.onUpdate({ translationX: sign * 50, velocityX: sign * 100 });
     });
     expect(screen.getByLabelText('第 8 页，共 11 页')).toBeTruthy();
     expect(Haptics.selectionAsync).toHaveBeenCalled();
@@ -375,7 +375,7 @@ it.each(['ltr', 'rtl', 'vertical'] as const)(
     expect(seek).not.toHaveBeenCalled();
     act(() => {
       pan.onStart({ translationX: 0, velocityX: 0 });
-      pan.onUpdate({ translationX: sign * 80, velocityX: sign * 4000 });
+      pan.onUpdate({ translationX: sign * 50, velocityX: sign * 4000 });
       pan.onEnd({ velocityX: sign * 4000 }, true);
       pan.onEnd({ velocityX: sign * 4000 }, true);
     });
@@ -386,7 +386,33 @@ it.each(['ltr', 'rtl', 'vertical'] as const)(
   },
 );
 
-it('uses decay inertia on flick and spring snap on slow release when motion is enabled', () => {
+it('renders one tick per page without half-page ticks and uses a single animated strip', () => {
+  const screen = render(
+    <ReaderMenu
+      visible
+      comic={{ pages: Array(11), title: 'Ticks' } as any}
+      currentPage={2}
+      readingDirection="ltr"
+      notch={false}
+      sliderDraggingRef={{ current: false }}
+      back={jest.fn()}
+      openDirectory={jest.fn()}
+      openSettings={jest.fn()}
+      onSeek={jest.fn()}
+    />,
+  );
+  const ruler = screen.getByLabelText('阅读进度');
+  const ticks = within(ruler).getAllByTestId(/^ruler-tick-/);
+  expect(ticks).toHaveLength(11);
+  expect(within(ruler).getAllByTestId('ruler-strip')).toHaveLength(1);
+  const animatedViews = screen.UNSAFE_getAllByType(
+    jest.requireMock('react-native-reanimated').default.View,
+  );
+  const stripViews = animatedViews.filter((node) => node.props.testID === 'ruler-strip');
+  expect(stripViews).toHaveLength(1);
+});
+
+it('uses decay inertia on fast flick, holds exact page on pause/moderate release, and snaps off-integer with spring', () => {
   mockReducedMotion = false;
   const reanimated = jest.requireMock('react-native-reanimated');
   const decaySpy = jest.spyOn(reanimated, 'withDecay');
@@ -408,17 +434,52 @@ it('uses decay inertia on flick and spring snap on slow release when motion is e
     />,
   );
   const pan = rulerPan(screen);
+  const nowSpy = jest.spyOn(Date, 'now');
+  nowSpy.mockReturnValue(1000);
+  // Fast flick, immediate release -> withDecay
   act(() => {
     pan.onStart({ translationX: 0, velocityX: 0 });
-    pan.onUpdate({ translationX: -32, velocityX: -600 });
-    pan.onEnd({ velocityX: -600 }, true);
+    pan.onUpdate({ translationX: -30, velocityX: -800 });
+    pan.onEnd({ velocityX: -800 }, true);
   });
   expect(decaySpy).toHaveBeenCalledWith(
-    expect.objectContaining({ deceleration: 0.993, clamp: [0, 29] }),
+    expect.objectContaining({ deceleration: 0.988, clamp: [0, 29] }),
     expect.any(Function),
   );
+
+  // Moderate velocity below 550 -> NO decay, lands on exact integer page held
   decaySpy.mockClear();
   springSpy.mockClear();
+  seek.mockClear();
+  nowSpy.mockReturnValue(2000);
+  act(() => {
+    pan.onStart({ translationX: 0, velocityX: 0 });
+    pan.onUpdate({ translationX: -30, velocityX: -250 });
+    pan.onEnd({ velocityX: -250 }, true);
+  });
+  expect(decaySpy).not.toHaveBeenCalled();
+  expect(seek).toHaveBeenCalledWith(8);
+
+  // Hold still >= 80ms even with high residual velocityX -> NO decay
+  decaySpy.mockClear();
+  springSpy.mockClear();
+  seek.mockClear();
+  nowSpy.mockReturnValue(3000);
+  act(() => {
+    pan.onStart({ translationX: 0, velocityX: 0 });
+    pan.onUpdate({ translationX: -20, velocityX: -400 });
+  });
+  nowSpy.mockReturnValue(3120);
+  act(() => {
+    pan.onEnd({ velocityX: -800 }, true);
+  });
+  expect(decaySpy).not.toHaveBeenCalled();
+  expect(seek).toHaveBeenCalledWith(7);
+
+  // Slow release off-integer -> NO decay, snaps via withSpring
+  decaySpy.mockClear();
+  springSpy.mockClear();
+  nowSpy.mockReturnValue(4000);
   act(() => {
     pan.onStart({ translationX: 0, velocityX: 0 });
     pan.onUpdate({ translationX: -12, velocityX: -40 });
@@ -427,9 +488,10 @@ it('uses decay inertia on flick and spring snap on slow release when motion is e
   expect(decaySpy).not.toHaveBeenCalled();
   expect(springSpy).toHaveBeenCalledWith(
     expect.any(Number),
-    expect.objectContaining({ damping: 22, stiffness: 380, mass: 0.55 }),
+    expect.objectContaining({ damping: 20, stiffness: 420, mass: 0.5 }),
     expect.any(Function),
   );
+  nowSpy.mockRestore();
   decaySpy.mockRestore();
   springSpy.mockRestore();
 });
