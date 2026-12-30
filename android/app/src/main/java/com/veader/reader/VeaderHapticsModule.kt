@@ -9,13 +9,13 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
+import android.view.View
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 
-class VeaderHapticsModule(
-  private val reactContext: ReactApplicationContext,
-) : ReactContextBaseJavaModule(reactContext) {
+internal object VeaderHapticsEngine {
+  private const val SETTING_TTL_MS = 2000L
 
   @Volatile private var initialized = false
   @Volatile private var cachedVibrator: Vibrator? = null
@@ -26,16 +26,14 @@ class VeaderHapticsModule(
   @Volatile private var lastSettingCheckMs = 0L
   @Volatile private var cachedHapticsEnabled = true
 
-  override fun getName() = "VeaderHaptics"
-
-  private fun isSystemHapticsEnabled(): Boolean {
+  private fun isSystemHapticsEnabled(context: Context): Boolean {
     val now = SystemClock.elapsedRealtime()
     if (lastSettingCheckMs != 0L && now - lastSettingCheckMs < SETTING_TTL_MS) {
       return cachedHapticsEnabled
     }
     val enabled = try {
       Settings.System.getInt(
-        reactContext.contentResolver,
+        context.contentResolver,
         Settings.System.HAPTIC_FEEDBACK_ENABLED,
         1,
       ) != 0
@@ -47,17 +45,18 @@ class VeaderHapticsModule(
     return enabled
   }
 
-  private fun ensureInitialized() {
+  private fun ensureInitialized(context: Context) {
     if (initialized) return
     synchronized(this) {
       if (initialized) return
+      val appContext = context.applicationContext ?: context
       val vibrator = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-          val manager = reactContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+          val manager = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
           manager?.defaultVibrator
         } else {
           @Suppress("DEPRECATION")
-          reactContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+          appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
       } catch (_: Throwable) {
         null
@@ -114,11 +113,9 @@ class VeaderHapticsModule(
     }
   }
 
-  @ReactMethod
-  fun trigger(kind: String) {
-    if (!isSystemHapticsEnabled()) return
-    ensureInitialized()
-    val isMajor = kind == "major"
+  fun trigger(context: Context, view: View?, isMajor: Boolean) {
+    if (!isSystemHapticsEnabled(context)) return
+    ensureInitialized(context)
     val vibrator = cachedVibrator
     val effect = if (isMajor) majorEffect else tickEffect
     if (vibrator != null && effect != null) {
@@ -134,7 +131,7 @@ class VeaderHapticsModule(
         // Fall through to View.performHapticFeedback below.
       }
     }
-
+    if (view == null) return
     val constant = when {
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
         if (isMajor) HapticFeedbackConstants.SEGMENT_TICK
@@ -146,14 +143,24 @@ class VeaderHapticsModule(
       }
       else -> HapticFeedbackConstants.CLOCK_TICK
     }
-
-    val activity = currentActivity ?: return
-    activity.runOnUiThread {
-      activity.window?.decorView?.performHapticFeedback(constant)
-    }
+    view.performHapticFeedback(constant)
   }
+}
 
-  companion object {
-    private const val SETTING_TTL_MS = 2000L
+class VeaderHapticsModule(
+  private val reactContext: ReactApplicationContext,
+) : ReactContextBaseJavaModule(reactContext) {
+
+  override fun getName() = "VeaderHaptics"
+
+  @ReactMethod
+  fun trigger(kind: String) {
+    val isMajor = kind == "major"
+    val view = currentActivity?.window?.decorView
+    if (view != null) {
+      view.post { VeaderHapticsEngine.trigger(reactContext, view, isMajor) }
+    } else {
+      VeaderHapticsEngine.trigger(reactContext, null, isMajor)
+    }
   }
 }

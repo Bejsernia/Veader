@@ -447,7 +447,7 @@ it('uses pixel-domain decay inertia on fast flick, holds exact page on pause/mod
     pan.onEnd({ velocityX: -800 }, true);
   });
   expect(decaySpy).toHaveBeenCalledWith(
-    expect.objectContaining({ deceleration: 0.996, clamp: [0, 290] }),
+    expect.objectContaining({ deceleration: 0.997, clamp: [0, 290] }),
     expect.any(Function),
   );
 
@@ -528,6 +528,39 @@ it('fires haptics only when a tick crosses the center needle, not halfway betwee
     pan.onUpdate({ translationX: -9.5, velocityX: -30 }); // reaches tick 6 needle crossing
   });
   expect(Haptics.selectionAsync).toHaveBeenCalledTimes(1);
+});
+
+it('throttles rapid minor haptics on the UI thread and coalesces previews to the latest tick', () => {
+  const screen = render(
+    <ReaderMenu
+      visible
+      comic={{ pages: Array(30), title: 'Coalesce' } as any}
+      currentPage={5}
+      readingDirection="ltr"
+      notch={false}
+      sliderDraggingRef={{ current: false }}
+      back={jest.fn()}
+      openDirectory={jest.fn()}
+      openSettings={jest.fn()}
+      onSeek={jest.fn()}
+    />,
+  );
+  const pan = rulerPan(screen);
+  const nowSpy = jest.spyOn(Date, 'now');
+  jest.mocked(Haptics.selectionAsync).mockClear();
+  jest.mocked(Haptics.impactAsync).mockClear();
+  nowSpy.mockReturnValue(5000);
+  act(() => {
+    pan.onStart({ translationX: 0, velocityX: 0 });
+    pan.onUpdate({ translationX: -10, velocityX: -50 }); // page 7 (logical 6, minor) -> fires
+    nowSpy.mockReturnValue(5010);
+    pan.onUpdate({ translationX: -20, velocityX: -50 }); // page 8 (logical 7, minor, +10ms < 34ms) -> throttled
+    nowSpy.mockReturnValue(5040);
+    pan.onUpdate({ translationX: -30, velocityX: -50 }); // page 9 (logical 8, minor, +40ms >= 34ms) -> fires
+  });
+  expect(Haptics.selectionAsync).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText('第 9 页，共 30 页')).toBeTruthy();
+  nowSpy.mockRestore();
 });
 
 it('keeps periodic UI-thread ticks mounted across large jumps on long chapters', () => {

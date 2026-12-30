@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { PageRuler } from './PageRuler';
+import { PageRuler, hasNativePageRuler } from './PageRuler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import type { EpubComic } from '../../content';
 import type { ReaderDirection } from '../../reader/chapter-boundary';
@@ -94,16 +94,25 @@ export function ReaderMenu({
   } = readerAppearance[menuDark ? 'dark' : 'light'];
   const surfaceHex = menuDark ? '#16161B' : '#FFFFFF';
   const capsuleBorder = menuDark ? 'rgba(255,255,255,0.09)' : 'rgba(29,28,34,0.08)';
+  const layout = React.useMemo(
+    () => spreadLayout(comic.pages.length, readingDirection, pageMode === 'double', doubleCoverSolo),
+    [comic.pages.length, readingDirection, pageMode, doubleCoverSolo],
+  );
+  const onSeekRef = React.useRef(onSeek);
+  onSeekRef.current = onSeek;
+  const stableSeek = React.useCallback((target: number) => {
+    onSeekRef.current(target);
+  }, []);
   React.useEffect(() => setSliderPage(undefined), [width, pageMode, readingDirection, doubleCoverSolo, comic.pages.length]);
   if (!visible && !present) return null;
   const page = sliderPage ?? currentPage;
-  const layout = spreadLayout(comic.pages.length, readingDirection, pageMode === 'double', doubleCoverSolo);
   const currentGroup = layout.toGroup(page);
   const spreadLabel =
     pageMode === 'double' && layout.pages(currentGroup).length > 1
       ? (layout.firstPage(currentGroup) + 1) + '–' + (layout.firstPage(currentGroup) + 2)
       : String(page + 1);
   const showPairing = pageMode === 'double' && !!onToggleDoubleCoverSolo;
+  const nativePortraitCounter = !wide && hasNativePageRuler();
 
   const counterText = (centered: boolean) => (
     <Text
@@ -218,8 +227,8 @@ export function ReaderMenu({
           },
         ]}
       >
-        {!wide && counterText(true)}
-        <View style={{ flex: wide ? 1 : undefined, height: 54, justifyContent: 'center' }}>
+        {!wide && !nativePortraitCounter && counterText(true)}
+        <View style={{ flex: wide ? 1 : undefined, height: nativePortraitCounter ? 82 : 54, justifyContent: 'center' }}>
           {visible && comic.pages.length > 0 && (
             <PageRuler
               key={readingDirection + pageMode + doubleCoverSolo + comic.pages.length + ':' + width}
@@ -227,11 +236,13 @@ export function ReaderMenu({
               page={currentPage}
               count={comic.pages.length}
               double={pageMode === 'double'}
+              doubleCoverSolo={doubleCoverSolo}
+              showCounter={nativePortraitCounter}
               color={menuMuted}
               surfaceColor={surfaceHex}
               dragging={sliderDraggingRef}
               preview={setSliderPage}
-              seek={onSeek}
+              seek={stableSeek}
             />
           )}
         </View>

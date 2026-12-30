@@ -30,3 +30,4 @@
 }
 
 -keepclassmembers class com.veader.reader.SmoothGradientManager { *; }
+-keepclassmembers class com.veader.reader.VeaderRulerManager { *; }

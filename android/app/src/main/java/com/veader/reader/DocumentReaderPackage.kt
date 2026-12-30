@@ -7,5 +7,8 @@ import com.facebook.react.uimanager.ViewManager
 
 class DocumentReaderPackage : ReactPackage {
   override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> = listOf(DocumentReaderModule(context))
-  override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> = listOf(SmoothGradientManager())
+  override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> = listOf(
+    SmoothGradientManager(),
+    VeaderRulerManager(),
+  )
 }

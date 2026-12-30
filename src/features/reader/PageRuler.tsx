@@ -1,5 +1,14 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import {
+  Platform,
+  Text,
+  UIManager,
+  View,
+  processColor,
+  requireNativeComponent,
+  type NativeSyntheticEvent,
+  type ViewStyle,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -21,6 +30,41 @@ const LABEL_HALF_SPAN = 120;
 const LABEL_WIDTH = 48;
 const LABEL_HALF = LABEL_WIDTH / 2;
 const CURTAIN_WIDTH = 600;
+const STALE_HAPTIC_MS = 60;
+
+type NativeRulerProps = {
+  style?: ViewStyle;
+  groupCount: number;
+  currentGroup: number;
+  pageCount: number;
+  isLtr: boolean;
+  doublePage: boolean;
+  doubleCoverSolo: boolean;
+  showCounter: boolean;
+  reducedMotion: boolean;
+  isDark: boolean;
+  accentColor: number;
+  accentTextColor: number;
+  textColor: number;
+  fadeColor: number;
+  onDragStateChange?: (event: NativeSyntheticEvent<{ dragging: boolean }>) => void;
+  onPreviewGroup?: (event: NativeSyntheticEvent<{ group: number }>) => void;
+  onSeekGroup?: (event: NativeSyntheticEvent<{ group: number }>) => void;
+};
+
+let cachedNativeRuler: React.ComponentType<NativeRulerProps> | null = null;
+
+export function hasNativePageRuler(): boolean {
+  return Platform.OS === 'android' && Boolean(UIManager.getViewManagerConfig?.('VeaderRuler'));
+}
+
+function getNativeVeaderRuler(): React.ComponentType<NativeRulerProps> | null {
+  if (!hasNativePageRuler()) return null;
+  if (!cachedNativeRuler) {
+    cachedNativeRuler = requireNativeComponent<NativeRulerProps>('VeaderRuler');
+  }
+  return cachedNativeRuler;
+}
 
 function computeVisualPx(rawPx: number, isDragging: boolean, step: number) {
   'worklet';
@@ -37,6 +81,8 @@ type Props = {
   page: number;
   count: number;
   double: boolean;
+  doubleCoverSolo?: boolean;
+  showCounter?: boolean;
   color: string;
   surfaceColor?: string;
   dragging: React.MutableRefObject<boolean>;
@@ -44,7 +90,80 @@ type Props = {
   seek: (page: number) => void;
 };
 
-export function PageRuler({
+function NativePageRuler({
+  layout,
+  page,
+  count,
+  double,
+  doubleCoverSolo = true,
+  showCounter = false,
+  color,
+  surfaceColor,
+  dragging,
+  preview,
+  seek,
+}: Props) {
+  const { tokens, isDark, reducedMotion } = useTheme();
+  const NativeVeaderRuler = getNativeVeaderRuler()!;
+  const fadeBg = surfaceColor ?? (isDark ? '#16161B' : '#FFFFFF');
+  const origin = layout.toGroup(page);
+  const isLtr = layout.firstPage(0) === 0;
+  const height = showCounter ? 82 : 54;
+
+  React.useEffect(() => () => {
+    dragging.current = false;
+  }, [dragging]);
+
+  return (
+    <View
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel="阅读进度"
+      accessibilityValue={{ min: 1, max: count, now: layout.firstPage(origin) + 1 }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={({ nativeEvent }) => {
+        const sign = isLtr ? 1 : -1;
+        const group = origin + (nativeEvent.actionName === 'increment' ? sign : -sign);
+        if (group >= 0 && group < layout.groupCount) seek(layout.firstPage(group));
+      }}
+      style={{ height, justifyContent: 'center' }}
+    >
+      <NativeVeaderRuler
+        style={{ width: '100%', height }}
+        groupCount={layout.groupCount}
+        currentGroup={origin}
+        pageCount={count}
+        isLtr={isLtr}
+        doublePage={double}
+        doubleCoverSolo={doubleCoverSolo}
+        showCounter={showCounter}
+        reducedMotion={reducedMotion}
+        isDark={isDark}
+        accentColor={Number(processColor(tokens.colors.accent) ?? 0)}
+        accentTextColor={Number(processColor(tokens.colors.accentText) ?? 0)}
+        textColor={Number(processColor(color) ?? 0)}
+        fadeColor={Number(processColor(fadeBg) ?? 0)}
+        onDragStateChange={(event) => {
+          const isDragging = Boolean(event.nativeEvent?.dragging);
+          dragging.current = isDragging;
+          if (!isDragging) preview();
+        }}
+        onPreviewGroup={(event) => {
+          const group = event.nativeEvent?.group;
+          if (typeof group === 'number') preview(layout.firstPage(group));
+        }}
+        onSeekGroup={(event) => {
+          dragging.current = false;
+          preview();
+          const group = event.nativeEvent?.group;
+          if (typeof group === 'number') seek(layout.firstPage(group));
+        }}
+      />
+    </View>
+  );
+}
+
+function FallbackPageRuler({
   layout,
   page,
   count,
@@ -78,6 +197,7 @@ export function PageRuler({
   const originPxSv = useSharedValue(originPx);
   const maxGroupSv = useSharedValue(maxGroup);
   const maxPxSv = useSharedValue(maxPx);
+  const isLtrSv = useSharedValue(isLtr);
   const reducedMotionSv = useSharedValue(reducedMotion);
   const offsetPx = useSharedValue(originPx);
   const activeDrag = useSharedValue(false);
@@ -86,17 +206,32 @@ export function PageRuler({
   const lastX = useSharedValue(0);
   const lastMoveTime = useSharedValue(0);
   const lastTick = useSharedValue(origin);
+  const lastHapticTimeSv = useSharedValue(0);
+  const pendingPreviewGroup = useSharedValue(-1);
+  const previewScheduled = useSharedValue(false);
   const finishedRef = React.useRef(false);
-  const lastHapticRef = React.useRef(0);
-  const lastPreviewRef = React.useRef(0);
 
   React.useEffect(() => {
     originSv.value = origin;
     originPxSv.value = originPx;
     maxGroupSv.value = maxGroup;
     maxPxSv.value = maxPx;
+    isLtrSv.value = isLtr;
     reducedMotionSv.value = reducedMotion;
-  }, [origin, originPx, maxGroup, maxPx, reducedMotion, originSv, originPxSv, maxGroupSv, maxPxSv, reducedMotionSv]);
+  }, [
+    origin,
+    originPx,
+    maxGroup,
+    maxPx,
+    isLtr,
+    reducedMotion,
+    originSv,
+    originPxSv,
+    maxGroupSv,
+    maxPxSv,
+    isLtrSv,
+    reducedMotionSv,
+  ]);
 
   React.useEffect(() => {
     if (!dragging.current && !coasting.value) {
@@ -112,49 +247,41 @@ export function PageRuler({
     gestureId.value += 1;
     cancelAnimation(offsetPx);
     coasting.value = false;
+    previewScheduled.value = false;
+    pendingPreviewGroup.value = -1;
     dragging.current = false;
-  }, [coasting, dragging, gestureId, offsetPx]);
+  }, [coasting, dragging, gestureId, offsetPx, pendingPreviewGroup, previewScheduled]);
 
   const setDragging = React.useCallback((value: boolean) => {
     dragging.current = value;
     if (value) {
       finishedRef.current = false;
-      lastHapticRef.current = 0;
-      lastPreviewRef.current = 0;
     }
   }, [dragging]);
 
-  const onTick = React.useCallback((rounded: number) => {
-    // 1. Fire native haptic FIRST so React state updates never delay the motor click.
-    const now = Date.now();
-    const logical = isLtr ? rounded : layout.groupCount - 1 - rounded;
-    const pageNum = logical + 1;
-    const isMajor = logical === 0 || logical === maxGroup || pageNum % 5 === 0;
-    if (isMajor && now - lastHapticRef.current >= 18) {
-      lastHapticRef.current = now;
-      lightImpact();
-    } else if (!isMajor && now - lastHapticRef.current >= 28) {
-      lastHapticRef.current = now;
-      selectionTick();
-    }
+  const onHaptic = React.useCallback((isMajor: boolean, sentAt: number) => {
+    if (Date.now() - sentAt > STALE_HAPTIC_MS) return;
+    if (isMajor) lightImpact();
+    else selectionTick();
+  }, []);
 
-    // 2. Update live preview (throttled during rapid coasting).
-    liveGroupRef.current = rounded;
-    if (lastPreviewRef.current === 0 || now - lastPreviewRef.current >= 32) {
-      lastPreviewRef.current = now;
-      preview(layout.firstPage(rounded));
+  const flushPreview = React.useCallback(() => {
+    const group = pendingPreviewGroup.value;
+    previewScheduled.value = false;
+    if (group < 0 || !dragging.current) return;
+    liveGroupRef.current = group;
+    preview(layout.firstPage(group));
+    if (usePeriodic && Math.abs(group - windowCenterRef.current) >= 50) {
+      windowCenterRef.current = group;
+      setWindowCenter(group);
     }
-
-    // 3. Re-window labels rarely (only for long chapters).
-    if (usePeriodic && Math.abs(rounded - windowCenterRef.current) >= 40) {
-      windowCenterRef.current = rounded;
-      setWindowCenter(rounded);
-    }
-  }, [isLtr, layout, maxGroup, preview, usePeriodic]);
+  }, [dragging, layout, pendingPreviewGroup, preview, previewScheduled, usePeriodic]);
 
   const finish = React.useCallback((commit: boolean, targetGroup: number) => {
     if (finishedRef.current) return;
     finishedRef.current = true;
+    previewScheduled.value = false;
+    pendingPreviewGroup.value = -1;
     dragging.current = false;
     preview();
     const resolved = commit && targetGroup !== origin ? targetGroup : origin;
@@ -166,15 +293,18 @@ export function PageRuler({
     if (commit && targetGroup !== origin) {
       seek(layout.firstPage(targetGroup));
     }
-  }, [dragging, lastTick, layout, offsetPx, origin, preview, seek, step]);
+  }, [dragging, lastTick, layout, offsetPx, origin, pendingPreviewGroup, preview, previewScheduled, seek, step]);
 
-  const callbacksRef = React.useRef({ setDragging, onTick, finish });
-  callbacksRef.current = { setDragging, onTick, finish };
+  const callbacksRef = React.useRef({ setDragging, onHaptic, flushPreview, finish });
+  callbacksRef.current = { setDragging, onHaptic, flushPreview, finish };
   const jsSetDragging = React.useCallback((value: boolean) => {
     callbacksRef.current.setDragging(value);
   }, []);
-  const jsOnTick = React.useCallback((rounded: number) => {
-    callbacksRef.current.onTick(rounded);
+  const jsHaptic = React.useCallback((isMajor: boolean, sentAt: number) => {
+    callbacksRef.current.onHaptic(isMajor, sentAt);
+  }, []);
+  const jsFlushPreview = React.useCallback(() => {
+    callbacksRef.current.flushPreview();
   }, []);
   const jsFinish = React.useCallback((commit: boolean, targetGroup: number) => {
     callbacksRef.current.finish(commit, targetGroup);
@@ -192,9 +322,32 @@ export function PageRuler({
     }
     if (crossed !== prev) {
       lastTick.value = crossed;
-      runOnJS(jsOnTick)(crossed);
+      const now = Date.now();
+      const logical = isLtrSv.value ? crossed : maxGroupSv.value - crossed;
+      const pageNum = logical + 1;
+      const isMajor = logical === 0 || logical === maxGroupSv.value || pageNum % 5 === 0;
+      const minGap = isMajor ? 22 : 34;
+      if (lastHapticTimeSv.value === 0 || now - lastHapticTimeSv.value >= minGap) {
+        lastHapticTimeSv.value = now;
+        runOnJS(jsHaptic)(isMajor, now);
+      }
+      pendingPreviewGroup.value = crossed;
+      if (!previewScheduled.value) {
+        previewScheduled.value = true;
+        runOnJS(jsFlushPreview)();
+      }
     }
-  }, [jsOnTick, lastTick, maxGroupSv, step]);
+  }, [
+    isLtrSv,
+    jsFlushPreview,
+    jsHaptic,
+    lastHapticTimeSv,
+    lastTick,
+    maxGroupSv,
+    pendingPreviewGroup,
+    previewScheduled,
+    step,
+  ]);
 
   useAnimatedReaction(
     () => offsetPx.value,
@@ -222,6 +375,9 @@ export function PageRuler({
             offsetPx.value = originPxSv.value;
             lastTick.value = originSv.value;
           }
+          lastHapticTimeSv.value = 0;
+          previewScheduled.value = false;
+          pendingPreviewGroup.value = -1;
           lastX.value = event.translationX;
           lastMoveTime.value = Date.now();
           runOnJS(jsSetDragging)(true);
@@ -269,7 +425,15 @@ export function PageRuler({
             if (Math.abs(offsetPx.value - targetPx) < 0.5) {
               if (target !== lastTick.value) {
                 lastTick.value = target;
-                runOnJS(jsOnTick)(target);
+                const now = Date.now();
+                const logical = isLtrSv.value ? target : maxGroupSv.value - target;
+                const pageNum = logical + 1;
+                const isMajor = logical === 0 || logical === maxGroupSv.value || pageNum % 5 === 0;
+                const minGap = isMajor ? 22 : 34;
+                if (lastHapticTimeSv.value === 0 || now - lastHapticTimeSv.value >= minGap) {
+                  lastHapticTimeSv.value = now;
+                  runOnJS(jsHaptic)(isMajor, now);
+                }
               }
               offsetPx.value = targetPx;
               coasting.value = false;
@@ -291,7 +455,7 @@ export function PageRuler({
             offsetPx.value = withDecay(
               {
                 velocity: -velocityX * coastGain,
-                deceleration: 0.996,
+                deceleration: 0.997,
                 clamp: [0, maxPxSv.value],
               },
               (done) => {
@@ -322,9 +486,11 @@ export function PageRuler({
       coasting,
       enabled,
       gestureId,
+      isLtrSv,
       jsFinish,
-      jsOnTick,
+      jsHaptic,
       jsSetDragging,
+      lastHapticTimeSv,
       lastMoveTime,
       lastTick,
       lastX,
@@ -333,6 +499,8 @@ export function PageRuler({
       offsetPx,
       originPxSv,
       originSv,
+      pendingPreviewGroup,
+      previewScheduled,
       reducedMotionSv,
       step,
     ],
@@ -617,3 +785,10 @@ export function PageRuler({
     </GestureDetector>
   );
 }
+
+export const PageRuler = React.memo(function PageRuler(props: Props) {
+  if (hasNativePageRuler()) {
+    return <NativePageRuler {...props} />;
+  }
+  return <FallbackPageRuler {...props} />;
+});
