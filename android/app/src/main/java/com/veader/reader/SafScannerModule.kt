@@ -1,15 +1,18 @@
 package com.veader.reader
 
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.util.Base64
 import androidx.documentfile.provider.DocumentFile
 import com.facebook.react.bridge.*
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
+import org.apache.commons.compress.archivers.zip.ZipFile
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.util.zip.ZipInputStream
-import java.util.zip.ZipFile
 
 class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "SafScanner"
@@ -91,7 +94,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
       val written = Arguments.createArray()
       val archive = directZip(uri)
       if (archive != null) {
-        archive.use { extractPages(it, wanted, directory, written) }
+        archive.use { extractPages(it.zip, wanted, directory, written) }
       } else {
         ZipInputStream(openInput(uri).buffered()).use { zip ->
           while (wanted.isNotEmpty()) {
@@ -108,17 +111,60 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
     } catch (error: Exception) { promise.reject("EPUB_ENTRIES_FAILED", error.message, error) }
   }
 
-  // Keep one random-access handle per active archive. Some SAF providers
-  // expose a pipe, or disallow reopening the descriptor through procfs.
-  private val archives = mutableMapOf<String, ZipFile>()
-
-  private fun directZip(uri: String): ZipFile? = try {
-    val parsed = Uri.parse(uri)
-    if (parsed.scheme == "file") ZipFile(requireNotNull(parsed.path))
-    else reactApplicationContext.contentResolver.openFileDescriptor(parsed, "r")?.use {
-      if (it.statSize > 0L) ZipFile("/proc/self/fd/${it.fd}") else null
+  // Keep one zero-copy random-access handle per active archive via FileChannel + Commons Compress.
+  // This avoids /proc/self/fd failures on Android 11+ SAF and eliminates copying 100MB+ EPUBs to cache.
+  private class LocalZipArchive(
+    val zip: ZipFile,
+    private val release: () -> Unit,
+  ) : AutoCloseable {
+    override fun close() {
+      try { runCatching { zip.close() } } finally { runCatching { release() } }
     }
-  } catch (_: Exception) { null }
+  }
+
+  private val archives = mutableMapOf<String, LocalZipArchive>()
+
+  private fun directZip(uri: String): LocalZipArchive? {
+    val parsed = Uri.parse(uri)
+    return try {
+      if (parsed.scheme == "file") {
+        val raf = RandomAccessFile(requireNotNull(parsed.path), "r")
+        try {
+          val zip = ZipFile.builder().setSeekableByteChannel(raf.channel).setIgnoreLocalFileHeader(true).get()
+          LocalZipArchive(zip) { raf.close() }
+        } catch (error: Exception) {
+          raf.close()
+          throw error
+        }
+      } else {
+        val descriptor: ParcelFileDescriptor = reactApplicationContext.contentResolver.openFileDescriptor(parsed, "r")
+          ?: return null
+        if (descriptor.statSize <= 0L) {
+          descriptor.close()
+          return null
+        }
+        val stream = FileInputStream(descriptor.fileDescriptor)
+        try {
+          val channel = stream.channel
+          // Verify the underlying descriptor is truly seekable before building the ZIP directory
+          val size = channel.size()
+          if (size <= 0L) {
+            stream.close()
+            descriptor.close()
+            return null
+          }
+          val zip = ZipFile.builder().setSeekableByteChannel(channel).setIgnoreLocalFileHeader(true).get()
+          LocalZipArchive(zip) {
+            try { stream.close() } finally { descriptor.close() }
+          }
+        } catch (error: Exception) {
+          runCatching { stream.close() }
+          runCatching { descriptor.close() }
+          throw error
+        }
+      }
+    } catch (_: Exception) { null }
+  }
 
   @ReactMethod
   fun prepareEpubSession(uri: String, sessionId: String, promise: Promise) = worker.submit(promise) {
@@ -131,7 +177,14 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
           val target = File(directory, "$key.epub")
           try {
             openInput(uri).use { input -> FileOutputStream(target).use { input.copyTo(it, 256 * 1024) } }
-            ZipFile(target)
+            val raf = RandomAccessFile(target, "r")
+            try {
+              val zip = ZipFile.builder().setSeekableByteChannel(raf.channel).setIgnoreLocalFileHeader(true).get()
+              LocalZipArchive(zip) { raf.close() }
+            } catch (error: Exception) {
+              raf.close()
+              throw error
+            }
           } catch (error: Exception) {
             target.delete()
             throw error
@@ -151,8 +204,16 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   private fun extractPages(zip: ZipFile, wanted: Map<String, String>, directory: File, written: WritableArray) {
+    val entriesByNormalized = lazy {
+      val map = mutableMapOf<String, ZipArchiveEntry>()
+      for (entry in zip.entries) {
+        if (!entry.isDirectory) map[normalizePath(entry.name)] = entry
+      }
+      map
+    }
     wanted.forEach { (entryName, fileName) ->
-      val entry = zip.getEntry(entryName) ?: throw Exception("EPUB 页面不存在")
+      val entry = zip.getEntry(entryName) ?: entriesByNormalized.value[normalizePath(entryName)]
+        ?: throw Exception("EPUB 页面不存在")
       zip.getInputStream(entry).use { writePage(directory, fileName, it) }
       written.pushString(fileName)
     }
@@ -172,7 +233,7 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
       if (!directory.exists() && !directory.mkdirs()) throw Exception("无法创建页面缓存目录")
       val archive = archives[archiveUri] ?: throw Exception("无效的 EPUB 会话")
       val written = Arguments.createArray()
-      extractPages(archive, wanted, directory, written)
+      extractPages(archive.zip, wanted, directory, written)
       promise.resolve(written)
     } catch (error: Exception) { promise.reject("EPUB_SESSION_ENTRY_FAILED", error.message, error) }
   }
@@ -188,26 +249,34 @@ class SafScannerModule(context: ReactApplicationContext) : ReactContextBaseJavaM
   }
 
   private fun scanEpubArchive(uri: String): EpubScan {
+    val archive = directZip(uri)
+    if (archive != null) {
+      return archive.use { local ->
+        val zip = local.zip
+        val names = mutableSetOf<String>()
+        val entryMap = mutableMapOf<String, ZipArchiveEntry>()
+        for (entry in zip.entries) {
+          val name = normalizePath(entry.name)
+          names.add(name)
+          if (!entry.isDirectory) entryMap[name] = entry
+        }
+        val budget = EpubMarkupBudget()
+        parseEpubFast(names) { path ->
+          val entry = entryMap[path] ?: return@parseEpubFast null
+          zip.getInputStream(entry).use { budget.read(it, entry.size) }
+        }
+      }
+    }
     val names = mutableSetOf<String>()
     val xmlEntries = mutableMapOf<String, ByteArray>()
     val budget = EpubMarkupBudget()
-    fun collect(entry: java.util.zip.ZipEntry, read: () -> ByteArray) {
-      val name = normalizePath(entry.name)
-      names.add(name)
-      if (!entry.isDirectory && name.substringAfterLast('.').lowercase() in markupExtensions) {
-        xmlEntries[name] = read()
-      }
-    }
-    val archive = directZip(uri)
-    if (archive != null) {
-      archive.use { zip ->
-        for (entry in zip.entries()) collect(entry) { zip.getInputStream(entry).use { budget.read(it, entry.size) } }
-      }
-    } else {
-      ZipInputStream(openInput(uri).buffered()).use { zip ->
-        while (true) {
-          val entry = zip.nextEntry ?: break
-          collect(entry) { budget.read(zip, entry.size) }
+    ZipInputStream(openInput(uri).buffered()).use { zip ->
+      while (true) {
+        val entry = zip.nextEntry ?: break
+        val name = normalizePath(entry.name)
+        names.add(name)
+        if (!entry.isDirectory && name.substringAfterLast('.').lowercase() in markupExtensions) {
+          xmlEntries[name] = budget.read(zip, entry.size)
         }
       }
     }

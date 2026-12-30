@@ -29,8 +29,11 @@ jest.mock('expo-file-system', () => ({
   deleteAsync: jest.fn(async () => undefined),
 }));
 
+async function flushQueue() {
+  for (let i = 0; i < 12; i += 1) await Promise.resolve();
+}
+
 it('keeps shared pages and holds the archive until a cancelled extraction finishes', async () => {
-  jest.useFakeTimers();
   clearEpubMetadataCache();
   let finish!: () => void;
   mockExtract.mockImplementation(async (_archive: string, _entries: string[], root: string, names: string[]) => {
@@ -39,7 +42,7 @@ it('keeps shared pages and holds the archive until a cancelled extraction finish
   });
   const old = extractEpubPage('file:///book.epub', 'page.jpg', 'reader-old');
   const oldResult = old.catch(error => error.message);
-  await jest.runAllTimersAsync();
+  await flushQueue();
   expect(mockExtract).toHaveBeenCalledTimes(1);
   const closing = clearEpubSession('reader-old');
   const next = extractEpubPage('file:///book.epub', 'page.jpg', 'reader-new');
@@ -47,13 +50,12 @@ it('keeps shared pages and holds the archive until a cancelled extraction finish
   finish();
   await closing;
   await expect(oldResult).resolves.toBe('Reader session closed');
-  await jest.runAllTimersAsync();
+  await flushQueue();
   await expect(next).resolves.toMatch(/epub-pages\/book-.*\.jpg$/);
   expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
   expect(mockExtract).toHaveBeenCalledTimes(1);
   expect(mockRelease).toHaveBeenCalledTimes(1);
   await clearEpubSession('reader-new');
-  jest.useRealTimers();
 });
 
 it('rechecks SAF timestamps on reopen even when the file size is unchanged', async () => {
@@ -67,44 +69,38 @@ it('rechecks SAF timestamps on reopen even when the file size is unchanged', asy
 });
 
 it('reuses a nonempty page across sessions and repairs zero-byte hits', async () => {
-  jest.useFakeTimers();
   jest.clearAllMocks();
   mockExtract.mockImplementation(async (_archive: string, _entries: string[], root: string, names: string[]) => {
     names.forEach(name => { mockFiles.add(root + name); mockEmpty.delete(root + name); });
   });
   const open = async (session: string) => {
     const page = extractEpubPage('file:///book.epub', 'reopen.jpg', session, '42:12');
-    await jest.runAllTimersAsync();
+    await flushQueue();
     const uri = await page;
     await clearEpubSession(session);
     return uri;
   };
-  try {
-    const uri = await open('reader-cold');
-    expect(await open('reader-hot')).toBe(uri);
-    expect(mockPrepare).toHaveBeenCalledTimes(1);
-    mockEmpty.add(uri);
-    expect(await open('reader-repair')).toBe(uri);
-    expect(mockExtract).toHaveBeenCalledTimes(2);
-  } finally { jest.useRealTimers(); }
+  const uri = await open('reader-cold');
+  expect(await open('reader-hot')).toBe(uri);
+  expect(mockPrepare).toHaveBeenCalledTimes(1);
+  mockEmpty.add(uri);
+  expect(await open('reader-repair')).toBe(uri);
+  expect(mockExtract).toHaveBeenCalledTimes(2);
 });
 
 it('reads a remote page once across sessions without preparing a full local archive', async () => {
-  jest.useFakeTimers();
-  try {
-    const uri = 'smb-epub://archive?version=1';
-    const index = await scanEpub(uri);
-    expect(index.pages).toHaveLength(1);
-    const request = extractEpubPage(uri, 'remote.jpg', 'reader-smb');
-    await jest.runAllTimersAsync();
-    const target = await request;
-    await clearEpubSession('reader-smb');
-    const next = extractEpubPage(uri, 'remote.jpg', 'reader-smb-next');
-    await jest.runAllTimersAsync();
-    expect(await next).toBe(target);
-    expect(mockRemoteExtract).toHaveBeenCalledTimes(1);
-    await clearEpubSession('reader-smb-next');
-  } finally { jest.useRealTimers(); }
+  const uri = 'smb-epub://archive?version=1';
+  const index = await scanEpub(uri);
+  expect(index.pages).toHaveLength(1);
+  const request = extractEpubPage(uri, 'remote.jpg', 'reader-smb');
+  await flushQueue();
+  const target = await request;
+  await clearEpubSession('reader-smb');
+  const next = extractEpubPage(uri, 'remote.jpg', 'reader-smb-next');
+  await flushQueue();
+  expect(await next).toBe(target);
+  expect(mockRemoteExtract).toHaveBeenCalledTimes(1);
+  await clearEpubSession('reader-smb-next');
 });
 
 it('reuses a persisted index after restart and rebuilds changed or corrupt metadata', async () => {

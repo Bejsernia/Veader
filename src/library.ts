@@ -125,7 +125,7 @@ function chapterFromRow(row: any, catalog: CatalogEntry[] = []): StoredChapter {
   const title = catalog.length ? catalogTitle(row.original_name || row.chapter_title, catalog) ?? row.chapter_title : row.chapter_title;
   return { id: row.id, seriesId: row.series_id, chapterNumber: row.chapter_number, chapterTitle: title,
     title, author: '', format: row.format, localUri: row.local_uri, originalName: row.original_name, fileSize: row.file_size,
-    coverUri: null, progress: row.progress, currentLocation: row.current_location, addedAt: row.added_at, updatedAt: row.updated_at,
+    coverUri: row.cover_uri ?? null, progress: row.progress, currentLocation: row.current_location, addedAt: row.added_at, updatedAt: row.updated_at,
     sourceId: row.remote_path ? Number(row.source_id ?? 0) || undefined : undefined, remotePath: row.remote_path ?? undefined,
     remoteLocator: row.remote_locator ?? undefined, remoteSize: row.remote_size ?? undefined, remoteModifiedAt: row.remote_modified_at ?? undefined,
     contentFingerprint: row.content_fingerprint ?? undefined, pageCount: row.page_count ?? undefined,
@@ -448,7 +448,9 @@ export async function refreshAllLibraries(
   return listSeries({ refreshMetadata: true });
 }
 
-// The catalog is published first. Enrich the shelf without blocking opening a book.
+// The catalog is published first. Enrich the shelf concurrently without blocking opening a book.
+// Pass 1 prioritizes chapter 1 of every series so the shelf covers appear fast.
+// Pass 2 fills independent per-volume covers (chapters.cover_uri) for detail walls, stacks and spines.
 let indexGeneration = 0;
 async function hydrateSmbMetadata(source: StoredSource, onMetadata?: () => void) {
   const native = getRemoteSource();
@@ -456,39 +458,84 @@ async function hydrateSmbMetadata(source: StoredSource, onMetadata?: () => void)
   const generation = ++indexGeneration;
   const db = await getDatabase();
   const rows = await db.getAllAsync<any>(`SELECT c.id, c.series_id, c.remote_path, c.content_fingerprint,
-      c.chapter_number, c.page_count, c.format, s.cover_uri, s.cover_source, s.author, s.author_source
+      c.chapter_number, c.page_count, c.format, c.cover_uri AS chapter_cover_uri,
+      s.cover_uri, s.cover_source, s.author, s.author_source
     FROM chapters c JOIN series s ON s.id = c.series_id
     WHERE c.source_id = ? ORDER BY c.chapter_number, c.series_id`, source.id);
-  try {
-    for (const row of rows) {
-      if (generation !== indexGeneration) return;
-      const first = row.chapter_number === 1;
-      const withCover = first && row.cover_source === 'local' && (!row.cover_uri || row.cover_uri.includes('/covers/smb-'));
-      if (!supportsSmbReading(row.format) || (row.page_count && (!first || row.cover_uri))) continue;
-      await waitForSmbIdle();
-      if (generation !== indexGeneration) return;
-      try {
-        const uri = smbChapterUri(source.endpoint, row.remote_path, row.content_fingerprint, row.format);
-        const data = row.format === 'epub'
-          ? await native.indexSmbEpub(uri, withCover)
-          : await native.indexSmbDocument!(uri, row.format, withCover);
-        if (generation !== indexGeneration) return;
-        const current = await db.getFirstAsync<any>('SELECT id FROM chapters WHERE id = ? AND content_fingerprint = ?', row.id, row.content_fingerprint);
-        if (!current) continue;
-        if (data.pageCount !== row.page_count) {
-          await db.runAsync('UPDATE chapters SET page_count = ? WHERE id = ? AND content_fingerprint = ?', data.pageCount, row.id, row.content_fingerprint);
-        }
-        if (first && data.author && row.author_source !== 'manual' && data.author !== row.author) {
-          await syncAuthorTag(row.series_id, data.author, false);
-        }
-        if (withCover && data.coverUri && data.coverUri !== row.cover_uri) {
-          await db.runAsync("UPDATE series SET cover_uri = ? WHERE id = ? AND cover_uri IS ? AND cover_source = 'local'", data.coverUri, row.series_id, row.cover_uri);
-        }
-        if (first && (data.coverUri !== row.cover_uri || data.author !== row.author)) onMetadata?.();
-      } catch (error) {
-        console.warn('SMB 元数据读取失败', String(error));
-      }
+
+  const firstPass = rows.filter(row => row.chapter_number === 1);
+  const laterPass = rows.filter(row => row.chapter_number !== 1);
+  let lastNotifyAt = 0;
+  let notifyPending = false;
+  const notifyShelf = (force = false) => {
+    const now = Date.now();
+    if (force || now - lastNotifyAt >= 280) {
+      lastNotifyAt = now;
+      notifyPending = false;
+      onMetadata?.();
+    } else if (!notifyPending) {
+      notifyPending = true;
+      setTimeout(() => {
+        if (generation !== indexGeneration || !notifyPending) return;
+        lastNotifyAt = Date.now();
+        notifyPending = false;
+        onMetadata?.();
+      }, 280);
     }
+  };
+
+  const processRow = async (row: any) => {
+    if (generation !== indexGeneration) return;
+    const first = row.chapter_number === 1;
+    const needSeriesCover = first && row.cover_source === 'local' && (!row.cover_uri || row.cover_uri.includes('/covers/smb-'));
+    const needChapterCover = !row.chapter_cover_uri || String(row.chapter_cover_uri).includes('/covers/smb-');
+    const withCover = needSeriesCover || needChapterCover;
+    if (!supportsSmbReading(row.format)) return;
+    if (row.page_count && !needSeriesCover && row.chapter_cover_uri) return;
+    await waitForSmbIdle();
+    if (generation !== indexGeneration) return;
+    try {
+      const uri = smbChapterUri(source.endpoint, row.remote_path, row.content_fingerprint, row.format);
+      const data = row.format === 'epub'
+        ? await native.indexSmbEpub!(uri, withCover)
+        : await native.indexSmbDocument!(uri, row.format, withCover);
+      if (generation !== indexGeneration) return;
+      const current = await db.getFirstAsync<any>('SELECT id FROM chapters WHERE id = ? AND content_fingerprint = ?', row.id, row.content_fingerprint);
+      if (!current) return;
+      if (data.pageCount !== row.page_count) {
+        await db.runAsync('UPDATE chapters SET page_count = ? WHERE id = ? AND content_fingerprint = ?', data.pageCount, row.id, row.content_fingerprint);
+      }
+      if (data.coverUri && data.coverUri !== row.chapter_cover_uri) {
+        await db.runAsync('UPDATE chapters SET cover_uri = ? WHERE id = ? AND content_fingerprint = ?', data.coverUri, row.id, row.content_fingerprint);
+      }
+      if (first && data.author && row.author_source !== 'manual' && data.author !== row.author) {
+        await syncAuthorTag(row.series_id, data.author, false);
+      }
+      if (needSeriesCover && data.coverUri && data.coverUri !== row.cover_uri) {
+        await db.runAsync("UPDATE series SET cover_uri = ? WHERE id = ? AND cover_uri IS ? AND cover_source = 'local'", data.coverUri, row.series_id, row.cover_uri);
+      }
+      if (first && (data.coverUri !== row.cover_uri || data.author !== row.author)) notifyShelf(false);
+    } catch (error) {
+      console.warn('SMB 元数据读取失败', String(error));
+    }
+  };
+
+  const runPool = async (items: any[], concurrency: number) => {
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (generation === indexGeneration) {
+        const index = cursor++;
+        if (index >= items.length) return;
+        await processRow(items[index]);
+      }
+    });
+    await Promise.all(workers);
+  };
+
+  try {
+    await runPool(firstPass, 4);
+    if (generation === indexGeneration && notifyPending) notifyShelf(true);
+    await runPool(laterPass, 4);
   } finally {
     if (generation === indexGeneration) native.finishSmbIndex?.();
   }

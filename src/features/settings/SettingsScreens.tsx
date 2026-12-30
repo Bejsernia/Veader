@@ -451,6 +451,7 @@ export function CacheSettings({ back }: { back: () => void }) {
   const { tokens } = useTheme();
   const [usage, setUsage] = useState<CacheBreakdown>();
   const [pageLimit, setPageLimit] = useState('');
+  const [thumbnailLimit, setThumbnailLimit] = useState('');
   const [sourceLimit, setSourceLimit] = useState('');
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -463,10 +464,11 @@ export function CacheSettings({ back }: { back: () => void }) {
   };
   useEffect(() => {
     mounted.current = true;
-    Promise.all([refresh(), cacheManager.getPageLimitMb(), cacheManager.getSourceLimitMb()])
-      .then(([, page, source]) => {
+    Promise.all([refresh(), cacheManager.getPageLimitMb(), cacheManager.getThumbnailLimitMb(), cacheManager.getSourceLimitMb()])
+      .then(([, page, thumb, source]) => {
         if (mounted.current) {
           setPageLimit(String(page));
+          setThumbnailLimit(String(thumb));
           setSourceLimit(String(source));
           setReady(true);
         }
@@ -485,6 +487,7 @@ export function CacheSettings({ back }: { back: () => void }) {
   const valid = (s: string, min: number, max: number) =>
     /^\d+$/.test(s) && Number(s) >= min && Number(s) <= max;
   const pageError = ready && !valid(pageLimit, 16, 4096) ? '请输入 16–4096 MB 的整数' : undefined;
+  const thumbError = ready && !valid(thumbnailLimit, 32, 2048) ? '请输入 32–2048 MB 的整数' : undefined;
   const sourceError = ready && !valid(sourceLimit, 128, 8192) ? '请输入 128–8192 MB 的整数' : undefined;
   const run = async (work: () => Promise<unknown>, success: string) => {
     if (busy) return;
@@ -505,6 +508,7 @@ export function CacheSettings({ back }: { back: () => void }) {
   const save = () =>
     run(async () => {
       await cacheManager.setPageLimitMb(Number(pageLimit));
+      await cacheManager.setThumbnailLimitMb(Number(thumbnailLimit));
       await cacheManager.setSourceLimitMb(Number(sourceLimit));
     }, '缓存上限已保存');
   const clear = (kind: CacheKind) => run(() => cacheManager.clear(kind), '清理完成；正在使用的文件会保留。');
@@ -540,6 +544,12 @@ export function CacheSettings({ back }: { back: () => void }) {
                 />
                 <View
                   style={{
+                    width: `${((usage.thumbnail ?? 0) / usage.total) * 100}%`,
+                    backgroundColor: '#3BA1EE',
+                  }}
+                />
+                <View
+                  style={{
                     width: `${(usage.source / usage.total) * 100}%`,
                     backgroundColor: tokens.colors.accent,
                   }}
@@ -552,6 +562,7 @@ export function CacheSettings({ back }: { back: () => void }) {
           {(
             [
               ['页面缓存', usage?.page, tokens.colors.primary],
+              ['缩略图缓存', usage?.thumbnail, '#3BA1EE'],
               ['远程源文件', usage?.source, tokens.colors.accent],
               [
                 '其他临时文件',
@@ -597,6 +608,17 @@ export function CacheSettings({ back }: { back: () => void }) {
             error={pageError}
           />
           <TextField
+            label="缩略图缓存上限（MB）"
+            value={thumbnailLimit}
+            onChangeText={(v) => {
+              setMessage('');
+              setThumbnailLimit(v);
+            }}
+            keyboardType="number-pad"
+            editable={ready && !busy}
+            error={thumbError}
+          />
+          <TextField
             label="远程源文件上限（MB）"
             value={sourceLimit}
             onChangeText={(v) => {
@@ -608,12 +630,12 @@ export function CacheSettings({ back }: { back: () => void }) {
             error={sourceError}
           />
           <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText, marginBottom: 16 }]}>
-            清理缓存会保留书架、封面和阅读历史。正在使用的文件会暂时保留。
+            清理缓存会保留书架、自定义封面、阅读历史与离线副本。正在使用的文件会暂时保留。
           </Text>
           <Button
             label="保存缓存上限"
             onPress={save}
-            disabled={!ready || !!pageError || !!sourceError || busy}
+            disabled={!ready || !!pageError || !!thumbError || !!sourceError || busy}
           />
         </View>
       </SettingsGroup>
@@ -624,6 +646,13 @@ export function CacheSettings({ back }: { back: () => void }) {
           icon="trash-outline"
           variant="danger"
           onPress={() => clear('page')}
+          disabled={busy}
+        />
+        <Button
+          label="清理缩略图缓存"
+          icon="images-outline"
+          variant="danger"
+          onPress={() => clear('thumbnail')}
           disabled={busy}
         />
         <Button

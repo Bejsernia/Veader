@@ -293,83 +293,153 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
 
   private val ioWorker = NativeWorker()
   private val readerWorker = NativeWorker()
-  private val indexWorker = NativeWorker()
+  private val indexPool = java.util.concurrent.Executors.newFixedThreadPool(4) { runnable ->
+    Thread(runnable, "Veader-SMB-Index").apply { isDaemon = true }
+  }
+  private val indexKeyLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
   private val readers = mutableMapOf<String, SmbEpub>()
-  private var indexConnection: SmbConnection? = null
-  private var indexEndpoint: String? = null
+
+  private class PooledSmbConnection(
+    val connection: SmbConnection,
+    @Volatile var lastUsedMs: Long = System.currentTimeMillis(),
+    @Volatile var activeHandles: Int = 0,
+  )
+
+  private val sharePoolLock = Any()
+  private val sharePool = mutableMapOf<String, PooledSmbConnection>()
+  private val poolCleaner = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+    Thread(runnable, "Veader-SMB-PoolCleaner").apply { isDaemon = true }
+  }.also { scheduler ->
+    scheduler.scheduleAtFixedRate({ evictIdleShares(45_000L) }, 30, 30, TimeUnit.SECONDS)
+  }
+
+  private fun acquirePooledShare(endpoint: String, user: String, password: String): PooledSmbConnection {
+    synchronized(sharePoolLock) {
+      val existing = sharePool[endpoint]
+      if (existing != null && existing.connection.share.isConnected) {
+        existing.activeHandles += 1
+        existing.lastUsedMs = System.currentTimeMillis()
+        return existing
+      }
+      if (existing != null) {
+        sharePool.remove(endpoint)
+        if (existing.activeHandles <= 0) runCatching { existing.connection.close() }
+      }
+      val fresh = PooledSmbConnection(connectSmb(endpoint, user, password), System.currentTimeMillis(), 1)
+      sharePool[endpoint] = fresh
+      return fresh
+    }
+  }
+
+  private fun releasePooledShare(endpoint: String, pooled: PooledSmbConnection, failed: Boolean) {
+    val shouldClose: Boolean
+    synchronized(sharePoolLock) {
+      pooled.activeHandles = (pooled.activeHandles - 1).coerceAtLeast(0)
+      pooled.lastUsedMs = System.currentTimeMillis()
+      if (failed && sharePool[endpoint] === pooled) sharePool.remove(endpoint)
+      shouldClose = (failed || sharePool[endpoint] !== pooled) && pooled.activeHandles <= 0
+    }
+    if (shouldClose) runCatching { pooled.connection.close() }
+  }
+
+  private fun evictIdleShares(idleMs: Long) {
+    val now = System.currentTimeMillis()
+    val toClose = mutableListOf<SmbConnection>()
+    synchronized(sharePoolLock) {
+      val iterator = sharePool.entries.iterator()
+      while (iterator.hasNext()) {
+        val entry = iterator.next().value
+        if (entry.activeHandles <= 0 && (!entry.connection.share.isConnected || now - entry.lastUsedMs >= idleMs)) {
+          toClose.add(entry.connection)
+          iterator.remove()
+        }
+      }
+    }
+    toClose.forEach { runCatching { it.close() } }
+  }
 
   private fun archive(uri: String, indexing: Boolean): SmbEpub {
     return SmbEpub(context.filesDir, digest(uri)) { openChannel(uri, indexing) }
   }
 
-  internal fun openChannel(uri: String, indexing: Boolean): SmbZipChannel {
+  internal fun openChannel(uri: String, @Suppress("UNUSED_PARAMETER") indexing: Boolean): SmbZipChannel {
     val parsed = Uri.parse(uri)
     val endpoint = requireNotNull(parsed.getQueryParameter("endpoint"))
     val path = requireNotNull(parsed.getQueryParameter("path"))
     val version = requireNotNull(parsed.getQueryParameter("version"))
     val (user, password) = resolveCredentials(endpoint, "", "")
-    val connection = if (indexing) {
-      if (indexEndpoint != endpoint || indexConnection == null) {
-        indexConnection?.close()
-        indexConnection = connectSmb(endpoint, user, password)
-        indexEndpoint = endpoint
-      }
-      requireNotNull(indexConnection)
-    } else connectSmb(endpoint, user, password)
-    try {
-      val file = openFile(connection.share, path)
+    var pooled = acquirePooledShare(endpoint, user, password)
+    val file = try {
+      openFile(pooled.connection.share, path)
+    } catch (_: Exception) {
+      // Retry once on a fresh connection if the pooled SMB session expired remotely
+      releasePooledShare(endpoint, pooled, failed = true)
+      pooled = acquirePooledShare(endpoint, user, password)
       try {
-        val channel = SmbZipChannel(file) {
-          try { file.close() } finally { if (!indexing) connection.close() }
+        openFile(pooled.connection.share, path)
+      } catch (retryError: Exception) {
+        releasePooledShare(endpoint, pooled, failed = true)
+        throw retryError
+      }
+    }
+    try {
+      val currentPool = pooled
+      val channel = SmbZipChannel(file) {
+        try { runCatching { file.close() } } finally { releasePooledShare(endpoint, currentPool, failed = false) }
+      }
+      check(version == channel.version || version == "${channel.size()}:0") { "远程文件已更新，请刷新漫画源" }
+      return channel
+    } catch (error: Exception) {
+      runCatching { file.close() }
+      releasePooledShare(endpoint, pooled, failed = false)
+      throw error
+    }
+  }
+
+  private fun submitIndexTask(uri: String, promise: Promise, block: () -> WritableMap) {
+    val key = digest(uri)
+    val lock = indexKeyLocks.getOrPut(key) { Any() }
+    try {
+      indexPool.execute {
+        try {
+          val result = synchronized(lock) { block() }
+          promise.resolve(result)
+        } catch (error: Exception) {
+          promise.reject("SMB_INDEX_FAILED", error.message, error)
         }
-        check(version == channel.version || version == "${channel.size()}:0") { "远程文件已更新，请刷新漫画源" }
-        return channel
-      } catch (error: Exception) {
-        file.close()
-        throw error
       }
     } catch (error: Exception) {
-      if (!indexing) connection.close()
-      throw error
+      promise.reject("SMB_INDEX_FAILED", error.message, error)
     }
   }
 
   @ReactMethod
   fun indexSmbDocument(uri: String, format: String, cover: Boolean, promise: Promise) {
-    indexWorker.submit(promise) {
-      try {
-        val reader = requireNotNull(context.getNativeModule(DocumentReaderModule::class.java))
-        promise.resolve(reader.indexRemote(uri, format, cover))
-      } catch (error: Exception) {
-        runCatching { indexConnection?.close() }
-        indexConnection = null
-        promise.reject("SMB_INDEX_FAILED", error.message, error)
-      }
+    submitIndexTask(uri, promise) {
+      val reader = requireNotNull(context.getNativeModule(DocumentReaderModule::class.java))
+      reader.indexRemote(uri, format, cover)
     }
   }
 
   @ReactMethod
   fun indexSmbEpub(uri: String, cover: Boolean, promise: Promise) {
-    indexWorker.submit(promise) {
-      try {
-        archive(uri, true).use { promise.resolve(it.metadata(cover, false)) }
-      } catch (error: Exception) {
-        runCatching { indexConnection?.close() }
-        indexConnection = null
-        promise.reject("SMB_INDEX_FAILED", error.message, error)
-      }
+    submitIndexTask(uri, promise) {
+      archive(uri, true).use { it.metadata(cover, false) }
     }
   }
 
   @ReactMethod
   fun finishSmbIndex() {
-    indexWorker.submit { closeIndex() }
+    ioWorker.submit { evictIdleShares(0L) }
   }
 
-  private fun closeIndex() {
-    runCatching { indexConnection?.close() }
-    indexConnection = null
-    indexEndpoint = null
+  private fun closeAllShares() {
+    val toClose = mutableListOf<SmbConnection>()
+    synchronized(sharePoolLock) {
+      sharePool.values.forEach { toClose.add(it.connection) }
+      sharePool.clear()
+    }
+    toClose.forEach { runCatching { it.close() } }
   }
 
   @ReactMethod
@@ -415,10 +485,12 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
     transfers.values.forEach { it.set(true) }
     offlineWorker.shutdown()
     ioWorker.shutdown()
-    indexWorker.shutdown { closeIndex() }
+    poolCleaner.shutdownNow()
+    indexPool.shutdownNow()
     readerWorker.shutdown {
       readers.values.forEach { runCatching { it.close() } }
       readers.clear()
+      closeAllShares()
     }
     super.invalidate()
   }

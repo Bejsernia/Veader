@@ -11,6 +11,7 @@ import {
   DeviceEventEmitter,
   FlatList,
   InteractionManager,
+  PixelRatio,
   ScrollView,
   StatusBar,
   Text,
@@ -298,14 +299,14 @@ export function DocumentReader({
     setBookOverrides({});
   };
   useEffect(() => {
-    if (!preferencesReady) return;
     let active = true;
     progressReadyRef.current = false;
     setComic(undefined);
     setError('');
     setCurrentPage(0);
     lastProgress.current = { progress: book.progress, location: book.currentLocation || book.format + ':0' };
-    const targetWidth = Math.max(width, height) * 2;
+    const ratio = PixelRatio.get() || 2;
+    const targetWidth = Math.min(2048, Math.max(960, Math.round(width * ratio)));
     const openContentChapter = (target: StoredBook, chapterSessionId: string) =>
       contentLoader.open(contentLocatorFromBook(target), { sessionId: chapterSessionId, targetWidth });
     const controller = new ReaderController({
@@ -385,7 +386,7 @@ export function DocumentReader({
     };
     // Geometry changes remount only the pager, never the content session or its
     // saved entry position. AppShell keys the reader by chapter ID.
-  }, [book.id, initialPosition, preferencesReady, openAttempt]);
+  }, [book.id, initialPosition, openAttempt]);
   useEffect(() => {
     // During a native smooth scroll currentPage is only a visual preview. Do
     // not start decoding or prefetching from that preview; wait for the
@@ -415,7 +416,7 @@ export function DocumentReader({
   const threshold = comic ? Math.min(20, Math.max(8, Math.ceil(comic.pages.length * 0.12))) : 0;
   const nearStart = currentPage <= threshold;
   const nearEnd = !!comic && currentPage >= comic.pages.length - 1 - threshold;
-  const renderWidth = Math.max(width, height) * 2;
+  const renderWidth = Math.min(2048, Math.max(960, Math.round(width * (PixelRatio.get() || 2))));
   useEffect(() => {
     if (!comic || chapterIndex < 0) return;
     // Start warming the neighboring chapter while there is still enough time

@@ -17,11 +17,11 @@ export type ScannedEpub = {
 type ScanCacheEntry = { fingerprint: string; value: Promise<ScannedEpub> };
 const scanCache = new Map<string, ScanCacheEntry>();
 const fingerprintCache = new Map<string, { value: string; checkedAt: number }>();
-const MAX_SCAN_CACHE_ENTRIES = 32;
+const MAX_SCAN_CACHE_ENTRIES = 256;
 const ENTRY_PREFIX = 'epub-entry://';
 type PendingPage = { fingerprint: string; queueKey: string; sourceUri: string; entry: string; sessionId: string; targetUri: string; fileName: string; resolve: (value: string) => void; reject: (reason: unknown) => void };
 const pendingPages = new Map<string, PendingPage>();
-const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingScheduled = new Set<string>();
 const activePages = new Map<string, Promise<string>>();
 
 const archiveSessions = new Map<string, Promise<string>>();
@@ -142,9 +142,11 @@ async function extractEpubPageInternal(sourceUri: string, entry: string, session
   const queueKey = fingerprint + '\n' + sourceUri + '\n' + sessionId;
   const promise = new Promise<string>((resolve, reject) => {
     pendingPages.set(targetUri, { fingerprint, queueKey, sourceUri, entry, sessionId, targetUri, fileName: targetUri.split('/').pop()!, resolve, reject });
-    if (!pendingTimers.has(queueKey)) {
-      pendingTimers.set(queueKey, setTimeout(() => {
-        pendingTimers.delete(queueKey);
+    if (!pendingScheduled.has(queueKey)) {
+      pendingScheduled.add(queueKey);
+      const schedule = typeof queueMicrotask === 'function' ? queueMicrotask : (fn: () => void) => { void Promise.resolve().then(fn); };
+      schedule(() => {
+        if (!pendingScheduled.delete(queueKey)) return;
         const batches = runningBatches.get(sessionId) ?? new Set<Promise<void>>();
         runningBatches.set(sessionId, batches);
         const batch = flushPageQueue(queueKey).finally(() => {
@@ -152,7 +154,7 @@ async function extractEpubPageInternal(sourceUri: string, entry: string, session
           if (!batches.size && runningBatches.get(sessionId) === batches) runningBatches.delete(sessionId);
         });
         batches.add(batch);
-      }, 0));
+      });
     }
   });
   const task = promise.finally(() => { if (activePages.get(targetUri) === task) activePages.delete(targetUri); });
@@ -189,6 +191,7 @@ async function flushPageQueue(queueKey: string) {
       if (info.exists && info.size > 0) request.resolve(request.targetUri);
       else missing.push(request);
     }));
+    let verifiedByNative = false;
     if (missing.length) {
       if (cancelledSessions.has(sessionId)) throw new Error('Reader session closed');
       await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
@@ -196,6 +199,7 @@ async function flushPageQueue(queueKey: string) {
       const remote = isSmbEpub(missing[0]!.sourceUri) ? getRemoteSource() : undefined;
       if (isSmbEpub(missing[0]!.sourceUri) && remote?.extractSmbPages) {
         await remote.extractSmbPages(missing[0]!.sourceUri, missing.map(item => item.entry), targetDir, missing.map(item => item.fileName));
+        verifiedByNative = true;
       } else if (Platform.OS === 'android' && scanner?.prepareEpubSession && scanner?.extractEpubEntriesFromSession && (sessionId.startsWith('reader-') || sessionId.startsWith('prefetch-'))) {
         const archiveKey = 'archive-' + stableKey(missing[0]!.sourceUri + '\n' + missing[0]!.fingerprint);
         let archive = archiveSessions.get(archiveKey);
@@ -212,8 +216,10 @@ async function flushPageQueue(queueKey: string) {
           archiveRefs.set(archiveKey, (archiveRefs.get(archiveKey) ?? 0) + 1);
         }
         await scanner.extractEpubEntriesFromSession(await archive, missing.map(item => item.entry), targetDir, missing.map(item => item.fileName));
+        verifiedByNative = true;
       } else if (Platform.OS === 'android' && scanner?.extractEpubEntries) {
         await scanner.extractEpubEntries(missing[0]!.sourceUri, missing.map(item => item.entry), targetDir, missing.map(item => item.fileName));
+        verifiedByNative = true;
       } else if (Platform.OS === 'android' && scanner?.extractEpubEntry) {
         for (const item of missing) {
           const base64 = await scanner.extractEpubEntry(item.sourceUri, item.entry);
@@ -227,8 +233,10 @@ async function flushPageQueue(queueKey: string) {
       throw new Error('Reader session closed');
     }
     for (const request of missing) {
-      const info = await FileSystem.getInfoAsync(request.targetUri, { size: true });
-      if (!info.exists || !info.size) throw new Error('EPUB page extraction failed');
+      if (!verifiedByNative) {
+        const info = await FileSystem.getInfoAsync(request.targetUri, { size: true });
+        if (!info.exists || !info.size) throw new Error('EPUB page extraction failed');
+      }
       request.resolve(request.targetUri);
     }
   } catch (error) {
@@ -241,10 +249,9 @@ export async function clearEpubSession(sessionId: string) {
   if (cancelledSessions.size > 256) cancelledSessions.delete(cancelledSessions.values().next().value as string);
 
   const sessionError = new Error('Reader session closed');
-  for (const [queueKey, timer] of pendingTimers) {
+  for (const queueKey of [...pendingScheduled]) {
     if (!queueKey.endsWith('\n' + sessionId)) continue;
-    clearTimeout(timer);
-    pendingTimers.delete(queueKey);
+    pendingScheduled.delete(queueKey);
   }
   for (const [targetUri, request] of pendingPages) {
     if (request.sessionId !== sessionId) continue;

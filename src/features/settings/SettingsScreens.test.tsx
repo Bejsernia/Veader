@@ -36,11 +36,13 @@ jest.mock('../../data/reader-settings-repository', () => ({}));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
 jest.mock('../../data/cache-manager', () => ({
   cacheManager: {
-    getBreakdown: jest.fn(async () => ({ page: 0, source: 0, cover: 0, other: 0, session: 0, total: 0 })),
-    getPageLimitMb: jest.fn(async () => 256),
-    getSourceLimitMb: jest.fn(async () => 256),
-    setPageLimitMb: jest.fn(async () => 256),
-    setSourceLimitMb: jest.fn(async () => 256),
+    getBreakdown: jest.fn(async () => ({ page: 0, thumbnail: 0, source: 0, cover: 0, other: 0, session: 0, total: 0 })),
+    getPageLimitMb: jest.fn(async () => 512),
+    getThumbnailLimitMb: jest.fn(async () => 256),
+    getSourceLimitMb: jest.fn(async () => 1024),
+    setPageLimitMb: jest.fn(async () => 512),
+    setThumbnailLimitMb: jest.fn(async () => 256),
+    setSourceLimitMb: jest.fn(async () => 1024),
     clear: jest.fn(),
   },
 }));
@@ -80,14 +82,17 @@ it('shows the Veader entry and the author GitHub link without about copy', async
 it('keeps cache edits as drafts, rejects invalid limits and saves only on explicit action', async () => {
   const screen = render(<CacheSettings back={jest.fn()} />);
   const field = screen.getByLabelText('页面缓存上限（MB）');
-  await waitFor(() => expect(field.props.value).toBe('256'));
+  await waitFor(() => expect(field.props.value).toBe('512'));
+  expect(screen.getByLabelText('缩略图缓存上限（MB）').props.value).toBe('256');
+  expect(screen.getByLabelText('远程源文件上限（MB）').props.value).toBe('1024');
   fireEvent.changeText(field, '2');
   expect(cacheManager.setPageLimitMb).not.toHaveBeenCalled();
   fireEvent.press(screen.getByLabelText('保存缓存上限'));
   expect(cacheManager.setPageLimitMb).not.toHaveBeenCalled();
   fireEvent.changeText(field, '384');
   fireEvent.press(screen.getByLabelText('保存缓存上限'));
-  await waitFor(() => expect(cacheManager.setSourceLimitMb).toHaveBeenCalledWith(256));
+  await waitFor(() => expect(cacheManager.setSourceLimitMb).toHaveBeenCalledWith(1024));
+  expect(cacheManager.setThumbnailLimitMb).toHaveBeenCalledWith(256);
   expect(cacheManager.setPageLimitMb).toHaveBeenCalledWith(384);
 });
 

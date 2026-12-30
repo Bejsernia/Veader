@@ -86,7 +86,17 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
 
   @ReactMethod
   fun openSession(input: ReadableMap, promise: Promise) {
-    promise.resolve(input.getString("sessionId") ?: "reader-session")
+    val sessionId = input.getString("sessionId") ?: "reader-session"
+    val uri = input.getString("uri")
+    val format = input.getString("format")?.lowercase()
+    if (!uri.isNullOrBlank() && (format == "pdf" || format == "mobi") && !isRemote(uri)) {
+      worker.submit(promise) {
+        sessionUris[sessionId] = uri
+        promise.resolve(sessionId)
+      }
+      return
+    }
+    promise.resolve(sessionId)
   }
 
   @ReactMethod
@@ -115,21 +125,26 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   }
 
   @ReactMethod
-  fun closeSession(sessionId: String, promise: Promise) {
+  fun closeSession(sessionId: String, promise: Promise) = worker.submit(promise) {
+    val uri = sessionUris.remove(sessionId)
+    if (uri != null && uri !in sessionUris.values) {
+      runCatching { localPdfReaders.remove(uri)?.close() }
+      runCatching { localMobiReaders.remove(uri)?.close() }
+    }
     promise.resolve(null)
   }
 
   @ReactMethod
   fun getPdfInfo(uri: String, promise: Promise) = worker.submit(promise) {
     try {
-      openPdf(uri).use { descriptor ->
-        PdfRenderer(descriptor).use { renderer ->
-          val result = Arguments.createMap()
-          result.putInt("pageCount", renderer.pageCount)
-          promise.resolve(result)
-        }
-      }
-    } catch (error: Exception) { promise.reject("PDF_INFO_FAILED", error.message, error) }
+      val handle = getLocalPdf(uri)
+      val result = Arguments.createMap()
+      result.putInt("pageCount", handle.renderer.pageCount)
+      promise.resolve(result)
+    } catch (error: Exception) {
+      runCatching { localPdfReaders.remove(uri)?.close() }
+      promise.reject("PDF_INFO_FAILED", error.message, error)
+    }
   }
 
   @ReactMethod
@@ -138,20 +153,22 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
       val cacheDir = File(context.cacheDir, "pdf-pages")
       if (!cacheDir.exists()) cacheDir.mkdirs()
       val safeWidth = targetWidth.coerceIn(480, 2048)
-      val output = File(cacheDir, "${digest("pdf-v2|${sourceVersion(uri)}|$pageIndex|$safeWidth")}.png")
+      val output = File(cacheDir, "${digest("pdf-v3|${sourceVersion(uri)}|$pageIndex|$safeWidth")}.jpg")
       if (output.exists() && output.length() > 0) {
         promise.resolve(Uri.fromFile(output).toString())
         return@submit
       }
       if (isRemote(uri)) {
         val renderer = pdfReaders.getOrPut(uri) { remotePdf(uri, false) }
-        renderPdf(renderer, pageIndex, safeWidth, output, false)
+        renderPdf(renderer, pageIndex, safeWidth, output, true)
       } else {
-        PdfRenderer(openPdf(uri)).use { renderPdf(it, pageIndex, safeWidth, output, false) }
+        val handle = getLocalPdf(uri)
+        renderPdf(handle.renderer, pageIndex, safeWidth, output, true)
       }
       promise.resolve(Uri.fromFile(output).toString())
     } catch (error: Exception) {
       if (isRemote(uri)) runCatching { pdfReaders.remove(uri)?.close() }
+      else runCatching { localPdfReaders.remove(uri)?.close() }
       promise.reject("PDF_RENDER_FAILED", error.message, error)
     }
   }
@@ -174,18 +191,20 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   @ReactMethod
   fun getMobiInfo(uri: String, promise: Promise) = worker.submit(promise) {
     try {
-      withChannel(uri) { channel ->
-        val index = readMobiIndex(channel)
-        val result = Arguments.createMap()
-        result.putString("title", index.title)
-        result.putString("author", index.author)
-        val pages = Arguments.createArray()
-        index.imageRecords.forEach { pages.pushInt(it) }
-        result.putArray("imageRecords", pages)
-        result.putInt("pageCount", index.imageRecords.size)
-        promise.resolve(result)
-      }
-    } catch (error: Exception) { promise.reject("MOBI_INFO_FAILED", error.message, error) }
+      val handle = getLocalMobi(uri)
+      val index = handle.index
+      val result = Arguments.createMap()
+      result.putString("title", index.title)
+      result.putString("author", index.author)
+      val pages = Arguments.createArray()
+      index.imageRecords.forEach { pages.pushInt(it) }
+      result.putArray("imageRecords", pages)
+      result.putInt("pageCount", index.imageRecords.size)
+      promise.resolve(result)
+    } catch (error: Exception) {
+      runCatching { localMobiReaders.remove(uri)?.close() }
+      promise.reject("MOBI_INFO_FAILED", error.message, error)
+    }
   }
 
   @ReactMethod
@@ -208,11 +227,13 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
         }
         renderMobi(channel, index, recordIndex, safeWidth, output)
       } else {
-        withChannel(uri) { channel -> renderMobi(channel, readMobiIndex(channel), recordIndex, safeWidth, output) }
+        val handle = getLocalMobi(uri)
+        renderMobi(handle.channel, handle.index, recordIndex, safeWidth, output)
       }
       promise.resolve(Uri.fromFile(output).toString())
     } catch (error: Exception) {
       if (isRemote(uri)) runCatching { mobiReaders.remove(uri)?.first?.close() }
+      else runCatching { localMobiReaders.remove(uri)?.close() }
       promise.reject("MOBI_RENDER_FAILED", error.message, error)
     }
   }
@@ -325,6 +346,76 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
   private var indexClosed = false
   private val proxyDelegate = lazy { HandlerThread("Veader-SMB-PDF").apply { start() } }
   private val proxyThread by proxyDelegate
+  private class LocalPdfHandle(val descriptor: ParcelFileDescriptor, val renderer: PdfRenderer) : AutoCloseable {
+    override fun close() {
+      try { runCatching { renderer.close() } } finally { runCatching { descriptor.close() } }
+    }
+  }
+
+  private class LocalMobiHandle(val channel: SeekableByteChannel, val index: MobiIndex, private val closer: () -> Unit) : AutoCloseable {
+    override fun close() { runCatching { closer() } }
+  }
+
+  private val maxLocalHandles = 4
+  private val sessionUris = mutableMapOf<String, String>()
+  private val localPdfReaders = LinkedHashMap<String, LocalPdfHandle>(maxLocalHandles, 0.75f, true)
+  private val localMobiReaders = LinkedHashMap<String, LocalMobiHandle>(maxLocalHandles, 0.75f, true)
+
+  private fun getLocalPdf(uri: String): LocalPdfHandle {
+    localPdfReaders[uri]?.let { return it }
+    val descriptor = openPdf(uri)
+    val handle = try { LocalPdfHandle(descriptor, PdfRenderer(descriptor)) } catch (error: Exception) {
+      runCatching { descriptor.close() }
+      throw error
+    }
+    localPdfReaders[uri] = handle
+    while (localPdfReaders.size > maxLocalHandles) {
+      val oldest = localPdfReaders.entries.iterator()
+      if (oldest.hasNext()) {
+        val entry = oldest.next()
+        oldest.remove()
+        runCatching { entry.value.close() }
+      }
+    }
+    return handle
+  }
+
+  private fun getLocalMobi(uri: String): LocalMobiHandle {
+    localMobiReaders[uri]?.let { return it }
+    val parsed = Uri.parse(uri)
+    val handle = if (parsed.scheme == "file") {
+      val raf = RandomAccessFile(parsed.path ?: throw IllegalArgumentException("无效文件路径"), "r")
+      try { LocalMobiHandle(raf.channel, readMobiIndex(raf.channel)) { raf.close() } } catch (error: Exception) {
+        runCatching { raf.close() }
+        throw error
+      }
+    } else {
+      val descriptor = context.contentResolver.openFileDescriptor(parsed, "r")
+        ?: throw IllegalArgumentException("无法随机读取文件")
+      val stream = FileInputStream(descriptor.fileDescriptor)
+      try {
+        val ch = stream.channel
+        LocalMobiHandle(ch, readMobiIndex(ch)) {
+          try { stream.close() } finally { descriptor.close() }
+        }
+      } catch (error: Exception) {
+        runCatching { stream.close() }
+        runCatching { descriptor.close() }
+        throw error
+      }
+    }
+    localMobiReaders[uri] = handle
+    while (localMobiReaders.size > maxLocalHandles) {
+      val oldest = localMobiReaders.entries.iterator()
+      if (oldest.hasNext()) {
+        val entry = oldest.next()
+        oldest.remove()
+        runCatching { entry.value.close() }
+      }
+    }
+    return handle
+  }
+
   private val pdfReaders = mutableMapOf<String, PdfRenderer>()
   private val mobiReaders = mutableMapOf<String, Pair<SmbZipChannel, MobiIndex>>()
 
@@ -413,8 +504,13 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
     worker.shutdown {
       pdfReaders.values.forEach { runCatching { it.close() } }
       mobiReaders.values.forEach { runCatching { it.first.close() } }
+      localPdfReaders.values.forEach { runCatching { it.close() } }
+      localMobiReaders.values.forEach { runCatching { it.close() } }
       pdfReaders.clear()
       mobiReaders.clear()
+      localPdfReaders.clear()
+      localMobiReaders.clear()
+      sessionUris.clear()
       synchronized(indexLock) {
         indexClosed = true
         if (proxyDelegate.isInitialized()) proxyThread.quitSafely()

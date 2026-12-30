@@ -32,35 +32,88 @@ internal class EpubMarkupBudget {
   }
 }
 
-fun parseEpubIndex(names: Set<String>, xmlEntries: Map<String, ByteArray>): EpubScan {
-  val container = xmlEntries["META-INF/container.xml"] ?: throw Exception("EPUB 缺少 container.xml")
+fun parseEpubFast(names: Set<String>, readEntry: (String) -> ByteArray?): EpubScan {
+  val container = readEntry("META-INF/container.xml") ?: throw Exception("EPUB 缺少 container.xml")
   val containerDoc = parseXml(container) ?: throw Exception("EPUB container.xml 无法解析")
   val opfPath = elements(containerDoc, "rootfile").firstOrNull()?.getAttribute("full-path")?.let(::normalizePath)
     ?: throw Exception("EPUB 缺少 OPF 路径")
-  val opf = parseXml(xmlEntries[opfPath] ?: throw Exception("EPUB 缺少 OPF 文件")) ?: throw Exception("EPUB OPF 无法解析")
-  val manifest = elements(opf, "item").associate { it.getAttribute("id") to it.getAttribute("href") }
-  val spine = elements(opf, "itemref").map { it.getAttribute("idref") }
+  val opfBytes = readEntry(opfPath) ?: throw Exception("EPUB 缺少 OPF 文件")
+  val opf = parseXml(opfBytes) ?: throw Exception("EPUB OPF 无法解析")
   val basePath = opfPath.substringBeforeLast('/', "")
-  val pages = mutableListOf<String>()
+  val items = elements(opf, "item")
+  val manifest = mutableMapOf<String, String>()
+  val imagePaths = mutableListOf<String>()
+  val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif")
+  items.forEach { item ->
+    val id = item.getAttribute("id")
+    val href = item.getAttribute("href")
+    if (id.isNotEmpty() && href.isNotEmpty()) manifest[id] = href
+    val mediaType = item.getAttribute("media-type").lowercase()
+    val resolved = resolvePath(basePath, href.substringBefore('#').substringBefore('?'))
+    val isImage = mediaType.startsWith("image/") || resolved.substringAfterLast('.', "").lowercase() in imageExtensions
+    if (isImage && resolved in names) imagePaths.add(resolved)
+  }
+  val spineIds = elements(opf, "itemref").mapNotNull { it.getAttribute("idref").takeIf(String::isNotEmpty) }
+  val spinePaths = spineIds.mapNotNull { idref -> manifest[idref]?.let { resolvePath(basePath, it.substringBefore('#').substringBefore('?')) } }
+
+  // Fast path A: spine directly references image items (0 XHTML reads)
+  val directSpineImages = spinePaths.filter { it in names && it.substringAfterLast('.', "").lowercase() in imageExtensions }
+  if (directSpineImages.isNotEmpty() && directSpineImages.size == spinePaths.size) {
+    return buildEpubScan(opf, directSpineImages)
+  }
+
+  // Fast path B: 1-to-1 Kmoe-style manga EPUB where manifest image items match spine XHTML count.
+  // Sample at most 3 XHTML pages (first, mid, last) to confirm exact ordering without reading 400 files.
   val imageRegex = Regex("""<(?:img|image)[^>]+(?:src|href)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-  spine.forEach { idref ->
-    val href = manifest[idref] ?: return@forEach
-    val chapterPath = resolvePath(basePath, href)
-    val chapter = xmlEntries[chapterPath]?.toString(Charsets.UTF_8) ?: return@forEach
+  fun extractImagesFromChapter(chapterPath: String): List<String>? {
+    val bytes = readEntry(chapterPath) ?: return null
     val chapterDir = chapterPath.substringBeforeLast('/', "")
-    imageRegex.findAll(chapter).forEach { match ->
-      val source = match.groupValues.getOrNull(1) ?: return@forEach
+    val html = bytes.toString(Charsets.UTF_8)
+    return imageRegex.findAll(html).mapNotNull { match ->
+      val source = match.groupValues.getOrNull(1) ?: return@mapNotNull null
       val imagePath = resolvePath(chapterDir, source.substringBefore('#').substringBefore('?'))
-      if (imagePath in names) pages.add(imagePath)
+      imagePath.takeIf { it in names }
+    }.toList()
+  }
+
+  if (spinePaths.isNotEmpty()) {
+    val uniqueImages = imagePaths.distinct()
+    val canTryOneToOne = uniqueImages.size == spinePaths.size ||
+      (uniqueImages.size > spinePaths.size && uniqueImages.drop(1).size == spinePaths.size)
+    if (canTryOneToOne) {
+      val candidates = if (uniqueImages.size == spinePaths.size) uniqueImages else uniqueImages.drop(1)
+      val sampleIndices = listOf(0, spinePaths.size / 2, spinePaths.lastIndex).distinct()
+      var matched = true
+      for (idx in sampleIndices) {
+        val found = extractImagesFromChapter(spinePaths[idx])
+        if (found == null || found.size != 1 || found[0] != candidates[idx]) {
+          matched = false
+          break
+        }
+      }
+      if (matched) return buildEpubScan(opf, candidates)
     }
   }
+
+  // Safe fallback: read only XHTML entries actually referenced by <spine>
+  val pages = mutableListOf<String>()
+  spinePaths.forEach { chapterPath ->
+    extractImagesFromChapter(chapterPath)?.let { pages.addAll(it) }
+  }
   if (pages.isEmpty()) throw Exception("EPUB 中没有找到漫画页面")
+  return buildEpubScan(opf, pages)
+}
+
+private fun buildEpubScan(opf: Document, pages: List<String>): EpubScan {
   val metadata = elements(opf, "metadata").firstOrNull()
   val title = metadata?.let { elements(it, "title").firstOrNull()?.textContent?.trim() }.orEmpty()
   val author = metadata?.let { elements(it, "creator").map { creator -> creator.textContent.trim() }.filter(String::isNotEmpty).distinct().joinToString("、") }.orEmpty()
   val direction = metadata?.let { elements(it, "meta").firstOrNull { meta -> meta.getAttribute("name") == "primary-writing-mode" }?.getAttribute("content") }.orEmpty().let { if (it.endsWith("-rl")) "rtl" else "ltr" }
   return EpubScan(title, author, direction, pages)
 }
+
+fun parseEpubIndex(names: Set<String>, xmlEntries: Map<String, ByteArray>): EpubScan =
+  parseEpubFast(names) { path -> xmlEntries[path] }
 
 private fun parseXml(bytes: ByteArray): Document? = try {
   DocumentBuilderFactory.newInstance().apply {

@@ -83,19 +83,18 @@ internal class SmbEpub(
 
   private fun scan(): JSONObject {
     val zip = zip()
+    val entryMap = mutableMapOf<String, org.apache.commons.compress.archivers.zip.ZipArchiveEntry>()
     val names = mutableSetOf<String>()
-    val markup = mutableMapOf<String, ByteArray>()
-    var bytes = 0L
     for (entry in zip.entries) {
       val name = normalizePath(entry.name)
       names.add(name)
-      if (entry.isDirectory || name.substringAfterLast('.').lowercase() !in markupExtensions) continue
-      require(entry.size in 0..4L * 1024 * 1024)
-      bytes += entry.size
-      require(bytes <= 32L * 1024 * 1024)
-      markup[name] = zip.getInputStream(entry).use { it.readBytes() }
+      if (!entry.isDirectory) entryMap[name] = entry
     }
-    val scan = parseEpubIndex(names, markup)
+    val budget = EpubMarkupBudget()
+    val scan = parseEpubFast(names) { path ->
+      val entry = entryMap[path] ?: return@parseEpubFast null
+      zip.getInputStream(entry).use { budget.read(it, entry.size) }
+    }
     val data = JSONObject().put("title", scan.title).put("author", scan.author)
       .put("direction", scan.direction).put("pages", JSONArray(scan.pages))
     index.parentFile?.mkdirs()

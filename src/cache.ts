@@ -3,11 +3,14 @@ import { selectLruFilesToTrim } from './data/cache-policy';
 import { hasCacheLeaseUnder, isCacheLeased } from './data/cache-leases';
 
 const settingsUri = () => `${FileSystem.documentDirectory}veader-settings.json`;
-const DEFAULT_LIMIT_MB = 256;
+const DEFAULT_PAGE_LIMIT_MB = 512;
+const DEFAULT_SOURCE_LIMIT_MB = 1024;
+const DEFAULT_THUMBNAIL_LIMIT_MB = 256;
 
-type CacheSettings = { pageCacheLimitMb?: number; sourceCacheLimitMb?: number };
+type CacheSettings = { pageCacheLimitMb?: number; sourceCacheLimitMb?: number; thumbnailCacheLimitMb?: number };
 type CacheFile = { uri: string; size: number; modified: number };
 const PAGE_CACHE_ROOTS = ['epub-pages', 'pdf-pages', 'mobi-pages', 'mobi-pages-native', 'cropped-pages'];
+const THUMBNAIL_CACHE_ROOT = 'thumbnails';
 // Disk remains authoritative. Rebuild on the first trim and explicit maintenance.
 // While reading, reconcile only the returned page URIs, including cache hits.
 let pageIndex: Map<string, CacheFile> | undefined;
@@ -128,7 +131,44 @@ export async function getSourceCacheSizeBytes() {
 
 export async function getSourceCacheLimitMb() {
   const settings = await readSettings();
-  return Math.max(128, Math.min(8192, Math.round(settings.sourceCacheLimitMb ?? DEFAULT_LIMIT_MB)));
+  return Math.max(128, Math.min(8192, Math.round(settings.sourceCacheLimitMb ?? DEFAULT_SOURCE_LIMIT_MB)));
+}
+
+export async function getThumbnailCacheLimitMb() {
+  const settings = await readSettings();
+  return Math.max(32, Math.min(2048, Math.round(settings.thumbnailCacheLimitMb ?? DEFAULT_THUMBNAIL_LIMIT_MB)));
+}
+
+export async function setThumbnailCacheLimitMb(value: number) {
+  const thumbnailCacheLimitMb = Math.max(32, Math.min(2048, Math.round(value)));
+  const settings = await readSettings();
+  await writeSettings({ ...settings, thumbnailCacheLimitMb });
+  await trimThumbnailCacheToLimit(thumbnailCacheLimitMb);
+  return thumbnailCacheLimitMb;
+}
+
+export async function trimThumbnailCacheToLimit(limitMb?: number) {
+  return maintain(async () => {
+    if (!FileSystem.cacheDirectory) return;
+    const limit = (limitMb ?? await getThumbnailCacheLimitMb()) * 1024 ** 2;
+    const files = await listFiles(`${FileSystem.cacheDirectory}${THUMBNAIL_CACHE_ROOT}/`);
+    for (const file of selectLruFilesToTrim(files.map(file => ({ ...file, protected: isCacheLeased(file.uri) })), limit)) {
+      if (isCacheLeased(file.uri)) continue;
+      try { await FileSystem.deleteAsync(file.uri, { idempotent: true }); } catch { /* Ignore active thumbnail. */ }
+    }
+  });
+}
+
+export async function clearThumbnailCache() {
+  return maintain(async () => {
+    if (!FileSystem.cacheDirectory) return;
+    const files = await listFiles(`${FileSystem.cacheDirectory}${THUMBNAIL_CACHE_ROOT}/`);
+    if (files.some(file => isCacheLeased(file.uri))) throw new Error('缩略图仍在使用，请退出阅读后再清理');
+    for (const file of files) {
+      if (isCacheLeased(file.uri)) throw new Error('缩略图仍在使用，请退出阅读后再清理');
+      await FileSystem.deleteAsync(file.uri, { idempotent: true });
+    }
+  });
 }
 
 export async function setSourceCacheLimitMb(value: number) {
@@ -152,10 +192,11 @@ export async function trimSourceCacheToLimit(limitMb?: number) {
 }
 
 export async function getCacheBreakdown() {
-  if (!FileSystem.cacheDirectory) return { page: 0, source: 0, session: 0, cover: 0, other: 0, total: 0 };
+  if (!FileSystem.cacheDirectory) return { page: 0, thumbnail: 0, source: 0, session: 0, cover: 0, other: 0, total: 0 };
   const root = FileSystem.cacheDirectory;
   const files = await listFiles(root);
   let page = 0;
+  let thumbnail = 0;
   let source = 0;
   let session = 0;
   let cover = 0;
@@ -164,18 +205,19 @@ export async function getCacheBreakdown() {
     const relative = file.uri.startsWith(root) ? file.uri.slice(root.length) : file.uri;
     const top = relative.split('/').filter(Boolean)[0] ?? '';
     if (top === 'remote-books') source += file.size;
+    else if (top === THUMBNAIL_CACHE_ROOT) thumbnail += file.size;
     else if (top === 'epub-archives') session += file.size;
     else if (PAGE_CACHE_ROOTS.includes(top)) {
       if (file.uri.includes('/cover-')) cover += file.size;
       else page += file.size;
     } else other += file.size;
   }
-  return { page, source, session, cover, other, total: page + source + session + cover + other };
+  return { page, thumbnail, source, session, cover, other, total: page + thumbnail + source + session + cover + other };
 }
 
 export async function getPageCacheLimitMb() {
   const settings = await readSettings();
-  return Math.max(16, Math.min(4096, Math.round(settings.pageCacheLimitMb ?? DEFAULT_LIMIT_MB)));
+  return Math.max(16, Math.min(4096, Math.round(settings.pageCacheLimitMb ?? DEFAULT_PAGE_LIMIT_MB)));
 }
 
 export async function setPageCacheLimitMb(value: number) {

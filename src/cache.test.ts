@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system';
 import { acquireCacheLease } from './data/cache-leases';
-import { getPageCacheLimitMb, getSourceCacheLimitMb, clearPageCache, clearSessionCache, invalidatePageCacheUri, trimCacheToLimit, trimSourceCacheToLimit, withPageCacheWrite } from './cache';
+import { getPageCacheLimitMb, getSourceCacheLimitMb, getThumbnailCacheLimitMb, clearPageCache, clearSessionCache, clearThumbnailCache, invalidatePageCacheUri, trimCacheToLimit, trimSourceCacheToLimit, trimThumbnailCacheToLimit, withPageCacheWrite } from './cache';
 
 const mockFiles = new Map<string, number>();
 jest.mock('expo-file-system', () => ({
@@ -16,15 +16,33 @@ jest.mock('expo-file-system', () => ({
 beforeEach(() => { jest.useFakeTimers(); mockFiles.clear(); jest.clearAllMocks(); });
 afterEach(() => { jest.clearAllTimers(); jest.useRealTimers(); });
 
-it('defaults both budgets to 256 MB and honors saved limits independently', async () => {
-  expect(await getPageCacheLimitMb()).toBe(256);
-  expect(await getSourceCacheLimitMb()).toBe(256);
-  mockFiles.set('file:///documents/veader-settings.json', 1);
-  jest.mocked(FileSystem.readAsStringAsync).mockResolvedValueOnce('{"pageCacheLimitMb":512}');
+it('defaults page to 512 MB, thumbnail to 256 MB, and source to 1024 MB and honors saved limits independently', async () => {
   expect(await getPageCacheLimitMb()).toBe(512);
-  expect(await getSourceCacheLimitMb()).toBe(256);
-  jest.mocked(FileSystem.readAsStringAsync).mockResolvedValueOnce('{"sourceCacheLimitMb":1024}');
+  expect(await getThumbnailCacheLimitMb()).toBe(256);
   expect(await getSourceCacheLimitMb()).toBe(1024);
+  mockFiles.set('file:///documents/veader-settings.json', 1);
+  jest.mocked(FileSystem.readAsStringAsync).mockResolvedValueOnce('{"pageCacheLimitMb":768}');
+  expect(await getPageCacheLimitMb()).toBe(768);
+  expect(await getSourceCacheLimitMb()).toBe(1024);
+  jest.mocked(FileSystem.readAsStringAsync).mockResolvedValueOnce('{"thumbnailCacheLimitMb":128}');
+  expect(await getThumbnailCacheLimitMb()).toBe(128);
+  jest.mocked(FileSystem.readAsStringAsync).mockResolvedValueOnce('{"sourceCacheLimitMb":2048}');
+  expect(await getSourceCacheLimitMb()).toBe(2048);
+});
+
+it('manages thumbnail cache separately and protects leased thumbnails', async () => {
+  const thumbA = 'file:///cache/thumbnails/a.jpg';
+  const pageA = 'file:///cache/pdf-pages/p.jpg';
+  mockFiles.set(thumbA, 40 * 1024 ** 2);
+  mockFiles.set(pageA, 10 * 1024 ** 2);
+  const release = acquireCacheLease(thumbA);
+  await trimThumbnailCacheToLimit(32);
+  expect(mockFiles.has(thumbA)).toBe(true);
+  await expect(clearThumbnailCache()).rejects.toThrow('仍在使用');
+  release();
+  await clearThumbnailCache();
+  expect(mockFiles.has(thumbA)).toBe(false);
+  expect(mockFiles.has(pageA)).toBe(true);
 });
 
 it('invalidates broken rendered pages but never deletes the source or a persistent cover', async () => {
@@ -85,8 +103,8 @@ it('session cleanup preserves persistent extracted pages and cached covers', asy
 it('updates recency without rescanning the page tree on every hit', async () => {
   const hot = 'file:///cache/pdf-pages/hot.png';
   const cold = 'file:///cache/pdf-pages/cold.png';
-  mockFiles.set(hot, 150 * 1024 ** 2);
-  mockFiles.set(cold, 150 * 1024 ** 2);
+  mockFiles.set(hot, 300 * 1024 ** 2);
+  mockFiles.set(cold, 300 * 1024 ** 2);
   await trimCacheToLimit(1024);
   jest.clearAllMocks();
   await withPageCacheWrite(async () => hot);
@@ -94,7 +112,7 @@ it('updates recency without rescanning the page tree on every hit', async () => 
   expect(FileSystem.readDirectoryAsync).not.toHaveBeenCalled();
   expect([...mockFiles.keys()]).toEqual([hot]);
   const next = 'file:///cache/pdf-pages/next.png';
-  mockFiles.set(next, 150 * 1024 ** 2);
+  mockFiles.set(next, 300 * 1024 ** 2);
   await withPageCacheWrite(async () => next);
   await jest.runAllTimersAsync();
   expect([...mockFiles.keys()]).toEqual([next]);
