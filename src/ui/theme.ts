@@ -248,7 +248,7 @@ export function useTheme() {
 export const readerAppearance = {
   dark: {
     canvas: '#09090B',
-    overlay: 'rgba(8,8,10,0.94)',
+    overlay: 'rgba(22,22,27,0.94)',
     text: '#FFFFFF',
     muted: '#A9A6AE',
     track: '#55515B',
@@ -256,7 +256,7 @@ export const readerAppearance = {
   },
   light: {
     canvas: '#FFFFFF',
-    overlay: 'rgba(250,249,246,0.96)',
+    overlay: 'rgba(255,255,255,0.95)',
     text: '#242329',
     muted: '#66636D',
     track: '#D0CBD8',

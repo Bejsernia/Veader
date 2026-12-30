@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { Alert, AppState, DeviceEventEmitter, FlatList } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { ZoomablePage } from './ZoomablePage';
@@ -214,8 +214,8 @@ it('flushes on background and waits for saving before returning; save failure ke
   const pan = rulerPan(screen);
   act(() => {
     pan.onStart({ translationX: 0, velocityX: 0 });
-    pan.onUpdate({ translationX: -104, velocityX: -200 });
-    pan.onEnd({}, true);
+    pan.onUpdate({ translationX: -32, velocityX: -100 });
+    pan.onEnd({ velocityX: 0 }, true);
   });
   onProgress.mockRejectedValueOnce(new Error('disk busy'));
   fireEvent.press(screen.getByLabelText('返回作品'));
@@ -364,7 +364,7 @@ it.each(['ltr', 'rtl', 'vertical'] as const)(
     const sign = direction === 'rtl' ? 1 : -1;
     act(() => {
       pan.onStart({ translationX: 0, velocityX: 0 });
-      pan.onUpdate({ translationX: sign * 260, velocityX: sign * 400 });
+      pan.onUpdate({ translationX: sign * 80, velocityX: sign * 100 });
     });
     expect(screen.getByLabelText('第 8 页，共 11 页')).toBeTruthy();
     expect(Haptics.selectionAsync).toHaveBeenCalled();
@@ -376,14 +376,63 @@ it.each(['ltr', 'rtl', 'vertical'] as const)(
     act(() => {
       pan.onStart({ translationX: 0, velocityX: 0 });
       pan.onUpdate({ translationX: sign * 80, velocityX: sign * 4000 });
-      pan.onEnd({}, true);
-      pan.onEnd({}, true);
+      pan.onEnd({ velocityX: sign * 4000 }, true);
+      pan.onEnd({ velocityX: sign * 4000 }, true);
     });
+    expect(Haptics.impactAsync).toHaveBeenCalledWith(Haptics.ImpactFeedbackStyle.Light);
     expect(dragging.current).toBe(false);
     expect(seek).toHaveBeenCalledTimes(1);
     expect(seek).toHaveBeenCalledWith(10);
   },
 );
+
+it('uses decay inertia on flick and spring snap on slow release when motion is enabled', () => {
+  mockReducedMotion = false;
+  const reanimated = jest.requireMock('react-native-reanimated');
+  const decaySpy = jest.spyOn(reanimated, 'withDecay');
+  const springSpy = jest.spyOn(reanimated, 'withSpring');
+  const seek = jest.fn();
+  const dragging = { current: false };
+  const screen = render(
+    <ReaderMenu
+      visible
+      comic={{ pages: Array(30), title: 'Inertia' } as any}
+      currentPage={5}
+      readingDirection="ltr"
+      notch={false}
+      sliderDraggingRef={dragging}
+      back={jest.fn()}
+      openDirectory={jest.fn()}
+      openSettings={jest.fn()}
+      onSeek={seek}
+    />,
+  );
+  const pan = rulerPan(screen);
+  act(() => {
+    pan.onStart({ translationX: 0, velocityX: 0 });
+    pan.onUpdate({ translationX: -32, velocityX: -600 });
+    pan.onEnd({ velocityX: -600 }, true);
+  });
+  expect(decaySpy).toHaveBeenCalledWith(
+    expect.objectContaining({ deceleration: 0.993, clamp: [0, 29] }),
+    expect.any(Function),
+  );
+  decaySpy.mockClear();
+  springSpy.mockClear();
+  act(() => {
+    pan.onStart({ translationX: 0, velocityX: 0 });
+    pan.onUpdate({ translationX: -12, velocityX: -40 });
+    pan.onEnd({ velocityX: -40 }, true);
+  });
+  expect(decaySpy).not.toHaveBeenCalled();
+  expect(springSpy).toHaveBeenCalledWith(
+    expect.any(Number),
+    expect.objectContaining({ damping: 22, stiffness: 380, mass: 0.55 }),
+    expect.any(Function),
+  );
+  decaySpy.mockRestore();
+  springSpy.mockRestore();
+});
 
 it.each(['ltr', 'rtl'] as const)('re-pairs %s at the exact saved page without reopening', async readingDirection => {
   jest.mocked(readerSettingsRepository.loadGlobal).mockResolvedValue({ pageMode: 'double', readingDirection });
@@ -583,8 +632,9 @@ it.each([true,false])('shows actual paired groups on the RTL ruler, solo=%s', do
     currentPage={0} readingDirection="rtl" pageMode="double" doubleCoverSolo={doubleCoverSolo}
     notch={false} sliderDraggingRef={{current:false}} back={jest.fn()} openDirectory={jest.fn()}
     openSettings={jest.fn()} onSeek={seek} />);
-  expect(screen.getByText(doubleCoverSolo ? '2–3' : '1–2')).toBeTruthy();
-  expect(screen.getByText(doubleCoverSolo ? '4–5' : '5')).toBeTruthy();
-  fireEvent(screen.getByLabelText('阅读进度'),'accessibilityAction',{nativeEvent:{actionName:'increment'}});
+  const ruler = screen.getByLabelText('阅读进度');
+  expect(within(ruler).getByText(doubleCoverSolo ? '2–3' : '1–2')).toBeTruthy();
+  expect(within(ruler).getByText(doubleCoverSolo ? '4–5' : '5')).toBeTruthy();
+  fireEvent(ruler,'accessibilityAction',{nativeEvent:{actionName:'increment'}});
   expect(seek).toHaveBeenCalledWith(doubleCoverSolo ? 1 : 2);
 });
