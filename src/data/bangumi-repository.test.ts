@@ -164,3 +164,30 @@ it('excludes metadata author tags overridden by Bangumi when listing tags with s
   expect(mockAll).toHaveBeenCalledWith(expect.stringContaining("WHEN st.source = 'metadata' AND t.kind = 'author' AND b.author IS NOT NULL THEN NULL"));
   expect(tags[0]?.sources).toEqual([]);
 });
+
+it('skips Bangumi cover download when the series already uses a manual cover', async () => {
+  const manual = { ...series, coverSource: 'manual' as const };
+  expect(defaultFields(manual).cover).toBe(false);
+  mockDownload.mockRejectedValueOnce(new Error('CDN down'));
+  await applyBangumi(manual, subject, { ...defaultFields(), cover: true });
+  expect(mockDownload).not.toHaveBeenCalled();
+  expect(mockRun.mock.calls[0][7]).toBeNull();
+});
+
+it('refreshes the shelf again when an automatic match stores a late catalog', async () => {
+  jest.mocked(loadAutoBangumi).mockResolvedValueOnce(true);
+  jest.mocked(identifyBangumi).mockResolvedValueOnce(subject);
+  jest.mocked(getBangumiCatalog).mockResolvedValueOnce({
+    entries: [{ kind: 'volume', number: 1, title: 'ROMANCE DAWN' }],
+    incomplete: false, volumeError: false, episodeError: false,
+  });
+  mockFirst.mockResolvedValueOnce(current).mockResolvedValueOnce({ catalog_json: null });
+  const refresh = jest.fn();
+  await matchShelf([series], new Set(), new AbortController().signal, refresh);
+  await waitForAsync();
+  expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+async function waitForAsync() {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+}

@@ -3,6 +3,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert, AppState, DeviceEventEmitter, FlatList } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { ZoomablePage } from './ZoomablePage';
+import * as Haptics from 'expo-haptics';
 
 import { ReaderMenu } from './ReaderMenu';
 import { DocumentReader } from './ReaderScreens';
@@ -185,6 +186,17 @@ it.each([
   },
 );
 
+function rulerPan(screen: ReturnType<typeof render>) {
+  const detector = screen.UNSAFE_getAllByType(GestureDetector).find((node) => {
+    const g = node.props.gesture;
+    const list = g?.toGestureArray?.() ?? [];
+    return list.length === 1 && list[0]?.handlerName === 'PanGestureHandler';
+  });
+  expect(detector).toBeTruthy();
+  const pan = detector!.props.gesture;
+  return pan.handlers;
+}
+
 it('flushes on background and waits for saving before returning; save failure keeps the reader open', async () => {
   const back = jest.fn();
   const onProgress = jest.fn(async (): Promise<void> => undefined);
@@ -199,9 +211,12 @@ it('flushes on background and waits for saving before returning; save failure ke
   // Opening the menu exposes the reader's return action.
   tap(screen, 180, 200);
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-  const ruler = screen.getByLabelText('阅读进度');
-  fireEvent(ruler, 'responderGrant', {nativeEvent:{pageX:150,timestamp:0}});
-  fireEvent(ruler, 'responderRelease', {nativeEvent:{pageX:46,timestamp:500}});
+  const pan = rulerPan(screen);
+  act(() => {
+    pan.onStart({ translationX: 0, velocityX: 0 });
+    pan.onUpdate({ translationX: -104, velocityX: -200 });
+    pan.onEnd({}, true);
+  });
   onProgress.mockRejectedValueOnce(new Error('disk busy'));
   fireEvent.press(screen.getByLabelText('返回作品'));
   await waitFor(() => expect(alert).toHaveBeenCalledWith('进度保存失败', expect.any(String)));
@@ -345,19 +360,25 @@ it.each(['ltr', 'rtl', 'vertical'] as const)(
         onSeek={seek}
       />,
     );
-    const slider = screen.getByLabelText('阅读进度');
-    const drag = (type: string, dx: number, timestamp: number) =>
-      fireEvent(slider, 'responder' + type, {nativeEvent:{pageX:300 + (direction === 'rtl' ? dx : -dx),timestamp}});
-    drag('Grant',0,0);
-    drag('Move',260,600);
+    const pan = rulerPan(screen);
+    const sign = direction === 'rtl' ? 1 : -1;
+    act(() => {
+      pan.onStart({ translationX: 0, velocityX: 0 });
+      pan.onUpdate({ translationX: sign * 260, velocityX: sign * 400 });
+    });
     expect(screen.getByLabelText('第 8 页，共 11 页')).toBeTruthy();
-    drag('Terminate',260,610);
+    expect(Haptics.selectionAsync).toHaveBeenCalled();
+    act(() => {
+      pan.onFinalize({}, false);
+    });
     expect(screen.getByLabelText('第 3 页，共 11 页')).toBeTruthy();
     expect(seek).not.toHaveBeenCalled();
-    drag('Grant',0,700);
-    drag('Move',80,720);
-    drag('Release',80,725);
-    drag('Release',80,730);
+    act(() => {
+      pan.onStart({ translationX: 0, velocityX: 0 });
+      pan.onUpdate({ translationX: sign * 80, velocityX: sign * 4000 });
+      pan.onEnd({}, true);
+      pan.onEnd({}, true);
+    });
     expect(dragging.current).toBe(false);
     expect(seek).toHaveBeenCalledTimes(1);
     expect(seek).toHaveBeenCalledWith(10);
@@ -475,6 +496,26 @@ it.each([true, false])('prioritizes double tap and restores zoom with reduced mo
   expect(onTap).not.toHaveBeenCalled();
   single.handlers.onEnd(point, true);
   expect(onTap).toHaveBeenCalledWith(300, 250);
+  screen.unmount();
+});
+
+it('removes double-tap wait delay when doubleTapZoom is disabled', () => {
+  const onTap = jest.fn();
+  const screen = render(
+    <ZoomablePage width={375} height={800} active zoomed={false} doubleTapZoom={false} first={false} last={false}
+      vertical={false} onTap={onTap} onZoomChange={jest.fn()} onEdge={jest.fn()}>
+      {null}
+    </ZoomablePage>,
+  );
+  const gesture = screen.UNSAFE_getByType(GestureDetector).props.gesture;
+  gesture.prepare();
+  const taps = gesture.toGestureArray().filter(
+    (item: ReturnType<typeof Gesture.Tap>) => item.handlerName === 'TapGestureHandler',
+  );
+  expect(taps).toHaveLength(1);
+  expect(taps[0].config.requireToFail ?? []).toHaveLength(0);
+  taps[0].handlers.onEnd({ x: 120, y: 200 }, true);
+  expect(onTap).toHaveBeenCalledWith(120, 200);
   screen.unmount();
 });
 

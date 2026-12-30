@@ -18,18 +18,20 @@ export function ReaderSettingsFields({
   const wide = width > height && width >= 700 && fontScale <= 1.3;
   const direction = value.readingDirection ?? 'ltr';
   const toggles: {
-    key: 'crop' | 'tapZones' | 'dark' | 'notch' | 'volume';
+    key: 'crop' | 'tapZones' | 'doubleTapZoom' | 'dark' | 'notch' | 'volume';
     label: string;
     fallback: boolean;
   }[] = [
     { key: 'crop', label: '自动裁切白边', fallback: false },
     { key: 'tapZones', label: '点击区域翻页', fallback: true },
+    { key: 'doubleTapZoom', label: '双击缩放', fallback: true },
     { key: 'dark', label: '黑色阅读背景', fallback: true },
     { key: 'notch', label: '刘海区域显示内容', fallback: false },
     { key: 'volume', label: '音量键翻页', fallback: true },
   ];
   const help: Partial<Record<keyof ReaderPreferences, string>> = {
     crop: '自动去除漫画页四周的空白',
+    doubleTapZoom: '关闭后单击翻页零延迟，仍可双指捏合缩放',
     notch: '将画面延伸到前置摄像头区域',
     volume: '音量上键返回上一页，下键前往下一页',
     tapZones:
@@ -108,7 +110,7 @@ export function ReaderSettingsFields({
                 .filter(({ key }) =>
                   group === '页面显示'
                     ? ['crop', 'dark', 'notch'].includes(key)
-                    : ['tapZones', 'volume'].includes(key),
+                    : ['tapZones', 'doubleTapZoom', 'volume'].includes(key),
                 )
                 .map(({ key, label, fallback }) => (
                   <SettingsRow

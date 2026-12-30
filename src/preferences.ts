@@ -7,6 +7,7 @@ export type BangumiLanguage = 'system' | 'zh' | 'ja';
 export type ReaderPreferences = {
   readingDirection?: 'ltr' | 'rtl' | 'vertical';
   tapZones?: boolean;
+  doubleTapZoom?: boolean;
   smooth?: boolean;
   dark?: boolean;
   crop?: boolean;

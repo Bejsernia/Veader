@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatCacheSize } from '../../cache';
 import { deleteOffline, downloadChapters, offlineFiles, offlineName, pauseDownloads, queued, watchDownloads } from '../../data/offline';
 import type { StoredChapter } from '../../domain/models';
 import { IconButton } from '../../ui/components/icon-button';
+import { PressableScale } from '../../ui/components/pressable-scale';
 import { SettingsRow } from '../../ui/components/settings-row';
+import { withAlpha } from '../../ui/components/smooth-gradient';
 import { useTheme } from '../../ui/theme';
 
 function report(reason: unknown) {
@@ -70,20 +73,62 @@ export function ChapterDownload({ item, files }: { item: StoredChapter; files: F
 }
 
 export function SeriesDownload({ chapters, files }: { chapters: StoredChapter[]; files: Files }) {
+  const { tokens, isDark } = useTheme();
   const remote = chapters.filter(item => item.remotePath);
   const missing = remote.filter(item => downloadState(item, files) !== '已下载');
   const used = remote.reduce((sum, item) => sum + (files.get(offlineName(item)) ?? 0) + (files.get(offlineName(item) + '.part') ?? 0), 0);
   const busy = remote.some(queued);
+  const done = remote.length > 0 && missing.length === 0;
   const total = missing.reduce((sum, item) => sum + (item.remoteSize ?? 0), 0);
   const estimate = missing.some(item => !item.remoteSize) ? '部分文件大小未知' : '约 ' + formatCacheSize(total);
-  return <SettingsRow title={busy ? '暂停下载' : '离线下载'}
-    description={(remote.length - missing.length) + ' / ' + remote.length + ' 章已下载 · ' + formatCacheSize(used)}
-    onPress={() => {
-      if (busy) return pauseDownloads(remote);
-      Alert.alert('离线下载', missing.length ? '剩余 ' + missing.length + ' 章，' + estimate + '。请保持应用运行。' : '已全部下载。', [
-        { text: '取消', style: 'cancel' },
-        ...(used ? [{ text: '删除副本', onPress: () => remove(remote) }] : []),
-        ...(missing.length ? [{ text: '下载全部', onPress: () => void downloadChapters(missing).catch(report) }] : []),
-      ]);
-    }} />;
+  const iconName = busy ? 'pause-outline' : done ? 'checkmark-done-outline' : 'cloud-download-outline';
+  const iconTint = done ? tokens.colors.success : tokens.colors.primary;
+  return (
+    <PressableScale
+      scale={0.985}
+      accessibilityRole="button"
+      accessibilityLabel={busy ? '暂停下载' : '离线下载'}
+      onPress={() => {
+        if (busy) return pauseDownloads(remote);
+        Alert.alert('离线下载', missing.length ? '剩余 ' + missing.length + ' 章，' + estimate + '。请保持应用运行。' : '已全部下载。', [
+          { text: '取消', style: 'cancel' },
+          ...(used ? [{ text: '删除副本', onPress: () => remove(remote) }] : []),
+          ...(missing.length ? [{ text: '下载全部', onPress: () => void downloadChapters(missing).catch(report) }] : []),
+        ]);
+      }}
+      style={{
+        backgroundColor: tokens.colors.surface,
+        borderRadius: tokens.radius.lg,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(29,28,34,0.06)',
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+      }}
+    >
+      <View
+        style={{
+          width: 36,
+          height: 36,
+          borderRadius: 10,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: withAlpha(iconTint, isDark ? 0.16 : 0.12),
+        }}
+      >
+        <Ionicons name={iconName} size={18} color={iconTint} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text style={[tokens.typography.label, { color: tokens.colors.text }]}>
+          {busy ? '暂停下载' : '离线下载'}
+        </Text>
+        <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
+          {(remote.length - missing.length) + ' / ' + remote.length + ' 章已下载 · ' + formatCacheSize(used)}
+        </Text>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={tokens.colors.mutedText} />
+    </PressableScale>
+  );
 }

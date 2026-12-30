@@ -62,7 +62,7 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
   const tagMap = await listSeriesTagsForIds(rows.map(row => Number(row.id)));
   return rows.map(row => {
     const chapterNames = String(row.chapter_search ?? '').split('\x1f');
-    const extras = chapterNames.filter(name => /番外|画集|畫集|原画册|設定集|设定集|公式书|公式書|资料集|資料集|特典|画册|畫冊/i.test(name));
+    const mainNames = chapterNames.filter(name => !/番外|画集|畫集|原画册|設定集|设定集|公式书|公式書|资料集|資料集|特典|画册|畫冊/i.test(name));
     const bangumi = row.subject_id ? {
       id: row.subject_id, originalTitle: row.original_title, manual: !!row.match_manual,
       title: row.match_title ?? undefined, author: row.match_author ?? undefined,
@@ -78,7 +78,7 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
         ? catalogTitle(row.current_original_name || row.current_chapter_title, parseCatalog(row.reading_catalog)) ?? row.current_chapter_title
         : row.current_chapter_title,
       currentChapterNumber: row.current_chapter_number,
-      chapterSearchText: chapterNames.join(' '), mainFileCount: row.chapter_count - extras.length, progress: row.progress,
+      chapterSearchText: chapterNames.join(' '), mainChapterSearchText: mainNames.join(' '), mainFileCount: mainNames.length, progress: row.progress,
       currentChapterId: row.current_chapter_id, chapterCount: row.chapter_count, updatedAt: row.updated_at,
       tags: tagMap.get(Number(row.id)) ?? [], authorSource: row.author_source === 'manual' ? 'manual' : 'metadata',
     };

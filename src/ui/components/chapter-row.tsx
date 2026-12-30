@@ -1,8 +1,8 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../theme';
 import { PressableScale } from './pressable-scale';
-import { ProgressBar } from './progress-bar';
+import { withAlpha } from './smooth-gradient';
 
 type Props = {
   rowHeight?: number;
@@ -11,81 +11,154 @@ type Props = {
   meta?: string;
   progress?: number;
   current?: boolean;
+  divider?: boolean;
+  trailing?: React.ReactNode;
   onPress?: () => void;
 };
 
-export function ChapterRow({ rowHeight, number, title, meta, progress, current = false, onPress }: Props) {
-  const { tokens } = useTheme();
-  const accent = current ? tokens.colors.accentText : tokens.colors.mutedText;
+export function ChapterRow({
+  rowHeight,
+  number,
+  title,
+  meta,
+  progress,
+  current = false,
+  divider = false,
+  trailing,
+  onPress,
+}: Props) {
+  const { tokens, isDark } = useTheme();
+  const completed = progress !== undefined && progress >= 1;
+  const showBadge = progress !== undefined && (progress > 0 || current);
+  const badgeText = completed ? '已读' : Math.round((progress ?? 0) * 100) + '%';
+  const badgeColor = completed ? tokens.colors.success : tokens.colors.accentText;
+  const badgeBg = withAlpha(
+    completed ? tokens.colors.success : tokens.colors.accent,
+    isDark ? 0.18 : 0.12,
+  );
+
   return (
-    <PressableScale
-      accessibilityRole="button"
-      accessibilityLabel={'打开第 ' + number + ' 章：' + title}
-      accessibilityState={{ selected: current }}
-      onPress={onPress}
-      disabled={!onPress}
+    <View
       style={{
-        backgroundColor: current ? tokens.colors.selectedContainer : undefined,
-        borderRadius: tokens.radius.md,
-        minHeight: 68,
-        height: rowHeight,
+        position: 'relative',
         flexDirection: 'row',
         alignItems: 'center',
-        gap: tokens.spacing.md,
-        paddingVertical: tokens.spacing.sm,
+        minHeight: 58,
+        height: rowHeight,
+        paddingLeft: 16,
+        paddingRight: trailing ? 6 : 16,
+        backgroundColor: current
+          ? withAlpha(tokens.colors.accent, isDark ? 0.12 : 0.09)
+          : 'transparent',
       }}
     >
-      <View
+      {current && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 10,
+            bottom: 10,
+            width: 3,
+            borderRadius: 2,
+            backgroundColor: tokens.colors.accent,
+          }}
+        />
+      )}
+      <PressableScale
+        scale={0.988}
+        accessibilityRole="button"
+        accessibilityLabel={'打开第 ' + number + ' 章：' + title}
+        accessibilityState={{ selected: current }}
+        onPress={onPress}
+        disabled={!onPress}
         style={{
-          minWidth: 40,
-          paddingHorizontal: 4,
-          minHeight: 40,
-          borderRadius: tokens.radius.md,
+          flex: 1,
+          minWidth: 0,
+          flexDirection: 'row',
           alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: current ? tokens.colors.accentSurface : 'transparent',
+          gap: 12,
+          paddingVertical: 12,
+          minHeight: rowHeight ?? 58,
         }}
       >
         <Text
           style={{
+            width: 28,
+            textAlign: 'center',
             color: current ? tokens.colors.accentText : tokens.colors.mutedText,
-            ...tokens.typography.caption,
-            fontWeight: '600',
+            fontSize: 13,
+            lineHeight: 18,
+            fontWeight: current ? '700' : '500',
+            fontVariant: ['tabular-nums'],
           }}
         >
           {String(number).padStart(2, '0')}
         </Text>
-      </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text
-          numberOfLines={2}
-          ellipsizeMode="tail"
-          style={{
-            color: current ? tokens.colors.accentText : tokens.colors.text,
-            ...tokens.typography.label,
-            fontWeight: current ? '700' : '600',
-          }}
-        >
-          {title}
-        </Text>
-        {meta ? (
-          <Text numberOfLines={1} style={{ color: accent, ...tokens.typography.caption, marginTop: 2 }}>
-            {meta}
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text
+            numberOfLines={2}
+            ellipsizeMode="tail"
+            style={{
+              color: current ? tokens.colors.accentText : tokens.colors.text,
+              fontSize: 14.5,
+              lineHeight: 20,
+              fontWeight: current ? '700' : '500',
+            }}
+          >
+            {title}
           </Text>
-        ) : null}
-      </View>
-      {progress !== undefined ? (
-        <View style={{ width: 54, gap: 4 }}>
-          <Text style={{ color: tokens.colors.mutedText, ...tokens.typography.caption, textAlign: 'right' }}>
-            {Math.round(progress * 100)}%
-          </Text>
-          <ProgressBar
-            value={progress}
-            color={current ? tokens.colors.accent : tokens.colors.mutedText}
-            height={4}
-          />
+          {meta ? (
+            <Text
+              numberOfLines={1}
+              style={{
+                color: current ? withAlpha(tokens.colors.accentText, 0.85) : tokens.colors.mutedText,
+                fontSize: 12,
+                lineHeight: 16,
+              }}
+            >
+              {meta}
+            </Text>
+          ) : null}
         </View>
-      ) : null}
-    </PressableScale>
+        {showBadge && (
+          <View
+            style={{
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              borderRadius: tokens.radius.pill,
+              backgroundColor: badgeBg,
+            }}
+          >
+            <Text
+              style={{
+                color: badgeColor,
+                fontSize: 11.5,
+                lineHeight: 15,
+                fontWeight: '600',
+                fontVariant: ['tabular-nums'],
+              }}
+            >
+              {badgeText}
+            </Text>
+          </View>
+        )}
+      </PressableScale>
+      {trailing}
+      {divider && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 56,
+            right: 16,
+            bottom: 0,
+            height: StyleSheet.hairlineWidth,
+            backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(29,28,34,0.06)',
+          }}
+        />
+      )}
+    </View>
   );
 }

@@ -304,7 +304,7 @@ export async function identifyBangumi(series: LibrarySeries, signal: AbortSignal
   const localAuthors = authors(series.author);
   // The index counts files. Explicit episode files must not vote for a volume count.
   const episodic = /(?:[话話回章]|\bch\.?)\s*\d|\d\s*[话話回章]|\d\s*[-~～至]\s*\d/i;
-  const count = episodic.test(series.chapterSearchText ?? '') ? 0 : series.mainFileCount ?? series.chapterCount;
+  const count = episodic.test(series.mainChapterSearchText ?? series.chapterSearchText ?? '') ? 0 : series.mainFileCount ?? series.chapterCount;
   if (!localAuthors.length && !(count > 1)) return;
 
   function score(item: BangumiSubject, preview: boolean) {

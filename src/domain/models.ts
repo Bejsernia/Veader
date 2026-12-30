@@ -57,6 +57,7 @@ export type LibrarySeries = {
   currentChapterTitle: string | null;
   currentChapterNumber: number | null;
   chapterSearchText: string;
+  mainChapterSearchText?: string;
   mainFileCount?: number;
   chapterCount: number;
   updatedAt: number;

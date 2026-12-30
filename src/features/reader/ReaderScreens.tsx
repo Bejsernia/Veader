@@ -42,6 +42,7 @@ import { ChapterRow } from '../../ui/components/chapter-row';
 import { useScreenStyles } from '../../ui/screen-styles';
 import { readerAppearance, useTheme, typography } from '../../ui/theme';
 import { IconButton } from '../../ui/components/icon-button';
+import { lightImpact } from '../../ui/haptics';
 import { ReaderSettingsFields } from './ReaderSettingsFields';
 
 function ReaderBackHeader({
@@ -123,6 +124,7 @@ export function DocumentReader({
   const {
     readingDirection = comic?.direction ?? 'ltr',
     tapZones = true,
+    doubleTapZoom = true,
     smooth = true,
     dark = true,
     crop = false,
@@ -508,6 +510,7 @@ export function DocumentReader({
     sliderDraggingRef.current = false;
 
     chapterTransitionRef.current = { targetId: target.id, delta };
+    lightImpact();
     void flushProgress()
       .then(() => onSelectChapter(target, delta === 1 ? 'start' : 'end'))
       .catch((reason) => {
@@ -630,6 +633,7 @@ export function DocumentReader({
         height={height}
         active={groupIndex === activeGroup}
         zoomed={zoomed}
+        doubleTapZoom={doubleTapZoom}
         first={groupIndex === 0}
         last={groupIndex === displayGroups.length - 1}
         vertical={isVertical}
@@ -915,7 +919,7 @@ export function DocumentReader({
           </View>
           <ReaderSettingsFields
             value={{
-              readingDirection, smooth, pageMode, doubleCoverSolo, doubleOrder, crop, tapZones, dark, notch, volume,
+              readingDirection, smooth, pageMode, doubleCoverSolo, doubleOrder, crop, tapZones, doubleTapZoom, dark, notch, volume,
             }}
             onChange={updatePreferences}
           />

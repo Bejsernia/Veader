@@ -2,13 +2,13 @@ import React, { useState } from 'react';
 import { Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageRuler } from './PageRuler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import type { EpubComic } from '../../content';
 import type { ReaderDirection } from '../../reader/chapter-boundary';
 import { spreadLayout } from '../../reader/spread-layout';
 import { IconButton } from '../../ui/components/icon-button';
 import { PressableScale } from '../../ui/components/pressable-scale';
-import { motionEasing } from '../../ui/motion';
+import { motionEasing, motionSpring } from '../../ui/motion';
 import { useScreenStyles } from '../../ui/screen-styles';
 import { useTheme, readerAppearance } from '../../ui/theme';
 
@@ -65,13 +65,15 @@ export function ReaderMenu({
       return;
     }
     if (!present && !visible) return;
-    opacity.value = withTiming(
-      visible ? 1 : 0,
-      { duration: tokens.motion.reveal, easing: motionEasing },
-      (finished) => {
-        if (finished && !visible) runOnJS(finishHide)();
-      },
-    );
+    opacity.value = visible
+      ? withSpring(1, motionSpring)
+      : withTiming(
+          0,
+          { duration: tokens.motion.reveal, easing: motionEasing },
+          (finished) => {
+            if (finished) runOnJS(finishHide)();
+          },
+        );
   }, [visible, opacity, reducedMotion, tokens.motion.reveal, finishHide, present]);
   const top = useAnimatedStyle(() => ({
     opacity: opacity.value,

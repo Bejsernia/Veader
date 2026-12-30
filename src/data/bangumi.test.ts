@@ -269,3 +269,23 @@ it('retries a temporary server failure once without retrying a rate limit', asyn
   await expect(searchBangumi('死亡笔记', signal)).rejects.toThrow('频繁');
   expect(fetchMock).toHaveBeenCalledTimes(3);
 });
+
+it('ignores episodic numbering inside extra files when counting main volumes', async () => {
+  fetchMock.mockResolvedValueOnce(ok({
+    data: [{
+      id: 901, type: 1, name: '样本作品', name_cn: '样本作品', series: true, platform: '漫画',
+      volumes: 2, infobox: [{ key: '作者', value: '作者甲' }],
+    }],
+  })).mockResolvedValueOnce(ok({
+    id: 901, type: 1, name: '样本作品', name_cn: '样本作品', series: true, platform: '漫画',
+    volumes: 2, infobox: [{ key: '作者', value: '作者甲' }],
+  }));
+  const matched = await identifyBangumi({
+    id: 1, title: '样本作品', author: '', chapterCount: 3, mainFileCount: 2,
+    chapterSearchText: '样本作品 01 样本作品 02 番外 1-2',
+    mainChapterSearchText: '样本作品 01 样本作品 02',
+    sourceUri: '', coverUri: null, progress: 0, currentChapterId: null,
+    currentChapterTitle: null, currentChapterNumber: null, updatedAt: 0, tags: [],
+  }, signal);
+  expect(matched?.id).toBe(901);
+});

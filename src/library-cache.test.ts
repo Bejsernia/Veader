@@ -110,7 +110,12 @@ it('keeps extras searchable while excluding their files from the matching count'
   mockRows.mockResolvedValueOnce([{ id: 7, chapter_count: 5, chapter_search: names.join('\x1f') }])
     .mockResolvedValueOnce([]);
   const [book] = await listSeries({ fast: true });
-  expect(book).toMatchObject({ chapterCount: 5, mainFileCount: 2, chapterSearchText: names.join(' ') });
+  expect(book).toMatchObject({
+    chapterCount: 5,
+    mainFileCount: 2,
+    chapterSearchText: names.join(' '),
+    mainChapterSearchText: '书名 第01卷 书名 第02卷',
+  });
 });
 
 it('uses the same original filename for the shelf, chapter list and the reader', async () => {

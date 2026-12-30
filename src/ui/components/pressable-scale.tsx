@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, PressableProps, StyleProp, ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { motionEasing } from '../motion';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { motionEasing, motionSpring } from '../motion';
 import { useTheme } from '../theme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -34,10 +34,12 @@ export function PressableScale({
     const value = down ? 1 : 0;
     progress.value = reducedMotion
       ? value
-      : withTiming(value, {
-          duration: down ? (cover ? tokens.motion.cover : tokens.motion.press) : tokens.motion.release,
-          easing: motionEasing,
-        });
+      : down
+        ? withTiming(value, {
+            duration: cover ? tokens.motion.cover : tokens.motion.press,
+            easing: motionEasing,
+          })
+        : withSpring(value, motionSpring);
   };
   return (
     <AnimatedPressable

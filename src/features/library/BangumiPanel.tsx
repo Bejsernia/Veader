@@ -134,7 +134,7 @@ export function BangumiPanel({ series, onClose, onChanged }: Props) {
     const initial = cached ?? subject;
     setBusy(false);
     setSelected(initial);
-    setFields(defaultFields());
+    setFields(defaultFields(series));
     setError('');
     setDetailError('');
     setVisibleCount(CATALOG_PAGE);

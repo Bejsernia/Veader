@@ -25,6 +25,7 @@ type Props = {
   height: number;
   active: boolean;
   zoomed: boolean;
+  doubleTapZoom?: boolean;
   first: boolean;
   last: boolean;
   vertical: boolean;
@@ -39,6 +40,7 @@ export function ZoomablePage({
   height,
   active,
   zoomed,
+  doubleTapZoom = true,
   first,
   last,
   vertical,
@@ -85,6 +87,7 @@ export function ZoomablePage({
   const pinch = Gesture.Pinch()
     .enabled(active)
     .onStart((event) => {
+      'worklet';
       cancelAnimation(x);
       cancelAnimation(y);
       cancelAnimation(scale);
@@ -97,12 +100,14 @@ export function ZoomablePage({
       runOnJS(onZoomChange)(true);
     })
     .onUpdate((event) => {
+      'worklet';
       const next = Math.max(1, Math.min(4, origin.value.scale * event.scale));
       scale.value = next;
       x.value = clamp(event.focalX - width / 2 - origin.value.x * next, limit(width, next));
       y.value = clamp(event.focalY - height / 2 - origin.value.y * next, limit(height, next));
     })
     .onFinalize(() => {
+      'worklet';
       if (!pinching.value) return;
       pinching.value = false;
       if (scale.value < 1.04) resetZoom();
@@ -111,12 +116,15 @@ export function ZoomablePage({
     'worklet';
     if (event.numberOfTouches > 1) manager.fail();
   };
-  const tap = () => Gesture.Tap().maxDuration(350).maxDistance(10).onTouchesDown(rejectMultipleTouches);
-  const doubleTap = tap()
-    .enabled(active)
+  const doubleTap = Gesture.Tap()
+    .maxDuration(350)
+    .maxDistance(10)
+    .onTouchesDown(rejectMultipleTouches)
+    .enabled(active && doubleTapZoom)
     .numberOfTaps(2)
-    .maxDelay(220)
+    .maxDelay(160)
     .onEnd((event, success) => {
+      'worklet';
       if (!success || pinching.value) return;
       cancelAnimation(x);
       cancelAnimation(y);
@@ -133,26 +141,33 @@ export function ZoomablePage({
       scale.value = reducedMotion ? 2 : withTiming(2, config);
       runOnJS(onZoomChange)(true);
     });
-  const singleTap = tap()
+  const singleTap = Gesture.Tap()
+    .maxDuration(350)
+    .maxDistance(10)
+    .onTouchesDown(rejectMultipleTouches)
     .enabled(active && !zoomed)
     .onEnd((event, success) => {
+      'worklet';
       if (success && !pinching.value) runOnJS(onTap)(event.x, event.y);
     });
-  const taps = Gesture.Exclusive(doubleTap, singleTap);
+  const taps = doubleTapZoom ? Gesture.Exclusive(doubleTap, singleTap) : singleTap;
   const pan = Gesture.Pan()
     .enabled(active && zoomed)
     .maxPointers(1)
     .onStart(() => {
+      'worklet';
       cancelAnimation(x);
       cancelAnimation(y);
       panStart.value = { x: x.value, y: y.value };
     })
     .onUpdate((event) => {
+      'worklet';
       if (event.numberOfPointers !== 1) return;
       x.value = clamp(panStart.value.x + event.translationX, limit(width, scale.value));
       y.value = clamp(panStart.value.y + event.translationY, limit(height, scale.value));
     })
     .onEnd((event) => {
+      'worklet';
       if (reducedMotion || event.numberOfPointers > 1) return;
       const dx = limit(width, scale.value),
         dy = limit(height, scale.value);

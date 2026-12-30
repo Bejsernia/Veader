@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { motionEasing } from '../motion';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { motionEasing, motionSpring } from '../motion';
 import { useTheme } from '../theme';
 
 export function PageTransition({
@@ -32,6 +39,91 @@ export function PageTransition({
   );
 }
 
+/** Persistent-stack overlay with spring entrance and left-edge interactive swipe-back. */
+export function OverlayScreen({
+  children,
+  onBack,
+  swipeEnabled = true,
+}: {
+  children: React.ReactNode;
+  onBack: () => void;
+  swipeEnabled?: boolean;
+}) {
+  const { tokens, reducedMotion } = useTheme();
+  const { width } = useWindowDimensions();
+  const safeWidth = Math.max(1, width);
+  const startOffset = reducedMotion ? 0 : Math.min(safeWidth * 0.22, 96);
+  const translateX = useSharedValue(startOffset);
+  const opacity = useSharedValue(reducedMotion ? 1 : 0.9);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      translateX.value = 0;
+      opacity.value = 1;
+      return;
+    }
+    translateX.value = withSpring(0, motionSpring);
+    opacity.value = withTiming(1, { duration: tokens.motion.reveal, easing: motionEasing });
+  }, [opacity, reducedMotion, tokens.motion.reveal, translateX]);
+
+  const swipe = Gesture.Pan()
+    .enabled(swipeEnabled)
+    .hitSlop({ left: 0, width: 28 })
+    .activeOffsetX(14)
+    .failOffsetY([-18, 18])
+    .onUpdate((event) => {
+      'worklet';
+      translateX.value = Math.max(0, event.translationX);
+    })
+    .onEnd((event) => {
+      'worklet';
+      const shouldPop = event.translationX > safeWidth * 0.28 || event.velocityX > 650;
+      if (shouldPop) {
+        if (reducedMotion) {
+          runOnJS(onBack)();
+          return;
+        }
+        translateX.value = withTiming(
+          safeWidth,
+          { duration: tokens.motion.fast, easing: motionEasing },
+          (finished) => {
+            if (finished) runOnJS(onBack)();
+          },
+        );
+      } else {
+        translateX.value = reducedMotion ? 0 : withSpring(0, motionSpring);
+      }
+    });
+
+  const layerStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateX: translateX.value }],
+  }));
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(0, Math.min(1, 1 - translateX.value / safeWidth)) * 0.28,
+  }));
+
+  return (
+    <View style={[StyleSheet.absoluteFill, { zIndex: 10 }]}>
+      <Animated.View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }, backdropStyle]}
+      />
+      <GestureDetector gesture={swipe}>
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: tokens.colors.background },
+            layerStyle,
+          ]}
+        >
+          {children}
+        </Animated.View>
+      </GestureDetector>
+    </View>
+  );
+}
+
 // Measure the actual track so rotation, insets and large screens stay aligned.
 export function SelectionTrack({
   index,
@@ -49,10 +141,8 @@ export function SelectionTrack({
   const position = useSharedValue(Math.max(0, index));
   useEffect(() => {
     if (index >= 0)
-      position.value = reducedMotion
-        ? index
-        : withTiming(index, { duration: tokens.motion.normal, easing: motionEasing });
-  }, [position, index, reducedMotion, tokens.motion.normal]);
+      position.value = reducedMotion ? index : withSpring(index, motionSpring);
+  }, [position, index, reducedMotion]);
   const cell = width / Math.max(1, count);
   const style = useAnimatedStyle(() => ({ transform: [{ translateX: cell * position.value }] }));
   const inset = tab ? 0 : 4;

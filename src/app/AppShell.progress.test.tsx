@@ -139,3 +139,39 @@ it('retries a failed acquisition and returns to the shelf after a reader render 
     alert.mockRestore();
   }
 });
+
+it('keeps the main library mounted when opening and dismissing series detail', async () => {
+  const mount = jest.fn();
+  const unmount = jest.fn();
+  let libraryProps: any;
+  let detailProps: any;
+  const Library = (props: any) => {
+    libraryProps = props;
+    React.useEffect(() => {
+      mount();
+      return () => unmount();
+    }, []);
+    return <Text>书架内容</Text>;
+  };
+  const empty = () => null;
+  const features: FeatureComponents = {
+    Library,
+    SeriesDetail: (props: any) => {
+      detailProps = props;
+      return <Text>作品详情</Text>;
+    },
+    DocumentReader: empty, Categories: empty, Recent: empty, Me: empty, Sources: empty,
+    CacheSettings: empty, SettingsPage: empty, ReadingStats: empty, ReaderSettings: empty,
+  };
+  jest.mocked(libraryRepository.listChapters).mockResolvedValue([]);
+  const screen = render(<AppShell features={features} />);
+  await waitFor(() => expect(libraryProps).toBeDefined());
+  await act(async () => libraryProps.openSeries({ id: 1 }));
+  expect(screen.getByText('作品详情')).toBeTruthy();
+  expect(mount).toHaveBeenCalledTimes(1);
+  expect(unmount).not.toHaveBeenCalled();
+  await act(async () => detailProps.back());
+  expect(mount).toHaveBeenCalledTimes(1);
+  expect(unmount).not.toHaveBeenCalled();
+  screen.unmount();
+});

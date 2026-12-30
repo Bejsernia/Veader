@@ -1,7 +1,11 @@
 import { shelfItems, sorts, filters, ShelfSort, ShelfFilter } from './shelf';
 import { loadShelfColumns, saveShelfColumns } from '../../preferences';
+import { lightImpact } from '../../ui/haptics';
+import { useCoverTone } from '../../ui/cover-tone';
+import { SmoothGradient, withAlpha } from '../../ui/components/smooth-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTabLayout } from '../../ui/tab-layout';
-import { FeaturedCover, CoverBackdrop } from '../../ui/components/featured-cover';
+import { FeaturedCover } from '../../ui/components/featured-cover';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { ActionMenu } from '../../ui/components/action-menu';
 import { FlashList } from '@shopify/flash-list';
@@ -15,10 +19,12 @@ import {
   FlatList,
   ScrollView,
   SectionList,
+  StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { tagRepository } from '../../data/tag-repository';
 import type { LibrarySeries, LibraryTag, ReadingStatsSummary, StoredChapter } from '../../domain/models';
 import { BookCover } from '../../ui/components/book-cover';
@@ -211,7 +217,7 @@ function SeriesLibrary({
               paddingRight: (grid.gutter * (grid.columns - 1 - (index % grid.columns))) / grid.columns,
             }}
           >
-            <SeriesCard coverFit="cover" onLongPress={() => select(item)} series={item} index={index} onPress={() => openSeries(item)} />
+            <SeriesCard coverFit="cover" onLongPress={() => { lightImpact(); select(item); }} series={item} index={index} onPress={() => openSeries(item)} />
           </View>
         )}
       />
@@ -256,16 +262,22 @@ function SeriesLibrary({
 }
 
 // Preserve virtualization while joining adjacent rows into a single surface.
-function groupRow(index: number, count: number, tokens: ReturnType<typeof useTheme>['tokens']) {
+function groupRow(index: number, count: number, tokens: ReturnType<typeof useTheme>['tokens'], isDark = false) {
   const top = index === 0 ? tokens.radius.group : 0;
   const bottom = index === count - 1 ? tokens.radius.group : 0;
+  const borderColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(29,28,34,0.06)';
   return {
     backgroundColor: tokens.colors.surface,
-    paddingHorizontal: 14,
+    overflow: 'hidden' as const,
     borderTopLeftRadius: top,
     borderTopRightRadius: top,
     borderBottomLeftRadius: bottom,
     borderBottomRightRadius: bottom,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: index === 0 ? StyleSheet.hairlineWidth : 0,
+    borderBottomWidth: index === count - 1 ? StyleSheet.hairlineWidth : 0,
+    borderColor,
   };
 }
 
@@ -290,8 +302,10 @@ function SeriesDetail({
   openCategory: (tag: LibraryTag) => void;
   onSeriesChanged?: () => void | Promise<void>;
 }) {
-  const { styles, layoutStyles } = useScreenStyles();
-  const { tokens } = useTheme();
+  const { styles } = useScreenStyles();
+  const { tokens, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
+  const tone = useCoverTone(series.coverUri);
   const hasHistory = series.currentChapterId !== null;
   const remote = seriesChapters.some(item => item.remotePath);
   const files = useOfflineFiles(remote);
@@ -316,7 +330,8 @@ function SeriesDetail({
   const { width, height, fontScale } = useWindowDimensions();
   const wide = width > height && width >= 640;
   const compact = width / fontScale < 335;
-  const coverWidth = Math.min(wide ? 104 : 150, Math.round(width * (compact ? 0.26 : 0.3)));
+  const pageInset = getGridLayout(Math.min(900, width)).pageInset;
+  const coverWidth = Math.min(wide ? 112 : 124, Math.round(width * (compact ? 0.28 : 0.31)));
   const chapter = seriesChapters.find((item) => item.id === series.currentChapterId);
   const location = chapter?.currentLocation?.match(/^(?:epub|mobi|pdf):(\d+)$/);
   const page = location ? Number(location[1]) + 1 : undefined;
@@ -325,13 +340,18 @@ function SeriesDetail({
       ? '第 ' + page + ' / ' + chapter.pageCount + ' 页'
       : '本章 ' + Math.round(series.progress * 100) + '%';
   const formats = [...new Set(seriesChapters.map((item) => item.format.toUpperCase()))].join(' / ');
+  const mixedFormats = new Set(seriesChapters.map((item) => item.format)).size > 1;
   const readButton = (
     <Button
       label={hasHistory ? '继续阅读' : '开始阅读'}
       icon="book-outline"
       onPress={continueReading}
       disabled={!seriesChapters.length}
-      style={{ paddingHorizontal: 12 }}
+      style={
+        compact
+          ? { borderRadius: tokens.radius.pill, minHeight: 42 }
+          : { alignSelf: 'flex-start', paddingHorizontal: 20, minHeight: 42, borderRadius: tokens.radius.pill }
+      }
     />
   );
 
@@ -364,21 +384,97 @@ function SeriesDetail({
   );
   const authorTags = tags.filter(tag => tag.kind === 'author');
   const authors = authorTags.filter(tag => series.author?.includes(tag.name));
+  const navBtnBg = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(29,28,34,0.07)';
+  const cardBorder = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(29,28,34,0.06)';
 
   const header = (
-    <View>
-      <View style={[styles.detailTop, layoutStyles.detailTopAligned]}>
-        <IconButton name="chevron-back" label="返回作品" onPress={back} />
-        <IconButton name="settings-outline" label="作品设置" onPress={() => setSeriesActions(true)} />
-      </View>
-      <View style={{ marginTop: 8, padding: 16, gap: 16 }}>
-        <CoverBackdrop uri={series.coverUri} radius={tokens.radius.group} />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+    <View style={{ marginBottom: 4 }}>
+      <View
+        style={{
+          position: 'relative',
+          overflow: 'hidden',
+          borderRadius: wide ? tokens.radius.xl : 0,
+        }}
+      >
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {tone && (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: tone.color, opacity: isDark ? 0.22 : 0.14 },
+              ]}
+            />
+          )}
+          {series.coverUri?.startsWith('file://') && (
+            <Image
+              blurRadius={24}
+              source={series.coverUri}
+              recyclingKey={series.coverUri}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              style={[StyleSheet.absoluteFill, { opacity: isDark ? 0.26 : 0.18 }]}
+            />
+          )}
+          <SmoothGradient
+            orientation="vertical"
+            colors={[
+              withAlpha(tokens.colors.background, isDark ? 0.35 : 0.45),
+              withAlpha(tokens.colors.background, isDark ? 0.88 : 0.90),
+              tokens.colors.background,
+            ]}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+        <View
+          style={[
+            styles.detailTop,
+            {
+              paddingTop: wide ? 12 : insets.top + 8,
+              paddingHorizontal: wide ? 16 : pageInset,
+              alignItems: 'center',
+            },
+          ]}
+        >
+          <View
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              backgroundColor: navBtnBg,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <IconButton name="chevron-back" label="返回作品" onPress={back} />
+          </View>
+          <View
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              backgroundColor: navBtnBg,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <IconButton name="settings-outline" label="作品设置" onPress={() => setSeriesActions(true)} />
+          </View>
+        </View>
+        <View
+          style={{
+            paddingHorizontal: wide ? 16 : pageInset,
+            paddingTop: 14,
+            paddingBottom: 18,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 18,
+          }}
+        >
           <FeaturedCover uri={series.coverUri} title={series.title} width={coverWidth} />
-          <View style={{ flex: 1, gap: 6 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
             <Text style={[tokens.typography.workTitle, { color: tokens.colors.text }]}>{series.title}</Text>
             {!!series.author && (
-              <Text style={[tokens.typography.row, { color: tokens.colors.mutedText }]}>
+              <Text numberOfLines={2} style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
                 {authors.length ? authors.map((tag, index) => (
                   <Text key={tag.id} accessibilityRole="link" onPress={() => openCategory(tag)}>
                     {index ? '、' : ''}{tag.name}
@@ -390,13 +486,56 @@ function SeriesDetail({
                 )}
               </Text>
             )}
-            <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
-              {[formats, '共 ' + seriesChapters.length + ' 章'].filter(Boolean).join('   ·   ')}
+            <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
+              {[formats, '共 ' + seriesChapters.length + ' 卷'].filter(Boolean).join(' · ')}
             </Text>
-            {!compact && <View style={{ marginTop: 10 }}>{readButton}</View>}
+            {!compact && <View style={{ marginTop: 6 }}>{readButton}</View>}
           </View>
         </View>
-        {compact && readButton}
+        {compact && (
+          <View style={{ paddingHorizontal: wide ? 16 : pageInset, paddingBottom: 16 }}>
+            {readButton}
+          </View>
+        )}
+      </View>
+      <View style={{ paddingHorizontal: wide ? 4 : pageInset, gap: 12 }}>
+        {hasHistory && (
+          <View
+            style={{
+              backgroundColor: tokens.colors.surface,
+              borderRadius: tokens.radius.lg,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: cardBorder,
+              padding: 14,
+              gap: 8,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Ionicons name="bookmark" size={14} color={tokens.colors.accent} />
+              <Text
+                numberOfLines={1}
+                style={[tokens.typography.supporting, { flex: 1, color: tokens.colors.text, fontWeight: '500' }]}
+              >
+                {chapter?.chapterTitle || '第 ' + (series.currentChapterNumber || 1) + ' 章'}
+              </Text>
+              <Text
+                style={[
+                  tokens.typography.caption,
+                  { color: tokens.colors.accentText, fontWeight: '600', fontVariant: ['tabular-nums'] },
+                ]}
+              >
+                {position}
+              </Text>
+            </View>
+            <ProgressBar value={series.progress} color={tokens.colors.accent} height={4} />
+          </View>
+        )}
         {!series.bangumi && (
           <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
             {series.bangumiPaused ? '已暂停自动匹配' : '无法自动匹配书籍数据'}{'  '}
@@ -408,47 +547,21 @@ function SeriesDetail({
         {!!series.bangumi?.summary && (
           <PressableScale accessibilityRole="button" accessibilityLabel={showSummary ? '收起简介' : '展开简介'}
             onPress={() => setShowSummary(!showSummary)}>
-            <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}
+            <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText, lineHeight: 20 }]}
               numberOfLines={showSummary ? undefined : 3}>{series.bangumi.summary}</Text>
           </PressableScale>
         )}
-        {hasHistory && (
-          <View style={{ gap: 8 }}>
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 4,
-              }}
-            >
-              <Text style={[tokens.typography.supporting, { color: tokens.colors.text }]}>
-                {chapter?.chapterTitle || '第 ' + (series.currentChapterNumber || 1) + ' 章'}
-              </Text>
-              <Text
-                style={[
-                  tokens.typography.supporting,
-                  { color: tokens.colors.mutedText, fontVariant: ['tabular-nums'] },
-                ]}
-              >
-                {position}
-              </Text>
-            </View>
-            <ProgressBar value={series.progress} color={tokens.colors.accent} height={6} />
+        {tags.some((tag) => tag.kind === 'general') && (
+          <View style={[styles.tagList, { marginTop: 0 }]}>
+            {tags.filter((tag) => tag.kind === 'general').map(renderTag)}
           </View>
         )}
       </View>
-      {tags.some((tag) => tag.kind === 'general') && (
-        <View style={[styles.tagList, { marginTop: 16 }]}>
-          {tags.filter((tag) => tag.kind === 'general').map(renderTag)}
-        </View>
-      )}
     </View>
   );
 
   return (
-    <Screen>
+    <Screen safeArea={false}>
       <View
         style={{
           flex: 1,
@@ -456,12 +569,12 @@ function SeriesDetail({
           width: '100%',
           maxWidth: 1000,
           alignSelf: 'center',
-          paddingHorizontal: getGridLayout(Math.min(900, width)).pageInset,
+          paddingHorizontal: wide ? pageInset : 0,
           gap: wide ? 24 : 0,
         }}
       >
         {wide && (
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 12 }}>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: 24 }}>
             {header}
           </ScrollView>
         )}
@@ -470,28 +583,32 @@ function SeriesDetail({
           data={seriesChapters}
           keyExtractor={(chapter) => String(chapter.id)}
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{ paddingVertical: wide ? 4 : 16 }}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingTop: wide ? insets.top + 8 : 0, paddingBottom: insets.bottom + 24 }}
           ListHeaderComponent={
             <>
               {!wide && header}
-              {remote && <SeriesDownload chapters={seriesChapters} files={files} />}
-              <SectionHeader title="目录" compact={remote} />
+              <View style={{ paddingHorizontal: wide ? 0 : pageInset, marginTop: remote ? 12 : 0 }}>
+                {remote && <SeriesDownload chapters={seriesChapters} files={files} />}
+                <SectionHeader title="目录" compact={remote} />
+              </View>
             </>
           }
           ListEmptyComponent={<EmptyState title="尚未找到章节" />}
           renderItem={({ item: chapter, index }) => (
-            <View style={[groupRow(index, seriesChapters.length, tokens), { flexDirection: 'row', alignItems: 'center' }]}>
-              <View style={{ flex: 1 }}>
-              <ChapterRow
-                number={chapter.chapterNumber}
-                title={chapter.chapterTitle}
-                meta={[chapter.format.toUpperCase(), chapter.remotePath && downloadState(chapter, files)].filter(Boolean).join(' · ')}
-                progress={chapter.progress}
-                current={chapter.id === series.currentChapterId}
-                onPress={() => openChapter(chapter)}
-              />
+            <View style={{ paddingHorizontal: wide ? 0 : pageInset }}>
+              <View style={groupRow(index, seriesChapters.length, tokens, isDark)}>
+                <ChapterRow
+                  number={chapter.chapterNumber}
+                  title={chapter.chapterTitle}
+                  meta={[mixedFormats ? chapter.format.toUpperCase() : '', chapter.remotePath && downloadState(chapter, files)].filter(Boolean).join(' · ')}
+                  progress={chapter.progress}
+                  current={chapter.id === series.currentChapterId}
+                  divider={index < seriesChapters.length - 1}
+                  trailing={chapter.remotePath ? <ChapterDownload item={chapter} files={files} /> : undefined}
+                  onPress={() => openChapter(chapter)}
+                />
               </View>
-              {!!chapter.remotePath && <ChapterDownload item={chapter} files={files} />}
             </View>
           )}
         />

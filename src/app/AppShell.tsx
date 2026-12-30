@@ -1,7 +1,7 @@
 import { ErrorBoundary } from './ErrorBoundary';
 import { Button } from '../ui/components/button';
 import { useTabLayout } from '../ui/tab-layout';
-import { PageTransition } from '../ui/components/motion-views';
+import { OverlayScreen, PageTransition } from '../ui/components/motion-views';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -82,16 +82,6 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const [tab, setTab] = useState<Tab>('library');
   const [categoryTag, setCategoryTag] = useState<LibraryTag>();
   const [screen, setScreen] = useState<Screen>('main');
-  const previousScreen = useRef(screen);
-  const transition =
-    previousScreen.current === 'document' || (screen === 'main' && previousScreen.current !== 'main')
-      ? 'back'
-      : screen === 'main'
-        ? 'tab'
-        : 'enter';
-  useEffect(() => {
-    previousScreen.current = screen;
-  }, [screen]);
   const [selectedStored, setSelectedStored] = useState<StoredBook>();
   const [readerInitialPosition, setReaderInitialPosition] = useState<'start' | 'end'>();
   const [importing, setImporting] = useState(false);
@@ -324,48 +314,12 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       if (selectedId.current === updated.id) setSeriesChapters(chapters);
     }
   };
-  if (screen === 'document' && selectedStored) {
-    return (
-      <ErrorBoundary
-        key={selectedStored.id}
-        onReturnToLibrary={() => {
-          cancelOpening();
-          setTab('library');
-          setScreen('main');
-          void refreshBooks().catch(console.warn);
-        }}
-      >
-        <features.DocumentReader
-          book={selectedStored}
-          chapters={seriesChapters}
-          initialPosition={readerInitialPosition}
-          onSelectChapter={(chapter, position) => openChapter(chapter, selectedSeries, position)}
-          back={goBack}
-          onProgress={(progress, location) => {
-            if (!('seriesId' in selectedStored)) return;
-            return progressRepository.saveProgress({
-              chapter: selectedStored as StoredChapter,
-              progress,
-              location,
-            });
-          }}
-          onSetCover={(uri) => {
-            if (selectedSeries)
-              void libraryRepository
-                .setSeriesCover(selectedSeries.id, uri)
-                .then(() => refreshBooks())
-                .catch(console.warn);
-          }}
-        />
-      </ErrorBoundary>
-    );
-  }
   const openingNotice = opening && (
     <View
       accessibilityViewIsModal
       style={[
         StyleSheet.absoluteFill,
-        { alignItems: 'center', justifyContent: 'center', backgroundColor: tokens.colors.scrim },
+        { zIndex: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: tokens.colors.scrim },
       ]}
     >
       <View style={{
@@ -378,52 +332,106 @@ export function AppShell({ features }: { features: FeatureComponents }) {
       </View>
     </View>
   );
-  const page = (children: React.ReactNode) => (
-    <>
-      <PageTransition key={screen} kind={transition}>
-        {children}
-      </PageTransition>
-      {openingNotice}
-    </>
-  );
-  if (screen === 'seriesDetail' && selectedSeries) {
-    return page(
-      <features.SeriesDetail
-        manage={manageSeries}
-        series={selectedSeries}
-        chapters={seriesChapters}
-        back={goBack}
-        openChapter={openChapter}
-        continueReading={() => continueSeries(selectedSeries)}
-        onSeriesChanged={refreshSelectedSeries}
-        openCategory={tag => {
-          setCategoryTag(tag);
-          setTab('categories');
-          setScreen('main');
-        }}
-        uploadCover={() =>
-          libraryRepository
-            .chooseSeriesCover(selectedSeries.id)
-            .then(uri => uri ? refreshSelectedSeries() : undefined)
-            .catch(console.warn)
-        }
-      />,
+
+  let overlay: React.ReactNode = null;
+  if (screen === 'document' && selectedStored) {
+    overlay = (
+      <View style={[StyleSheet.absoluteFill, { zIndex: 20, backgroundColor: tokens.colors.background }]}>
+        <ErrorBoundary
+          key={selectedStored.id}
+          onReturnToLibrary={() => {
+            cancelOpening();
+            setTab('library');
+            setScreen('main');
+            void refreshBooks().catch(console.warn);
+          }}
+        >
+          <features.DocumentReader
+            book={selectedStored}
+            chapters={seriesChapters}
+            initialPosition={readerInitialPosition}
+            onSelectChapter={(chapter, position) => openChapter(chapter, selectedSeries, position)}
+            back={goBack}
+            onProgress={(progress, location) => {
+              if (!('seriesId' in selectedStored)) return;
+              return progressRepository.saveProgress({
+                chapter: selectedStored as StoredChapter,
+                progress,
+                location,
+              });
+            }}
+            onSetCover={(uri) => {
+              if (selectedSeries)
+                void libraryRepository
+                  .setSeriesCover(selectedSeries.id, uri)
+                  .then(() => refreshBooks())
+                  .catch(console.warn);
+            }}
+          />
+        </ErrorBoundary>
+      </View>
+    );
+  } else if (screen === 'seriesDetail' && selectedSeries) {
+    overlay = (
+      <OverlayScreen key={screen} onBack={goBack}>
+        <features.SeriesDetail
+          manage={manageSeries}
+          series={selectedSeries}
+          chapters={seriesChapters}
+          back={goBack}
+          openChapter={openChapter}
+          continueReading={() => continueSeries(selectedSeries)}
+          onSeriesChanged={refreshSelectedSeries}
+          openCategory={tag => {
+            setCategoryTag(tag);
+            setTab('categories');
+            setScreen('main');
+          }}
+          uploadCover={() =>
+            libraryRepository
+              .chooseSeriesCover(selectedSeries.id)
+              .then(uri => uri ? refreshSelectedSeries() : undefined)
+              .catch(console.warn)
+          }
+        />
+      </OverlayScreen>
+    );
+  } else if (screen === 'sources') {
+    overlay = (
+      <OverlayScreen key={screen} onBack={goBack}>
+        <features.Sources
+          back={goBack}
+          onBooksChanged={() => {
+            void refreshBooks(true);
+          }}
+        />
+      </OverlayScreen>
+    );
+  } else if (screen === 'cache') {
+    overlay = (
+      <OverlayScreen key={screen} onBack={goBack}>
+        <features.CacheSettings back={goBack} />
+      </OverlayScreen>
+    );
+  } else if (screen === 'about' || screen === 'appearance' || screen === 'workMatching') {
+    overlay = (
+      <OverlayScreen key={screen} onBack={goBack}>
+        <features.SettingsPage screen={screen} back={goBack} />
+      </OverlayScreen>
+    );
+  } else if (screen === 'readingStats') {
+    overlay = (
+      <OverlayScreen key={screen} onBack={goBack}>
+        <features.ReadingStats back={goBack} />
+      </OverlayScreen>
+    );
+  } else if (screen === 'readerSettings') {
+    overlay = (
+      <OverlayScreen key={screen} onBack={goBack}>
+        <features.ReaderSettings back={goBack} />
+      </OverlayScreen>
     );
   }
-  if (screen === 'sources')
-    return page(
-      <features.Sources
-        back={goBack}
-        onBooksChanged={() => {
-          void refreshBooks(true);
-        }}
-      />,
-    );
-  if (screen === 'cache') return page(<features.CacheSettings back={goBack} />);
-  if (screen === 'about' || screen === 'appearance' || screen === 'workMatching')
-    return page(<features.SettingsPage screen={screen} back={goBack} />);
-  if (screen === 'readingStats') return page(<features.ReadingStats back={goBack} />);
-  if (screen === 'readerSettings') return page(<features.ReaderSettings back={goBack} />);
 
   const content = !libraryReady ? (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
@@ -464,30 +472,42 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   );
 
   return (
-    <SafeAreaView
-      edges={['top', 'left', 'right']}
-      style={{ flex: 1, backgroundColor: tokens.colors.background }}
-    >
-      <StatusBar
-        barStyle={isDark ? 'light-content' : 'dark-content'}
-        backgroundColor={tokens.colors.background}
-      />
-      <View style={{ flex: 1, paddingBottom: bottomSpace, paddingLeft: railWidth }}>
-        <PageTransition key={tab} kind={transition}>
-          {content}
-        </PageTransition>
+    <View style={{ flex: 1, backgroundColor: tokens.colors.background }}>
+      <View
+        pointerEvents={screen === 'main' ? 'auto' : 'none'}
+        accessibilityElementsHidden={screen !== 'main'}
+        importantForAccessibility={screen === 'main' ? 'auto' : 'no-hide-descendants'}
+        style={{ flex: 1 }}
+      >
+        <SafeAreaView
+          edges={['top', 'left', 'right']}
+          style={{ flex: 1, backgroundColor: tokens.colors.background }}
+        >
+          {screen !== 'document' && (
+            <StatusBar
+              barStyle={isDark ? 'light-content' : 'dark-content'}
+              backgroundColor={tokens.colors.background}
+            />
+          )}
+          <View style={{ flex: 1, paddingBottom: bottomSpace, paddingLeft: railWidth }}>
+            <PageTransition key={tab} kind="tab">
+              {content}
+            </PageTransition>
+          </View>
+          <BottomTabBar
+            tabs={appTabs.map((item) => ({
+              key: item.key,
+              label: item.label,
+              icon: item.icon,
+              activeIcon: item.icon.replace(/-outline$/, '') as typeof item.icon,
+            }))}
+            value={tab}
+            onChange={(key) => { setCategoryTag(undefined); setTab(key as Tab); }}
+          />
+        </SafeAreaView>
       </View>
-      <BottomTabBar
-        tabs={appTabs.map((item) => ({
-          key: item.key,
-          label: item.label,
-          icon: item.icon,
-          activeIcon: item.icon.replace(/-outline$/, '') as typeof item.icon,
-        }))}
-        value={tab}
-        onChange={(key) => { setCategoryTag(undefined); setTab(key as Tab); }}
-      />
+      {overlay}
       {openingNotice}
-    </SafeAreaView>
+    </View>
   );
 }

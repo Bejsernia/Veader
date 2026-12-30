@@ -21,10 +21,11 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { motionEasing, sheetExitEasing } from '../motion';
+import { motionSpring, sheetExitEasing } from '../motion';
 import { useTheme } from '../theme';
 
 export type MenuAnchor = { x: number; y: number; width: number; height: number };
@@ -161,7 +162,6 @@ export function FloatingPanel({ visible, onClose, children, style, maxHeight = '
     : undefined;
   const compact = !!placement;
   const wide = width > height && height < 520;
-  const duration = compact ? tokens.motion.fast : tokens.motion.navigation;
   const [present, setPresent] = useState(visible);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -183,7 +183,7 @@ export function FloatingPanel({ visible, onClose, children, style, maxHeight = '
       setPresent(true);
 
       if (reducedMotion) progress.value = 1;
-      else if (shown.current) progress.value = withTiming(1, { duration, easing: motionEasing });
+      else if (shown.current) progress.value = withSpring(1, motionSpring);
       // The initial entrance starts at onShow, after the native window is ready.
     } else if (reducedMotion || !shown.current) {
       progress.value = 0;
@@ -197,7 +197,7 @@ export function FloatingPanel({ visible, onClose, children, style, maxHeight = '
         },
       );
     }
-  }, [visible, reducedMotion, progress, duration]);
+  }, [visible, reducedMotion, progress]);
   useEffect(
     () => () => {
       ++transition.current;
@@ -234,7 +234,7 @@ export function FloatingPanel({ visible, onClose, children, style, maxHeight = '
         shown.current = true;
         syncBars();
         if (visibleRef.current)
-          progress.value = reducedMotion ? 1 : withTiming(1, { duration, easing: motionEasing });
+          progress.value = reducedMotion ? 1 : withSpring(1, motionSpring);
       }}
       statusBarTranslucent
     >

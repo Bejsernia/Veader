@@ -9,8 +9,8 @@ import { runTransaction } from './transaction-queue';
 
 export type MatchFields = Record<'author' | 'cover' | 'summary' | 'tags' | 'catalog', boolean>;
 
-export function defaultFields(): MatchFields {
-  return { author: true, cover: true, summary: true, tags: true, catalog: true };
+export function defaultFields(series?: Pick<LibrarySeries, 'coverSource'>): MatchFields {
+  return { author: true, cover: series?.coverSource !== 'manual', summary: true, tags: true, catalog: true };
 }
 
 const coverRoot = () => FileSystem.documentDirectory + 'bangumi-covers/';
@@ -84,7 +84,7 @@ export async function applyBangumi(
   const automatic = !!signal;
   if (signal?.aborted) throw new Error('已取消');
   let cover: string | null = null;
-  if (subject?.coverUri && fields?.cover) {
+  if (subject?.coverUri && fields?.cover && series.coverSource !== 'manual') {
     try {
       cover = await downloadBangumiCover(series.id, subject.coverUri);
     } catch (error) {
@@ -150,11 +150,13 @@ export async function matchShelf(
       const subject = await identifyBangumi(isUnknownAuthor(series.author) ? { ...series, author: '' } : series, signal);
       if (signal.aborted) return;
       if (subject) {
-        await applyBangumi(series, subject, defaultFields(), signal);
+        await applyBangumi(series, subject, defaultFields(series), signal);
         if (signal.aborted) return;
         // Catalog lookup is independent of the confirmed metadata and can finish after the shelf refresh.
         void getBangumiCatalog(subject.id, new AbortController().signal)
-          .then(result => storeBangumiCatalog(series.id, subject.id, result.entries)).catch(console.warn);
+          .then(async result => {
+            if (await storeBangumiCatalog(series.id, subject.id, result.entries)) await onChanged();
+          }).catch(console.warn);
         if (!signal.aborted) await onChanged();
       }
       attempted.add(key);
