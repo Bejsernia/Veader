@@ -1,18 +1,22 @@
 import React from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Text, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { LibrarySeries } from '../../domain/models';
-import { CoverBackdrop, FeaturedCover } from '../../ui/components/featured-cover';
+import { useCoverTone } from '../../ui/cover-tone';
+import { FeaturedCover } from '../../ui/components/featured-cover';
 import { PressableScale } from '../../ui/components/pressable-scale';
+import { ProgressBar } from '../../ui/components/progress-bar';
+import { SmoothGradient, withAlpha } from '../../ui/components/smooth-gradient';
 import { useTheme } from '../../ui/theme';
 import { readingPosition } from './library-ui';
 
 export function ContinueReading({ series, onPress }: { series: LibrarySeries; onPress: () => void }) {
   const { width, height, fontScale } = useWindowDimensions();
-  const { tokens } = useTheme();
+  const { tokens, isDark } = useTheme();
+  const tone = useCoverTone(series.coverUri);
   const stacked = width < 210 + 102 * fontScale;
   const wide = width > height;
-  const size = wide ? 68 : width < 360 || fontScale > 1.3 ? 80 : width >= 600 ? 124 : 104;
+  const size = wide ? 64 : width < 360 || fontScale > 1.3 ? 76 : width >= 600 ? 116 : 94;
   return (
     <PressableScale
       cover
@@ -21,20 +25,34 @@ export function ContinueReading({ series, onPress }: { series: LibrarySeries; on
       accessibilityLabel={'继续阅读 ' + series.title + ' ' + readingPosition(series)}
       onPress={onPress}
       style={{
+        position: 'relative',
+        overflow: 'hidden',
+        borderRadius: 18,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(29,28,34,0.06)',
         flexDirection: stacked ? 'column' : 'row',
         alignItems: 'center',
         justifyContent: 'center',
         gap: width < 360 ? 14 : 18,
-        padding: wide ? 14 : width < 360 ? 16 : 18,
+        padding: wide ? 12 : width < 360 ? 14 : 16,
       }}
     >
-      <CoverBackdrop uri={series.coverUri} />
-      <FeaturedCover
-        width={size}
-        uri={series.coverUri}
-        title={series.title}
-        angle="0deg"
-      />
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: tokens.colors.surface }]} />
+        {tone && (
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: tone.color, opacity: isDark ? 0.16 : 0.10 }]} />
+        )}
+        <SmoothGradient
+          orientation="horizontal"
+          colors={[
+            withAlpha(tokens.colors.background, isDark ? 0.28 : 0.22),
+            withAlpha(tokens.colors.background, isDark ? 0.72 : 0.76),
+            withAlpha(tokens.colors.background, isDark ? 0.86 : 0.90),
+          ]}
+          style={StyleSheet.absoluteFill}
+        />
+      </View>
+      <FeaturedCover width={size} uri={series.coverUri} title={series.title} angle="0deg" />
       <View
         style={{
           flex: stacked ? undefined : 1,
@@ -45,58 +63,69 @@ export function ContinueReading({ series, onPress }: { series: LibrarySeries; on
         }}
       >
         <View
-          style={{ flex: wide ? 1 : undefined, minWidth: 0, alignItems: stacked ? 'center' : 'flex-start' }}
+          style={{
+            flex: wide ? 1 : undefined,
+            width: stacked ? '100%' : undefined,
+            alignSelf: stacked ? 'stretch' : 'stretch',
+            minWidth: 0,
+            alignItems: stacked ? 'center' : 'flex-start',
+            gap: 3,
+          }}
         >
           <Text
-            numberOfLines={2}
+            style={{
+              fontSize: 11.5,
+              lineHeight: 15,
+              fontWeight: '600',
+              letterSpacing: 0.6,
+              color: tokens.colors.mutedText,
+            }}
+          >
+            继续阅读
+          </Text>
+          <Text
+            numberOfLines={1}
             style={[
               tokens.typography.workTitle,
-              { color: tokens.colors.text, marginTop: 5, textAlign: stacked ? 'center' : 'left' },
+              { color: tokens.colors.text, textAlign: stacked ? 'center' : 'left' },
             ]}
           >
             {series.title}
           </Text>
-          {!!series.author && <Text numberOfLines={1} style={[tokens.typography.caption,{color:tokens.colors.mutedText,marginVertical:4}]}>{series.author}</Text>}
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <Ionicons name="bookmark" size={15} color={tokens.colors.accent} />
-            <Text
-              style={[
-                tokens.typography.supporting,
-                { color: tokens.colors.text, fontWeight: '500', flexShrink: 1 },
-              ]}
-              numberOfLines={1}
-            >
-              {series.currentChapterTitle || '正在阅读'}
-            </Text>
-          </View>
           <Text
+            numberOfLines={1}
             style={[
               tokens.typography.caption,
-              { color: tokens.colors.text, marginTop: 4, textAlign: stacked ? 'center' : 'left' },
+              { color: tokens.colors.mutedText, textAlign: stacked ? 'center' : 'left' },
             ]}
           >
-            {readingPosition(series)}
+            {[series.currentChapterTitle, readingPosition(series)].filter(Boolean).join(' · ')}
           </Text>
+          <View style={{ width: stacked ? '80%' : '100%', marginTop: 4 }}>
+            <ProgressBar value={series.progress} color={tokens.colors.accent} height={2.5} />
+          </View>
         </View>
         <View
           style={{
             backgroundColor: tokens.colors.primary,
-            borderRadius: 24,
+            borderRadius: tokens.radius.pill,
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 6,
+            gap: 5,
+            minHeight: 36,
             paddingHorizontal: 16,
-            paddingVertical: 8,
             flexDirection: 'row',
             marginTop: wide ? 0 : 12,
           }}
         >
-          <Ionicons name="play" color={tokens.colors.onPrimary} size={14} />
+          <Ionicons name="play" color={tokens.colors.onPrimary} size={12} />
           <Text
-            style={[
-              tokens.typography.row,
-              { color: tokens.colors.onPrimary, fontWeight: '600', flexShrink: 1 },
-            ]}
+            style={{
+              fontSize: 13.5,
+              lineHeight: 18,
+              color: tokens.colors.onPrimary,
+              fontWeight: '600',
+            }}
           >
             继续阅读
           </Text>

@@ -64,7 +64,11 @@ export function BookCard({
             {author}
           </Text>
         ) : null}
-        {progress !== undefined && <ProgressBar value={progress} color={tokens.colors.accent} />}
+        {progress !== undefined && (
+          <View style={{ marginTop: 5 }}>
+            <ProgressBar value={progress} color={tokens.colors.accent} height={2.5} />
+          </View>
+        )}
         {footer ? <View style={{ marginTop: tokens.spacing.xs }}>{footer}</View> : null}
       </PressableScale>
     </View>

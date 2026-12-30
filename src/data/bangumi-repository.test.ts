@@ -49,11 +49,21 @@ beforeEach(() => {
 
 it('uses Bangumi fields but does not rewrite local series, progress or manual tags', async () => {
   const fields = defaultFields();
-  expect(fields).toEqual({ author: true, cover: true, summary: true, tags: true, catalog: true });
+  expect(fields).toEqual({ title: true, author: true, cover: true, summary: true, tags: true, catalog: true });
   await applyBangumi(series, subject, fields);
-  expect(mockRun.mock.calls[0].slice(1)).toEqual([7, 3510, 1, 'ONE PIECE', null, '尾田栄一郎', expect.stringContaining('bangumi-covers/'), '简介', null]);
+  expect(mockRun.mock.calls[0].slice(1)).toEqual([7, 3510, 1, 'ONE PIECE', '航海王', '尾田栄一郎', expect.stringContaining('bangumi-covers/'), '简介', null]);
   expect(mockRun.mock.calls[1][0]).toContain("source = 'bangumi'");
   expect(mockRun.mock.calls.some(args => args[0].includes('DELETE') && args[0].includes('manual'))).toBe(false);
+});
+
+it('preserves local title when the title option is unchecked and clears it on unlink', async () => {
+  await applyBangumi(series, subject, { ...defaultFields(), title: false });
+  expect(mockRun.mock.calls[0][5]).toBeNull();
+  const matched = { ...series, bangumi: { id: 3510, originalTitle: 'ONE PIECE', title: '航海王', manual: true } };
+  mockFirst.mockResolvedValueOnce({ ...current, matched: 7, subject_id: 3510 });
+  await applyBangumi(matched, undefined);
+  const inserts = mockRun.mock.calls.filter(args => String(args[0]).includes('INSERT OR REPLACE INTO bangumi_matches'));
+  expect(inserts[1]![5]).toBeNull();
 });
 
 it('keeps the old match on a failed cover download and removes the incomplete copy', async () => {
@@ -118,7 +128,7 @@ it('applies all available automatic fields before any pending catalog and keeps 
   await matchShelf([series], new Set(), new AbortController().signal, refresh);
   expect(refresh).toHaveBeenCalledTimes(1);
   const saved = mockRun.mock.calls[0];
-  expect(saved.slice(1, 9)).toEqual([7, 3510, 0, 'ONE PIECE', null, '尾田栄一郎', expect.stringContaining('bangumi-covers/'), '简介']);
+  expect(saved.slice(1, 9)).toEqual([7, 3510, 0, 'ONE PIECE', '航海王', '尾田栄一郎', expect.stringContaining('bangumi-covers/'), '简介']);
   const matched = { ...series, bangumi: { id: 3510, manual: false, originalTitle: 'ONE PIECE' } };
   mockFirst.mockResolvedValueOnce({ ...current, matched: 7, subject_id: 3510, external_cover: saved[7] });
   await applyBangumi(matched, undefined);
@@ -186,6 +196,27 @@ it('refreshes the shelf again when an automatic match stores a late catalog', as
   await matchShelf([series], new Set(), new AbortController().signal, refresh);
   await waitForAsync();
   expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+it('backfills missing title on legacy auto-matched rows', async () => {
+  jest.mocked(loadAutoBangumi).mockResolvedValueOnce(true);
+  const spy = jest.spyOn(require('./bangumi'), 'getBangumiSubject').mockResolvedValueOnce(subject);
+  const legacy = {
+    ...series,
+    coverSource: 'manual' as const,
+    bangumi: { id: 3510, originalTitle: 'ONE PIECE', manual: false },
+  };
+  const refresh = jest.fn();
+  try {
+    await matchShelf([legacy], new Set(), new AbortController().signal, refresh);
+    expect(mockRun).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE bangumi_matches SET title = ?'),
+      '航海王', 7, 3510,
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 async function waitForAsync() {

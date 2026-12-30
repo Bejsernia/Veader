@@ -1,5 +1,5 @@
 export function navigationHeight(fontScale: number) {
-  return 74 + Math.ceil(Math.max(0, fontScale - 1) * 18);
+  return 58 + Math.ceil(Math.max(0, fontScale - 1) * 18);
 }
 
 export function getGridLayout(width: number, fontScale = 1, phoneColumns: 2 | 3 = 3) {

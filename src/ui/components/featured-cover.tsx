@@ -64,7 +64,7 @@ export function FeaturedCover({
     <View
       style={{
         width,
-        aspectRatio: 2 / 3,
+        aspectRatio: 0.7,
         transform: [{ rotate: angle }],
         shadowColor: '#18102C',
         shadowOffset: { width: 0, height: 6 },

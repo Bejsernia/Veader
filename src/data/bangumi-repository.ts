@@ -7,10 +7,10 @@ import { getLibraryDatabase } from './database';
 import { isUnknownAuthor, replaceBangumiTags } from './tag-repository';
 import { runTransaction } from './transaction-queue';
 
-export type MatchFields = Record<'author' | 'cover' | 'summary' | 'tags' | 'catalog', boolean>;
+export type MatchFields = Record<'title' | 'author' | 'cover' | 'summary' | 'tags' | 'catalog', boolean>;
 
 export function defaultFields(series?: Pick<LibrarySeries, 'coverSource'>): MatchFields {
-  return { author: true, cover: series?.coverSource !== 'manual', summary: true, tags: true, catalog: true };
+  return { title: true, author: true, cover: series?.coverSource !== 'manual', summary: true, tags: true, catalog: true };
 }
 
 const coverRoot = () => FileSystem.documentDirectory + 'bangumi-covers/';
@@ -115,7 +115,7 @@ export async function applyBangumi(
       await db.runAsync(`INSERT OR REPLACE INTO bangumi_matches
         (series_id, subject_id, manual, original_title, title, author, cover_uri, summary, catalog_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, series.id, subject?.id ?? null, automatic ? 0 : 1,
-        subject?.originalTitle ?? null, sameSubject ? series.bangumi?.title ?? null : null,
+        subject?.originalTitle ?? null, fields?.title ? subject?.title || null : null,
         fields?.author ? subject?.author || null : null, cover, fields?.summary ? subject?.summary || null : null,
         catalog);
       await replaceBangumiTags(db, series.id, fields?.tags ? subject?.tags ?? [] : [], fields?.author ? subject?.author : undefined);
@@ -142,9 +142,12 @@ export async function matchShelf(
     if (attempted.has(key)) continue;
     try {
       if (series.bangumi) {
-        if (series.bangumi.manual || series.bangumi.coverUri) continue;
+        if (series.bangumi.manual) continue;
+        const needsTitle = !series.bangumi.title;
+        const needsCover = !series.bangumi.coverUri && series.coverSource !== 'manual';
+        if (!needsTitle && !needsCover) continue;
         attempted.add(key);
-        await retryAutoCover(series, signal, onChanged);
+        await retryAutoMetadata(series, signal, onChanged, needsTitle, needsCover);
         continue;
       }
       const subject = await identifyBangumi(isUnknownAuthor(series.author) ? { ...series, author: '' } : series, signal);
@@ -168,21 +171,45 @@ export async function matchShelf(
   }
 }
 
-async function retryAutoCover(series: LibrarySeries, signal: AbortSignal, onChanged: () => Promise<void>) {
+async function retryAutoMetadata(
+  series: LibrarySeries,
+  signal: AbortSignal,
+  onChanged: () => Promise<void>,
+  needsTitle: boolean,
+  needsCover: boolean,
+) {
   const subject = await getBangumiSubject(series.bangumi!.id, signal);
-  if (!subject.coverUri || signal.aborted) return;
+  if (signal.aborted) return;
   const db = await getLibraryDatabase();
-  const cover = await downloadBangumiCover(series.id, subject.coverUri);
-  let saved = false;
+  let cover: string | null = null;
+  if (needsCover && subject.coverUri) {
+    try { cover = await downloadBangumiCover(series.id, subject.coverUri); } catch { /* Retry on a later session. */ }
+  }
+  const nextTitle = needsTitle && subject.title ? subject.title : null;
+  if (!cover && !nextTitle) return;
+  let savedCover = false;
+  let changed = false;
   try {
     await runTransaction(db, async () => {
       if (signal.aborted) return;
-      const result = await db.runAsync(`UPDATE bangumi_matches SET cover_uri = ?
-        WHERE series_id = ? AND subject_id = ? AND manual = 0 AND cover_uri IS NULL`, cover, series.id, subject.id);
-      saved = result.changes === 1;
+      if (nextTitle) {
+        const result = await db.runAsync(
+          'UPDATE bangumi_matches SET title = ? WHERE series_id = ? AND subject_id = ? AND manual = 0 AND title IS NULL',
+          nextTitle, series.id, subject.id,
+        );
+        if (result.changes === 1) changed = true;
+      }
+      if (cover) {
+        const result = await db.runAsync(
+          'UPDATE bangumi_matches SET cover_uri = ? WHERE series_id = ? AND subject_id = ? AND manual = 0 AND cover_uri IS NULL',
+          cover, series.id, subject.id,
+        );
+        savedCover = result.changes === 1;
+        if (savedCover) changed = true;
+      }
     });
   } finally {
-    if (!saved) await removeBangumiCover(cover);
+    if (cover && !savedCover) await removeBangumiCover(cover);
   }
-  if (saved && !signal.aborted) await onChanged();
+  if (changed && !signal.aborted) await onChanged();
 }

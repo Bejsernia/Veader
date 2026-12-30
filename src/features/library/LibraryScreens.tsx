@@ -49,7 +49,7 @@ import { IconButton } from '../../ui/components/icon-button';
 import { ProgressBar } from '../../ui/components/progress-bar';
 import { SeriesCard, compactAuthor, formatReadingDuration } from '../shared/library-ui';
 import { BangumiPanel } from './BangumiPanel';
-import { ChapterDownload, downloadState, SeriesDownload, useOfflineFiles } from './offline-controls';
+import { chapterOfflineActions, downloadState, SeriesDownload, useOfflineFiles } from './offline-controls';
 
 function SeriesLibrary({
   series,
@@ -310,6 +310,7 @@ function SeriesDetail({
   const remote = seriesChapters.some(item => item.remotePath);
   const files = useOfflineFiles(remote);
   const [seriesActions, setSeriesActions] = useState(!!manage);
+  const [chapterMenu, setChapterMenu] = useState<StoredChapter>();
   const [editingInfo, setEditingInfo] = useState(false);
   const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
   const [tagName, setTagName] = useState('');
@@ -341,6 +342,7 @@ function SeriesDetail({
       : '本章 ' + Math.round(series.progress * 100) + '%';
   const formats = [...new Set(seriesChapters.map((item) => item.format.toUpperCase()))].join(' / ');
   const mixedFormats = new Set(seriesChapters.map((item) => item.format)).size > 1;
+  const downloadedCount = remote ? seriesChapters.filter((item) => downloadState(item, files) === '已下载').length : 0;
   const readButton = (
     <Button
       label={hasHistory ? '继续阅读' : '开始阅读'}
@@ -349,8 +351,8 @@ function SeriesDetail({
       disabled={!seriesChapters.length}
       style={
         compact
-          ? { borderRadius: tokens.radius.pill, minHeight: 42 }
-          : { alignSelf: 'flex-start', paddingHorizontal: 20, minHeight: 42, borderRadius: tokens.radius.pill }
+          ? { borderRadius: tokens.radius.pill, minHeight: 40 }
+          : { alignSelf: 'flex-start', paddingHorizontal: 20, minHeight: 40, borderRadius: tokens.radius.pill }
       }
     />
   );
@@ -384,8 +386,6 @@ function SeriesDetail({
   );
   const authorTags = tags.filter(tag => tag.kind === 'author');
   const authors = authorTags.filter(tag => series.author?.includes(tag.name));
-  const navBtnBg = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(29,28,34,0.07)';
-  const cardBorder = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(29,28,34,0.06)';
 
   const header = (
     <View style={{ marginBottom: 4 }}>
@@ -401,25 +401,25 @@ function SeriesDetail({
             <View
               style={[
                 StyleSheet.absoluteFill,
-                { backgroundColor: tone.color, opacity: isDark ? 0.22 : 0.14 },
+                { backgroundColor: tone.color, opacity: isDark ? 0.24 : 0.14 },
               ]}
             />
           )}
           {series.coverUri?.startsWith('file://') && (
             <Image
-              blurRadius={24}
+              blurRadius={28}
               source={series.coverUri}
               recyclingKey={series.coverUri}
               contentFit="cover"
               cachePolicy="memory-disk"
-              style={[StyleSheet.absoluteFill, { opacity: isDark ? 0.26 : 0.18 }]}
+              style={[StyleSheet.absoluteFill, { opacity: isDark ? 0.28 : 0.18 }]}
             />
           )}
           <SmoothGradient
             orientation="vertical"
             colors={[
-              withAlpha(tokens.colors.background, isDark ? 0.35 : 0.45),
-              withAlpha(tokens.colors.background, isDark ? 0.88 : 0.90),
+              withAlpha(tokens.colors.background, isDark ? 0.30 : 0.42),
+              withAlpha(tokens.colors.background, isDark ? 0.86 : 0.88),
               tokens.colors.background,
             ]}
             style={StyleSheet.absoluteFill}
@@ -429,52 +429,34 @@ function SeriesDetail({
           style={[
             styles.detailTop,
             {
-              paddingTop: wide ? 12 : insets.top + 8,
+              paddingTop: wide ? 12 : insets.top + 6,
               paddingHorizontal: wide ? 16 : pageInset,
+              marginHorizontal: -12,
+              minHeight: 48,
               alignItems: 'center',
             },
           ]}
         >
-          <View
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 20,
-              backgroundColor: navBtnBg,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <IconButton name="chevron-back" label="返回作品" onPress={back} />
-          </View>
-          <View
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 20,
-              backgroundColor: navBtnBg,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <IconButton name="settings-outline" label="作品设置" onPress={() => setSeriesActions(true)} />
-          </View>
+          <IconButton name="chevron-back" label="返回作品" onPress={back} />
+          <IconButton name="ellipsis-horizontal" label="作品设置" onPress={() => setSeriesActions(true)} />
         </View>
         <View
           style={{
             paddingHorizontal: wide ? 16 : pageInset,
-            paddingTop: 14,
-            paddingBottom: 18,
+            paddingTop: 12,
+            paddingBottom: 20,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 18,
           }}
         >
           <FeaturedCover uri={series.coverUri} title={series.title} width={coverWidth} />
-          <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-            <Text style={[tokens.typography.workTitle, { color: tokens.colors.text }]}>{series.title}</Text>
+          <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+            <Text style={{ fontSize: 22, lineHeight: 28, fontWeight: '700', letterSpacing: -0.3, color: tokens.colors.text }}>
+              {series.title}
+            </Text>
             {!!series.author && (
-              <Text numberOfLines={2} style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
+              <Text numberOfLines={2} style={{ fontSize: 14, lineHeight: 19, color: tokens.colors.mutedText }}>
                 {authors.length ? authors.map((tag, index) => (
                   <Text key={tag.id} accessibilityRole="link" onPress={() => openCategory(tag)}>
                     {index ? '、' : ''}{tag.name}
@@ -489,7 +471,15 @@ function SeriesDetail({
             <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
               {[formats, '共 ' + seriesChapters.length + ' 卷'].filter(Boolean).join(' · ')}
             </Text>
-            {!compact && <View style={{ marginTop: 6 }}>{readButton}</View>}
+            {hasHistory && (
+              <View style={{ gap: 5, marginTop: 4 }}>
+                <Text numberOfLines={1} style={[tokens.typography.caption, { color: tokens.colors.accentText, fontWeight: '600' }]}>
+                  {'正读 · 第 ' + (series.currentChapterNumber || 1) + ' 卷 · ' + position}
+                </Text>
+                <ProgressBar value={series.progress} color={tokens.colors.accent} height={2.5} />
+              </View>
+            )}
+            {!compact && <View style={{ marginTop: 8 }}>{readButton}</View>}
           </View>
         </View>
         {compact && (
@@ -498,65 +488,30 @@ function SeriesDetail({
           </View>
         )}
       </View>
-      <View style={{ paddingHorizontal: wide ? 4 : pageInset, gap: 12 }}>
-        {hasHistory && (
-          <View
-            style={{
-              backgroundColor: tokens.colors.surface,
-              borderRadius: tokens.radius.lg,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: cardBorder,
-              padding: 14,
-              gap: 8,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
-              <Ionicons name="bookmark" size={14} color={tokens.colors.accent} />
-              <Text
-                numberOfLines={1}
-                style={[tokens.typography.supporting, { flex: 1, color: tokens.colors.text, fontWeight: '500' }]}
-              >
-                {chapter?.chapterTitle || '第 ' + (series.currentChapterNumber || 1) + ' 章'}
+      {(!series.bangumi || !!series.bangumi?.summary || tags.some((tag) => tag.kind === 'general')) && (
+        <View style={{ paddingHorizontal: wide ? 4 : pageInset, gap: 12, paddingTop: 4 }}>
+          {!series.bangumi && (
+            <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
+              {series.bangumiPaused ? '已暂停自动匹配' : '无法自动匹配书籍数据'}{'  '}
+              <Text accessibilityRole="button" onPress={openMatch} style={{ color: tokens.colors.accentText }}>
+                搜索匹配
               </Text>
-              <Text
-                style={[
-                  tokens.typography.caption,
-                  { color: tokens.colors.accentText, fontWeight: '600', fontVariant: ['tabular-nums'] },
-                ]}
-              >
-                {position}
-              </Text>
-            </View>
-            <ProgressBar value={series.progress} color={tokens.colors.accent} height={4} />
-          </View>
-        )}
-        {!series.bangumi && (
-          <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText }]}>
-            {series.bangumiPaused ? '已暂停自动匹配' : '无法自动匹配书籍数据'}{'  '}
-            <Text accessibilityRole="button" onPress={openMatch} style={{ color: tokens.colors.accentText }}>
-              搜索匹配
             </Text>
-          </Text>
-        )}
-        {!!series.bangumi?.summary && (
-          <PressableScale accessibilityRole="button" accessibilityLabel={showSummary ? '收起简介' : '展开简介'}
-            onPress={() => setShowSummary(!showSummary)}>
-            <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText, lineHeight: 20 }]}
-              numberOfLines={showSummary ? undefined : 3}>{series.bangumi.summary}</Text>
-          </PressableScale>
-        )}
-        {tags.some((tag) => tag.kind === 'general') && (
-          <View style={[styles.tagList, { marginTop: 0 }]}>
-            {tags.filter((tag) => tag.kind === 'general').map(renderTag)}
-          </View>
-        )}
-      </View>
+          )}
+          {!!series.bangumi?.summary && (
+            <PressableScale accessibilityRole="button" accessibilityLabel={showSummary ? '收起简介' : '展开简介'}
+              onPress={() => setShowSummary(!showSummary)}>
+              <Text style={[tokens.typography.supporting, { color: tokens.colors.mutedText, lineHeight: 20 }]}
+                numberOfLines={showSummary ? undefined : 3}>{series.bangumi.summary}</Text>
+            </PressableScale>
+          )}
+          {tags.some((tag) => tag.kind === 'general') && (
+            <View style={[styles.tagList, { marginTop: 0 }]}>
+              {tags.filter((tag) => tag.kind === 'general').map(renderTag)}
+            </View>
+          )}
+        </View>
+      )}
     </View>
   );
 
@@ -588,31 +543,67 @@ function SeriesDetail({
           ListHeaderComponent={
             <>
               {!wide && header}
-              <View style={{ paddingHorizontal: wide ? 0 : pageInset, marginTop: remote ? 12 : 0 }}>
-                {remote && <SeriesDownload chapters={seriesChapters} files={files} />}
-                <SectionHeader title="目录" compact={remote} />
+              <View style={{ paddingHorizontal: wide ? 0 : pageInset }}>
+                <SectionHeader
+                  title="目录"
+                  trailing={
+                    <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
+                      {downloadedCount > 0
+                        ? seriesChapters.length + ' 卷 · 已离线 ' + downloadedCount
+                        : seriesChapters.length + ' 卷'}
+                    </Text>
+                  }
+                />
               </View>
             </>
           }
           ListEmptyComponent={<EmptyState title="尚未找到章节" />}
           renderItem={({ item: chapter, index }) => (
-            <View style={{ paddingHorizontal: wide ? 0 : pageInset }}>
-              <View style={groupRow(index, seriesChapters.length, tokens, isDark)}>
-                <ChapterRow
-                  number={chapter.chapterNumber}
-                  title={chapter.chapterTitle}
-                  meta={[mixedFormats ? chapter.format.toUpperCase() : '', chapter.remotePath && downloadState(chapter, files)].filter(Boolean).join(' · ')}
-                  progress={chapter.progress}
-                  current={chapter.id === series.currentChapterId}
-                  divider={index < seriesChapters.length - 1}
-                  trailing={chapter.remotePath ? <ChapterDownload item={chapter} files={files} /> : undefined}
-                  onPress={() => openChapter(chapter)}
-                />
-              </View>
-            </View>
+            <ChapterRow
+              inset={wide ? 0 : pageInset}
+              number={chapter.chapterNumber}
+              title={chapter.chapterTitle}
+              meta={[mixedFormats ? chapter.format.toUpperCase() : '', chapter.remotePath && downloadState(chapter, files)].filter(Boolean).join(' · ')}
+              progress={chapter.progress}
+              current={chapter.id === series.currentChapterId}
+              divider={index < seriesChapters.length - 1}
+              onPress={() => openChapter(chapter)}
+              onLongPress={chapter.remotePath ? () => { lightImpact(); setChapterMenu(chapter); } : undefined}
+            />
           )}
         />
       </View>
+      <FloatingPanel visible={!!chapterMenu} onClose={() => setChapterMenu(undefined)}>
+        {chapterMenu && (
+          <ScrollView style={{ flexShrink: 1 }}>
+            <PanelHeader
+              title={chapterMenu.chapterTitle}
+              trailing={<IconButton name="close" label="关闭操作" onPress={() => setChapterMenu(undefined)} />}
+            />
+            <SettingsGroup>
+              <SettingsRow
+                title={chapterMenu.id === series.currentChapterId ? '继续阅读' : '开始阅读'}
+                onPress={() => {
+                  const target = chapterMenu;
+                  setChapterMenu(undefined);
+                  openChapter(target);
+                }}
+              />
+              {chapterOfflineActions(chapterMenu, files).map((action) => (
+                <SettingsRow
+                  key={action.key}
+                  title={action.title}
+                  titleStyle={action.destructive ? { color: tokens.colors.danger } : undefined}
+                  onPress={() => {
+                    setChapterMenu(undefined);
+                    action.onPress();
+                  }}
+                />
+              ))}
+            </SettingsGroup>
+          </ScrollView>
+        )}
+      </FloatingPanel>
       <FloatingPanel visible={seriesActions} onClose={closeActions} maxHeight="80%">
         <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
           <PanelHeader
@@ -631,6 +622,7 @@ function SeriesDetail({
                   onPress={openMatch}
                 />
                 <SettingsRow title="修改作品信息" onPress={() => setEditingInfo(true)} />
+                {remote && <SeriesDownload chapters={seriesChapters} files={files} />}
               </>
             ) : (
               <>

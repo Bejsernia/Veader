@@ -16,7 +16,7 @@ import { useTheme } from '../../ui/theme';
 
 const CATALOG_PAGE = 12;
 const matchOptions = [
-  ['author', '作者'], ['cover', '封面'], ['summary', '简介'], ['tags', '标签'], ['catalog', '卷册'],
+  ['title', '书名'], ['author', '作者'], ['cover', '封面'], ['summary', '简介'], ['tags', '标签'], ['catalog', '卷册'],
 ] as const;
 
 function Candidate({ subject, onPress }: { subject: BangumiSubject; onPress?: () => void }) {

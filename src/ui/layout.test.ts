@@ -34,6 +34,6 @@ it('caps wide covers and reduces density for large text', () => {
 });
 
 it('reserves room for enlarged tab labels without reducing the touch area', () => {
-  expect(navigationHeight(1)).toBe(74);
+  expect(navigationHeight(1)).toBe(58);
   expect(navigationHeight(2)).toBeGreaterThanOrEqual(navigationHeight(1) + 18);
 });

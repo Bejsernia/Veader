@@ -147,6 +147,18 @@ export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: 
     onExitTag?.();
   };
   useEffect(() => {
+    if (!initialTag) return;
+    setSelected({
+      id: -initialTag.id,
+      name: initialTag.name,
+      tags: [initialTag],
+      bookCount: 0,
+      createdAt: 0,
+      updatedAt: 0,
+      automatic: true,
+    });
+  }, [initialTag]);
+  useEffect(() => {
     if (!selected) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       closeCategory();

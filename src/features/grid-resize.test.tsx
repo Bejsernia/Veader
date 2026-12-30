@@ -165,6 +165,18 @@ it('opens matching categories directly from detail author and topic links', asyn
   expect(category.UNSAFE_getByType(FlatList).props.data).toEqual([book]);
 });
 
+it('switches the selected category when initialTag changes on a mounted CategoriesScreen', async () => {
+  const tagA: LibraryTag = { id: 21, name: '标签甲', kind: 'general', sources: ['bangumi'] };
+  const tagB: LibraryTag = { id: 22, name: '标签乙', kind: 'general', sources: ['bangumi'] };
+  const bookA = { id: 1, title: '甲书', author: '作者', tags: [tagA], currentChapterId: null } as LibrarySeries;
+  const bookB = { id: 2, title: '乙书', author: '作者', tags: [tagB], currentChapterId: null } as LibrarySeries;
+  const screen = render(<CategoriesScreen series={[bookA, bookB]} openSeries={jest.fn()} initialTag={tagA} />);
+  expect(await screen.findByText('标签甲')).toBeTruthy();
+  screen.rerender(<CategoriesScreen series={[bookA, bookB]} openSeries={jest.fn()} initialTag={tagB} />);
+  expect(await screen.findByText('标签乙')).toBeTruthy();
+  expect(screen.UNSAFE_getByType(FlatList).props.data).toEqual([bookB]);
+});
+
 it.each([true, false].flatMap(dark => [320, 390, 768, 1024].flatMap(width =>
   [1, 1.3, 2].map(fontScale => ({ dark, width, fontScale })))))
 ('keeps remote reading and download actions separate at $width dp, scale $fontScale, dark=$dark', async ({dark,width,fontScale}) => {
@@ -175,10 +187,14 @@ it.each([true, false].flatMap(dark => [320, 390, 768, 1024].flatMap(width =>
   const open = jest.fn();
   const detail = render(<SeriesDetail series={series} chapters={[chapter as any]} back={jest.fn()} openChapter={open}
     continueReading={jest.fn()} uploadCover={jest.fn()} openCategory={jest.fn()} />);
-  expect(await detail.findByText('离线下载')).toBeTruthy();
-  expect(detail.getByLabelText('下载第 1 章')).toBeTruthy();
+  // Offline download now lives inside 作品设置 and chapter long-press sheet.
+  expect(detail.queryByText('离线下载')).toBeNull();
   fireEvent.press(detail.getByLabelText('打开第 1 章：远程章节'));
   expect(open).toHaveBeenCalledWith(chapter);
+  fireEvent(detail.getByLabelText('打开第 1 章：远程章节'), 'onLongPress');
+  expect(await detail.findByText('下载到本地')).toBeTruthy();
+  fireEvent.press(detail.getByLabelText('作品设置'));
+  expect(await detail.findByText('离线下载')).toBeTruthy();
   detail.unmount();
   const shelf = render(<SeriesLibrary series={[{...series,currentChapterId:3,chapterCount:2,progress:0.5}]}
     importing={false} refreshLibraries={jest.fn()} openSeries={jest.fn()} continueSeries={jest.fn()} openSources={jest.fn()} />);

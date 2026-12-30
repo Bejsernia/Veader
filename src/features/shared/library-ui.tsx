@@ -29,11 +29,16 @@ export function readingPosition(series: LibrarySeries) {
     '%'
   );
 }
+export function compactPosition(series: LibrarySeries) {
+  if (series.currentChapterId === null) return series.chapterCount > 1 ? series.chapterCount + ' 卷' : '未读';
+  if (series.currentChapterNumber === series.chapterCount && series.progress >= 1) return '已读完';
+  return '第 ' + (series.currentChapterNumber || 1) + '/' + series.chapterCount + ' 卷';
+}
 function SeriesProgress({ series }: { series: LibrarySeries }) {
   const { tokens } = useTheme();
   return (
-    <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
-      {readingPosition(series)}
+    <Text numberOfLines={1} style={{ fontSize: 11.5, lineHeight: 16, fontVariant: ['tabular-nums'], color: tokens.colors.mutedText }}>
+      {compactPosition(series)}
     </Text>
   );
 }
@@ -54,12 +59,14 @@ export function SeriesCard({
   naturalCover?: boolean;
   coverFit?: 'contain' | 'cover';
 }) {
+  const showProgress = series.currentChapterId !== null && series.progress > 0 && series.progress < 1;
   return (
     <BookCard
       naturalCover={naturalCover}
       coverFit={coverFit}
       title={series.title}
       coverUri={series.coverUri}
+      progress={showProgress ? series.progress : undefined}
       index={index}
       onLongPress={onLongPress} onPress={onPress}
       footer={<SeriesProgress series={series} />}

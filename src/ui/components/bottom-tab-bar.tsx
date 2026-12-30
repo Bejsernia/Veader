@@ -1,5 +1,4 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { SelectionTrack } from './motion-views';
 import { SmoothGradient, withAlpha } from './smooth-gradient';
 import React from 'react';
 import { useTabLayout } from '../tab-layout';
@@ -30,97 +29,89 @@ export function BottomTabBar({ tabs, value, onChange }: Props) {
       {!rail && !hideTabs && (
         <SmoothGradient
           orientation="vertical"
-          colors={[withAlpha(tokens.colors.background, 0), withAlpha(tokens.colors.background, 0.92)]}
+          colors={[withAlpha(tokens.colors.background, 0), withAlpha(tokens.colors.background, 0.94)]}
           style={{ position: 'absolute', left: 0, right: 0, bottom: bottomSpace, height: 14 }}
         />
       )}
-    <View
-      onLayout={rail ? (event) => setRailHeight(event.nativeEvent.layout.height) : undefined}
-      style={{
-        position: 'absolute',
-        left: 0,
-        top: rail ? 0 : undefined,
-        bottom: 0,
-        width: rail ? railWidth : '100%',
-        height: rail ? undefined : bottomSpace,
-        alignSelf: 'stretch',
-        overflow: 'hidden',
-        borderTopWidth: rail ? 0 : 0.5,
-        borderRightWidth: rail ? 0.5 : 0,
-        borderRightColor: borderColor,
-        borderTopColor: borderColor,
-        backgroundColor: hideTabs ? 'transparent' : tokens.colors.surface,
-      }}
-    >
-      {!hideTabs && (
-        <View
-          style={{
-            position: 'absolute',
-            top: 0,
-            right: 0,
-            bottom: 0,
-            left: 0,
-            flexDirection: rail ? 'column' : 'row',
-            paddingTop: tokens.spacing.sm,
-            paddingBottom: Math.max(insets.bottom, tokens.spacing.sm),
-          }}
-        >
-          {!rail && <SelectionTrack tab index={tabs.findIndex((t) => t.key === value)} count={tabs.length} />}
-          {tabs.map((tab) => {
-            const active = tab.key === value;
-            return (
-              <View key={tab.key} style={{ flex: 1, minWidth: 0, alignSelf: 'stretch' }}>
-                <PressableScale
-                  accessibilityRole="tab"
-                  accessibilityLabel={tab.label}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => onChange(tab.key)}
-                  style={{
-                    flex: 1,
-                    width: '100%',
-                    minWidth: 0,
-                    minHeight: rail ? 48 : 52,
-                    alignItems: 'center',
-                    justifyContent: rail ? 'center' : 'flex-start',
-                    gap: rail ? 2 : 4,
-                  }}
-                >
-                  <View
+      <View
+        onLayout={rail ? (event) => setRailHeight(event.nativeEvent.layout.height) : undefined}
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: rail ? 0 : undefined,
+          bottom: 0,
+          width: rail ? railWidth : '100%',
+          height: rail ? undefined : bottomSpace,
+          alignSelf: 'stretch',
+          overflow: 'hidden',
+          borderTopWidth: rail ? 0 : 0.5,
+          borderRightWidth: rail ? 0.5 : 0,
+          borderRightColor: borderColor,
+          borderTopColor: borderColor,
+          backgroundColor: hideTabs
+            ? 'transparent'
+            : withAlpha(tokens.colors.background, isDark ? 0.94 : 0.96),
+        }}
+      >
+        {!hideTabs && (
+          <View
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              flexDirection: rail ? 'column' : 'row',
+              paddingTop: rail ? tokens.spacing.sm : 6,
+              paddingBottom: Math.max(insets.bottom, 6),
+            }}
+          >
+            {tabs.map((tab) => {
+              const active = tab.key === value;
+              const tint = active ? tokens.colors.primary : tokens.colors.mutedText;
+              return (
+                <View key={tab.key} style={{ flex: 1, minWidth: 0, alignSelf: 'stretch' }}>
+                  <PressableScale
+                    scale={0.94}
+                    accessibilityRole="tab"
+                    accessibilityLabel={tab.label}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => onChange(tab.key)}
                     style={{
-                      width: 52,
-                      backgroundColor: rail && active ? tokens.colors.selectedContainer : undefined,
-                      height: 30,
-                      borderRadius: 15,
-                      overflow: 'hidden',
+                      flex: 1,
+                      width: '100%',
+                      minWidth: 0,
+                      minHeight: 44,
                       alignItems: 'center',
                       justifyContent: 'center',
+                      gap: 2,
                     }}
                   >
                     <Ionicons
                       name={active ? (tab.activeIcon ?? tab.icon) : tab.icon}
-                      size={21}
-                      color={active ? tokens.colors.primary : tokens.colors.mutedText}
+                      size={22}
+                      color={tint}
                     />
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      alignSelf: 'stretch',
-                      textAlign: 'center',
-                      color: active ? tokens.colors.primary : tokens.colors.mutedText,
-                      ...tokens.typography.caption,
-                      fontWeight: active ? '600' : '400',
-                    }}
-                  >
-                    {tab.label}
-                  </Text>
-                </PressableScale>
-              </View>
-            );
-          })}
-        </View>
-      )}
-    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        alignSelf: 'stretch',
+                        textAlign: 'center',
+                        color: tint,
+                        fontSize: 10.5,
+                        lineHeight: 14,
+                        fontWeight: active ? '600' : '400',
+                      }}
+                    >
+                      {tab.label}
+                    </Text>
+                  </PressableScale>
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </View>
     </>
   );
 }

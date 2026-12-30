@@ -126,7 +126,7 @@ it('prefills search, previews volume names and applies the selected metadata in 
   fireEvent.press(page.getByLabelText('一键应用'));
   await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
   expect(applyBangumi).toHaveBeenCalledWith(series, expect.objectContaining({ id: 3510, catalog: expect.any(Array) }), {
-    catalog: true, author: true, cover: true, tags: true, summary: true,
+    title: true, catalog: true, author: true, cover: true, tags: true, summary: true,
   });
 });
 
@@ -135,7 +135,7 @@ it('keeps the preview available after an error and allows explicit author replac
   const page = render(<BangumiPanel series={series} onClose={jest.fn()} onChanged={jest.fn()} />);
   fireEvent.changeText(page.getByLabelText('书名、Bangumi 链接或 ID'), '3510');
   fireEvent.press(page.getByLabelText('搜索 Bangumi'));
-  for (const name of ['作者', '封面', '简介', '标签', '卷册']) {
+  for (const name of ['书名', '作者', '封面', '简介', '标签', '卷册']) {
     expect((await page.findByLabelText('应用' + name)).props.accessibilityState.checked).toBe(true);
   }
   fireEvent.press(page.getByLabelText('应用作者'));
