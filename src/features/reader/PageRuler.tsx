@@ -15,10 +15,22 @@ import { SmoothGradient, withAlpha } from '../../ui/components/smooth-gradient';
 import { lightImpact, selectionTick } from '../../ui/haptics';
 import { useTheme } from '../../ui/theme';
 
-const SNAP_SPRING = { damping: 22, stiffness: 360, mass: 0.55 };
-const HALF_SPAN = 34;
+const SNAP_SPRING = { damping: 30, stiffness: 420, mass: 0.5 };
+const PERIODIC_THRESHOLD = 60;
+const LABEL_HALF_SPAN = 120;
 const LABEL_WIDTH = 48;
 const LABEL_HALF = LABEL_WIDTH / 2;
+const CURTAIN_WIDTH = 600;
+
+function computeVisualPx(rawPx: number, isDragging: boolean, step: number) {
+  'worklet';
+  if (!isDragging) return rawPx;
+  const rawGroup = rawPx / step;
+  const nearest = Math.round(rawGroup);
+  const frac = rawGroup - nearest;
+  const sign = frac < 0 ? -1 : 1;
+  return (nearest + sign * (Math.pow(Math.min(1, Math.abs(frac) * 2), 1.32) / 2)) * step;
+}
 
 type Props = {
   layout: ReturnType<typeof spreadLayout>;
@@ -52,6 +64,12 @@ export function PageRuler({
   const originPx = origin * step;
   const isLtr = layout.firstPage(0) === 0;
   const enabled = layout.groupCount > 1;
+  const usePeriodic = layout.groupCount > PERIODIC_THRESHOLD;
+  const phase = isLtr ? 9 : (maxGroup + 1) % 10;
+  const phasePx = phase * step;
+  const periodPx = 10 * step;
+  const periodicHalf = 40 * step + 20;
+
   const [windowCenter, setWindowCenter] = React.useState(origin);
   const windowCenterRef = React.useRef(origin);
   const liveGroupRef = React.useRef(origin);
@@ -70,6 +88,7 @@ export function PageRuler({
   const lastTick = useSharedValue(origin);
   const finishedRef = React.useRef(false);
   const lastHapticRef = React.useRef(0);
+  const lastPreviewRef = React.useRef(0);
 
   React.useEffect(() => {
     originSv.value = origin;
@@ -101,28 +120,37 @@ export function PageRuler({
     if (value) {
       finishedRef.current = false;
       lastHapticRef.current = 0;
+      lastPreviewRef.current = 0;
     }
   }, [dragging]);
 
   const onTick = React.useCallback((rounded: number) => {
-    liveGroupRef.current = rounded;
-    preview(layout.firstPage(rounded));
-    if (Math.abs(rounded - windowCenterRef.current) >= 10) {
-      windowCenterRef.current = rounded;
-      setWindowCenter(rounded);
-    }
+    // 1. Fire native haptic FIRST so React state updates never delay the motor click.
+    const now = Date.now();
     const logical = isLtr ? rounded : layout.groupCount - 1 - rounded;
     const pageNum = logical + 1;
     const isMajor = logical === 0 || logical === maxGroup || pageNum % 5 === 0;
-    const now = Date.now();
-    if (isMajor && now - lastHapticRef.current >= 22) {
+    if (isMajor && now - lastHapticRef.current >= 18) {
       lastHapticRef.current = now;
       lightImpact();
-    } else if (!isMajor && now - lastHapticRef.current >= 36) {
+    } else if (!isMajor && now - lastHapticRef.current >= 28) {
       lastHapticRef.current = now;
       selectionTick();
     }
-  }, [isLtr, layout, maxGroup, preview]);
+
+    // 2. Update live preview (throttled during rapid coasting).
+    liveGroupRef.current = rounded;
+    if (lastPreviewRef.current === 0 || now - lastPreviewRef.current >= 32) {
+      lastPreviewRef.current = now;
+      preview(layout.firstPage(rounded));
+    }
+
+    // 3. Re-window labels rarely (only for long chapters).
+    if (usePeriodic && Math.abs(rounded - windowCenterRef.current) >= 40) {
+      windowCenterRef.current = rounded;
+      setWindowCenter(rounded);
+    }
+  }, [isLtr, layout, maxGroup, preview, usePeriodic]);
 
   const finish = React.useCallback((commit: boolean, targetGroup: number) => {
     if (finishedRef.current) return;
@@ -152,16 +180,30 @@ export function PageRuler({
     callbacksRef.current.finish(commit, targetGroup);
   }, []);
 
+  const checkTickCrossing = React.useCallback((px: number) => {
+    'worklet';
+    const pos = px / step;
+    const prev = lastTick.value;
+    let crossed = prev;
+    if (pos >= prev + 0.94) {
+      crossed = Math.min(maxGroupSv.value, Math.floor(pos + 0.06));
+    } else if (pos <= prev - 0.94) {
+      crossed = Math.max(0, Math.ceil(pos - 0.06));
+    }
+    if (crossed !== prev) {
+      lastTick.value = crossed;
+      runOnJS(jsOnTick)(crossed);
+    }
+  }, [jsOnTick, lastTick, maxGroupSv, step]);
+
   useAnimatedReaction(
-    () => Math.round(offsetPx.value / step),
-    (rounded) => {
-      if (coasting.value && rounded !== lastTick.value) {
-        const clamped = Math.min(maxGroupSv.value, Math.max(0, rounded));
-        lastTick.value = clamped;
-        runOnJS(jsOnTick)(clamped);
+    () => offsetPx.value,
+    (px) => {
+      if (coasting.value) {
+        checkTickCrossing(px);
       }
     },
-    [coasting, jsOnTick, lastTick, maxGroupSv, offsetPx, step],
+    [checkTickCrossing, coasting, offsetPx],
   );
 
   const pan = React.useMemo(
@@ -196,11 +238,7 @@ export function PageRuler({
           const gain = speed < 0.6 ? 1 : Math.min(2.8, 1 + (speed - 0.6) * 0.9);
           const nextPx = Math.min(maxPxSv.value, Math.max(0, offsetPx.value + dx * gain));
           offsetPx.value = nextPx;
-          const rounded = Math.min(maxGroupSv.value, Math.max(0, Math.round(nextPx / step)));
-          if (rounded !== lastTick.value) {
-            lastTick.value = rounded;
-            runOnJS(jsOnTick)(rounded);
-          }
+          checkTickCrossing(nextPx);
         })
         .onEnd((event, success) => {
           'worklet';
@@ -228,11 +266,11 @@ export function PageRuler({
             'worklet';
             const target = Math.min(maxGroupSv.value, Math.max(0, Math.round(px / step)));
             const targetPx = target * step;
-            if (target !== lastTick.value) {
-              lastTick.value = target;
-              runOnJS(jsOnTick)(target);
-            }
             if (Math.abs(offsetPx.value - targetPx) < 0.5) {
+              if (target !== lastTick.value) {
+                lastTick.value = target;
+                runOnJS(jsOnTick)(target);
+              }
               offsetPx.value = targetPx;
               coasting.value = false;
               runOnJS(jsFinish)(true, target);
@@ -280,6 +318,7 @@ export function PageRuler({
         }),
     [
       activeDrag,
+      checkTickCrossing,
       coasting,
       enabled,
       gestureId,
@@ -301,31 +340,77 @@ export function PageRuler({
 
   const stripStyle = useAnimatedStyle(() => {
     'worklet';
-    const rawPx = offsetPx.value;
-    let visualPx = rawPx;
-    if (activeDrag.value) {
-      const rawGroup = rawPx / step;
-      const nearest = Math.round(rawGroup);
-      const frac = rawGroup - nearest;
-      const sign = frac < 0 ? -1 : 1;
-      visualPx = (nearest + sign * (Math.pow(Math.min(1, Math.abs(frac) * 2), 1.32) / 2)) * step;
-    }
+    const visualPx = computeVisualPx(offsetPx.value, activeDrag.value, step);
     return {
       transform: [{ translateX: -visualPx }],
     };
   }, [step]);
 
-  const currentNow = layout.firstPage(liveGroupRef.current) + 1;
-  const startGroup = Math.max(0, windowCenter - HALF_SPAN);
-  const endGroup = Math.min(maxGroup, windowCenter + HALF_SPAN);
-  const visibleGroups: number[] = [];
-  for (let g = startGroup; g <= endGroup; g += 1) {
-    visibleGroups.push(g);
-  }
+  const periodicStyle = useAnimatedStyle(() => {
+    'worklet';
+    const visualPx = computeVisualPx(offsetPx.value, activeDrag.value, step);
+    const shift = (((visualPx - phasePx) % periodPx) + periodPx) % periodPx;
+    return {
+      transform: [{ translateX: -shift }],
+    };
+  }, [phasePx, periodPx, step]);
+
+  const leftMaskStyle = useAnimatedStyle(() => {
+    'worklet';
+    const visualPx = computeVisualPx(offsetPx.value, activeDrag.value, step);
+    return {
+      transform: [{ translateX: -visualPx - 1.5 }],
+    };
+  }, [step]);
+
+  const rightMaskStyle = useAnimatedStyle(() => {
+    'worklet';
+    const visualPx = computeVisualPx(offsetPx.value, activeDrag.value, step);
+    return {
+      transform: [{ translateX: maxPx - visualPx + 1.5 }],
+    };
+  }, [maxPx, step]);
 
   const tallColor = isDark ? 'rgba(255,255,255,0.54)' : 'rgba(29,28,34,0.46)';
   const mediumColor = isDark ? 'rgba(255,255,255,0.34)' : 'rgba(29,28,34,0.30)';
   const shortColor = isDark ? 'rgba(255,255,255,0.20)' : 'rgba(29,28,34,0.18)';
+
+  const periodicTicks = React.useMemo(() => {
+    if (!usePeriodic) return null;
+    const nodes: React.ReactNode[] = [];
+    for (let k = -30; k <= 39; k += 1) {
+      const mod = ((k % 10) + 10) % 10;
+      const isTall = mod === 0;
+      const isMedium = mod === 5;
+      const tickWidth = isTall ? 2 : isMedium ? 1.5 : 1;
+      const tickHeight = isTall ? 20 : isMedium ? 14 : 8;
+      const tickColor = isTall ? tallColor : isMedium ? mediumColor : shortColor;
+      nodes.push(
+        <View
+          key={k}
+          testID={`ruler-periodic-tick-${k}`}
+          style={{
+            position: 'absolute',
+            top: 28 - tickHeight,
+            left: periodicHalf + k * step - tickWidth / 2,
+            width: tickWidth,
+            height: tickHeight,
+            borderRadius: tickWidth / 2,
+            backgroundColor: tickColor,
+          }}
+        />,
+      );
+    }
+    return nodes;
+  }, [mediumColor, periodicHalf, shortColor, step, tallColor, usePeriodic]);
+
+  const currentNow = layout.firstPage(liveGroupRef.current) + 1;
+  const startGroup = usePeriodic ? Math.max(0, windowCenter - LABEL_HALF_SPAN) : 0;
+  const endGroup = usePeriodic ? Math.min(maxGroup, windowCenter + LABEL_HALF_SPAN) : maxGroup;
+  const visibleGroups: number[] = [];
+  for (let g = startGroup; g <= endGroup; g += 1) {
+    visibleGroups.push(g);
+  }
 
   return (
     <GestureDetector gesture={pan}>
@@ -342,6 +427,55 @@ export function PageRuler({
         }}
         style={{ height: 54, overflow: 'hidden', position: 'relative' }}
       >
+        {usePeriodic && (
+          <>
+            <Animated.View
+              testID="ruler-periodic-ticks"
+              pointerEvents="none"
+              style={[
+                {
+                  position: 'absolute',
+                  left: '50%',
+                  marginLeft: -periodicHalf,
+                  top: 0,
+                  height: 28,
+                  width: periodicHalf * 2,
+                },
+                periodicStyle,
+              ]}
+            >
+              {periodicTicks}
+            </Animated.View>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                {
+                  position: 'absolute',
+                  right: '50%',
+                  top: 0,
+                  height: 28,
+                  width: CURTAIN_WIDTH,
+                  backgroundColor: fadeBg,
+                },
+                leftMaskStyle,
+              ]}
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                {
+                  position: 'absolute',
+                  left: '50%',
+                  top: 0,
+                  height: 28,
+                  width: CURTAIN_WIDTH,
+                  backgroundColor: fadeBg,
+                },
+                rightMaskStyle,
+              ]}
+            />
+          </>
+        )}
         <Animated.View
           testID="ruler-strip"
           style={[
@@ -356,6 +490,34 @@ export function PageRuler({
             stripStyle,
           ]}
         >
+          {usePeriodic && (
+            <>
+              <View
+                testID="ruler-endpoint-start"
+                style={{
+                  position: 'absolute',
+                  top: 8,
+                  left: LABEL_HALF - 1,
+                  width: 2,
+                  height: 20,
+                  borderRadius: 1,
+                  backgroundColor: tallColor,
+                }}
+              />
+              <View
+                testID="ruler-endpoint-end"
+                style={{
+                  position: 'absolute',
+                  top: 8,
+                  left: LABEL_HALF + maxPx - 1,
+                  width: 2,
+                  height: 20,
+                  borderRadius: 1,
+                  backgroundColor: tallColor,
+                }}
+              />
+            </>
+          )}
           {visibleGroups.map((group) => {
             const logical = isLtr ? group : maxGroup - group;
             const pageNum = logical + 1;
@@ -373,23 +535,24 @@ export function PageRuler({
               ((layout.groupCount <= 25 ? pageNum % 5 === 0 : pageNum % 10 === 0) &&
                 logical >= (double ? 2 : 4) &&
                 maxGroup - logical >= (double ? 3 : 5));
+            if (usePeriodic && !showLabel) return null;
             const first = layout.firstPage(group) + 1;
-            const dist = Math.abs(group - windowCenter);
-            const opacity = Math.max(0.2, 1 - dist * 0.045);
             return (
               <React.Fragment key={group}>
-                <View
-                  testID={`ruler-tick-${group}`}
-                  style={{
-                    position: 'absolute',
-                    top: 28 - tickHeight,
-                    left: LABEL_HALF + group * step - tickWidth / 2,
-                    width: tickWidth,
-                    height: tickHeight,
-                    borderRadius: tickWidth / 2,
-                    backgroundColor: tickColor,
-                  }}
-                />
+                {!usePeriodic && (
+                  <View
+                    testID={`ruler-tick-${group}`}
+                    style={{
+                      position: 'absolute',
+                      top: 28 - tickHeight,
+                      left: LABEL_HALF + group * step - tickWidth / 2,
+                      width: tickWidth,
+                      height: tickHeight,
+                      borderRadius: tickWidth / 2,
+                      backgroundColor: tickColor,
+                    }}
+                  />
+                )}
                 {showLabel && (
                   <Text
                     numberOfLines={1}
@@ -405,7 +568,7 @@ export function PageRuler({
                       fontVariant: ['tabular-nums'],
                       fontWeight: '500',
                       fontSize: 11,
-                      opacity,
+                      opacity: 0.72,
                       color,
                     }}
                   >

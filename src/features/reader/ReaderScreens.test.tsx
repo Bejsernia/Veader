@@ -480,7 +480,7 @@ it('uses pixel-domain decay inertia on fast flick, holds exact page on pause/mod
   expect(decaySpy).not.toHaveBeenCalled();
   expect(seek).toHaveBeenCalledWith(7);
 
-  // Slow release off-integer -> NO decay, snaps via withSpring
+  // Slow release off-integer -> NO decay, snaps via critically damped withSpring
   decaySpy.mockClear();
   springSpy.mockClear();
   nowSpy.mockReturnValue(4000);
@@ -492,12 +492,80 @@ it('uses pixel-domain decay inertia on fast flick, holds exact page on pause/mod
   expect(decaySpy).not.toHaveBeenCalled();
   expect(springSpy).toHaveBeenCalledWith(
     expect.any(Number),
-    expect.objectContaining({ damping: 22, stiffness: 360, mass: 0.55 }),
+    expect.objectContaining({ damping: 30, stiffness: 420, mass: 0.5 }),
     expect.any(Function),
   );
   nowSpy.mockRestore();
   decaySpy.mockRestore();
   springSpy.mockRestore();
+});
+
+it('fires haptics only when a tick crosses the center needle, not halfway between ticks', () => {
+  const screen = render(
+    <ReaderMenu
+      visible
+      comic={{ pages: Array(30), title: 'Crossing' } as any}
+      currentPage={5}
+      readingDirection="ltr"
+      notch={false}
+      sliderDraggingRef={{ current: false }}
+      back={jest.fn()}
+      openDirectory={jest.fn()}
+      openSettings={jest.fn()}
+      onSeek={jest.fn()}
+    />,
+  );
+  const pan = rulerPan(screen);
+  jest.mocked(Haptics.selectionAsync).mockClear();
+  jest.mocked(Haptics.impactAsync).mockClear();
+  act(() => {
+    pan.onStart({ translationX: 0, velocityX: 0 });
+    pan.onUpdate({ translationX: -5, velocityX: -30 }); // halfway between ticks 5 and 6
+  });
+  expect(Haptics.selectionAsync).not.toHaveBeenCalled();
+  expect(Haptics.impactAsync).not.toHaveBeenCalled();
+  act(() => {
+    pan.onUpdate({ translationX: -9.5, velocityX: -30 }); // reaches tick 6 needle crossing
+  });
+  expect(Haptics.selectionAsync).toHaveBeenCalledTimes(1);
+});
+
+it('keeps periodic UI-thread ticks mounted across large jumps on long chapters', () => {
+  const screen = render(
+    <ReaderMenu
+      visible
+      comic={{ pages: Array(419), title: 'Long' } as any}
+      currentPage={3}
+      readingDirection="rtl"
+      notch={false}
+      sliderDraggingRef={{ current: false }}
+      back={jest.fn()}
+      openDirectory={jest.fn()}
+      openSettings={jest.fn()}
+      onSeek={jest.fn()}
+    />,
+  );
+  const ruler = screen.getByLabelText('阅读进度');
+  expect(within(ruler).getByTestId('ruler-periodic-ticks')).toBeTruthy();
+  expect(within(ruler).getAllByTestId(/^ruler-periodic-tick-/)).toHaveLength(70);
+  expect(within(ruler).getByTestId('ruler-endpoint-start')).toBeTruthy();
+  expect(within(ruler).getByTestId('ruler-endpoint-end')).toBeTruthy();
+  screen.rerender(
+    <ReaderMenu
+      visible
+      comic={{ pages: Array(419), title: 'Long' } as any}
+      currentPage={203}
+      readingDirection="rtl"
+      notch={false}
+      sliderDraggingRef={{ current: false }}
+      back={jest.fn()}
+      openDirectory={jest.fn()}
+      openSettings={jest.fn()}
+      onSeek={jest.fn()}
+    />,
+  );
+  expect(within(ruler).getByTestId('ruler-periodic-ticks')).toBeTruthy();
+  expect(within(ruler).getAllByTestId(/^ruler-periodic-tick-/)).toHaveLength(70);
 });
 
 it('animates a smooth fade/scale settle when seeking via the ruler with motion enabled', async () => {
