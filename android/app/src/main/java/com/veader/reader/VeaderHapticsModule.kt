@@ -57,14 +57,14 @@ class VeaderHapticsModule(
           )
           val primitive = if (isMajor) {
             when {
-              tickSupported -> VibrationEffect.Composition.PRIMITIVE_TICK to 0.55f
-              lowTickSupported -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK to 0.7f
+              tickSupported -> VibrationEffect.Composition.PRIMITIVE_TICK to 0.26f
+              lowTickSupported -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK to 0.32f
               else -> null
             }
           } else {
             when {
-              lowTickSupported -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK to 0.35f
-              tickSupported -> VibrationEffect.Composition.PRIMITIVE_TICK to 0.25f
+              lowTickSupported -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK to 0.16f
+              tickSupported -> VibrationEffect.Composition.PRIMITIVE_TICK to 0.12f
               else -> null
             }
           }
@@ -84,7 +84,7 @@ class VeaderHapticsModule(
           }
         } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R) {
           if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
-            val scale = if (isMajor) 0.55f else 0.25f
+            val scale = if (isMajor) 0.26f else 0.12f
             val effect = VibrationEffect.startComposition()
               .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, scale)
               .compose()

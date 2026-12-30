@@ -43,7 +43,9 @@ import { useScreenStyles } from '../../ui/screen-styles';
 import { readerAppearance, useTheme, typography } from '../../ui/theme';
 import { IconButton } from '../../ui/components/icon-button';
 import { lightImpact } from '../../ui/haptics';
+import { motionEasing } from '../../ui/motion';
 import { ReaderSettingsFields } from './ReaderSettingsFields';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 function ReaderBackHeader({
   title,
@@ -140,6 +142,12 @@ export function DocumentReader({
   const lastAnimatedTurn = useRef(-Infinity);
   const seekingPageRef = useRef<number>();
   const sliderDraggingRef = useRef(false);
+  const seekOpacity = useSharedValue(1);
+  const seekScale = useSharedValue(1);
+  const seekStyle = useAnimatedStyle(() => ({
+    opacity: seekOpacity.value,
+    transform: [{ scale: seekScale.value }],
+  }));
   const windowSize = useWindowDimensions();
   const [viewport, setViewport] = useState<{ width: number; height: number }>();
   const { width, height } = viewport ?? windowSize;
@@ -542,6 +550,21 @@ export function DocumentReader({
     // The requested page is authoritative until a new drag begins.
     pageChanged(safe);
   };
+  const seekToPage = (page: number) => {
+    if (
+      !reducedMotion &&
+      comic &&
+      toGroup(Math.max(0, Math.min(comic.pages.length - 1, page))) !== toGroup(currentPageRef.current)
+    ) {
+      seekOpacity.value = 0.2;
+      seekScale.value = 0.985;
+      goTo(page, false);
+      seekOpacity.value = withTiming(1, { duration: 220, easing: motionEasing });
+      seekScale.value = withTiming(1, { duration: 220, easing: motionEasing });
+    } else {
+      goTo(page, false);
+    }
+  };
   const turn = (delta: -1 | 1) => {
     if (!comic || zoomedRef.current || menu || chapterDirectory || settings) return;
     goTo(
@@ -716,9 +739,9 @@ export function DocumentReader({
   return (
     <View style={[styles.comicReader, { backgroundColor: readerAppearance[dark ? 'dark' : 'light'].canvas }]}>
       <StatusBar hidden barStyle={menuDark ? 'light-content' : 'dark-content'} />
-      <View
+      <Animated.View
         collapsable={false}
-        style={{ flex: 1 }}
+        style={[{ flex: 1 }, seekStyle]}
         onLayout={({ nativeEvent: { layout } }) => {
           if (layout.width > 0 && layout.height > 0 && (layout.width !== width || layout.height !== height)) {
             setViewport({ width: layout.width, height: layout.height });
@@ -838,7 +861,7 @@ export function DocumentReader({
             }
           }}
         />
-      </View>
+      </Animated.View>
       <ReaderMenu
         visible={menu}
         comic={comic}
@@ -852,7 +875,7 @@ export function DocumentReader({
         back={back}
         openDirectory={() => (chapters.length ? setChapterDirectory(true) : void back())}
         openSettings={() => setSettings(true)}
-        onSeek={(page) => goTo(page, false)}
+        onSeek={seekToPage}
       />
       <ChapterDirectorySheet
         visible={chapterDirectory}

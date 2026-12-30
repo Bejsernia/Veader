@@ -7,7 +7,7 @@ import { cropPageImage, type EpubComicPage } from '../../content';
 import { acquireCacheLease } from '../../data/cache-leases';
 import type { PageLoader } from '../../reader/page-loader';
 import { useScreenStyles } from '../../ui/screen-styles';
-import { readerAppearance } from '../../ui/theme';
+import { readerAppearance, useTheme } from '../../ui/theme';
 export const ComicPage = React.memo(function ComicPage({
   page,
   width,
@@ -28,13 +28,30 @@ export const ComicPage = React.memo(function ComicPage({
   onErrorChange?: (index: number, failed: boolean) => void;
 }) {
   const { styles } = useScreenStyles();
+  const { reducedMotion } = useTheme();
   const [source, setSource] = useState<string>(() =>
     crop ? '' : (pageLoader?.getState(page.index).uri ?? ''),
   );
   const [error, setError] = useState(false);
   const [retryAttempt, setRetryAttempt] = useState(0);
+  const [showSpinner, setShowSpinner] = useState(false);
   const appliedRetry = useRef(0);
   const failedImage = useRef('');
+  const pageKey = `${page.index}:${crop}:${retryAttempt}`;
+  const lastPageKeyRef = useRef('');
+  const initialCachedRef = useRef(false);
+  if (lastPageKeyRef.current !== pageKey) {
+    lastPageKeyRef.current = pageKey;
+    initialCachedRef.current = !crop && Boolean(pageLoader?.getState(page.index).uri);
+  }
+  useEffect(() => {
+    if (source || error) {
+      setShowSpinner(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowSpinner(true), 180);
+    return () => clearTimeout(timer);
+  }, [source, error]);
   useEffect(() => {
     onErrorChange?.(page.index, error);
     return () => onErrorChange?.(page.index, false);
@@ -82,7 +99,7 @@ export const ComicPage = React.memo(function ComicPage({
     source && !error ? (
       <Image
         source={imageSource}
-        fadeDuration={0}
+        fadeDuration={initialCachedRef.current || reducedMotion ? 0 : 180}
         style={styles.epubImage}
         resizeMode="contain"
         onError={() => {
@@ -126,9 +143,9 @@ export const ComicPage = React.memo(function ComicPage({
               </Text>
             </PressableScale>
           </>
-        ) : (
+        ) : showSpinner ? (
           <ActivityIndicator color={readerAppearance.dark.accent} />
-        )}
+        ) : null}
       </View>
     );
   return (

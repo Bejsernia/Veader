@@ -404,6 +404,10 @@ it('renders one tick per page without half-page ticks and uses a single animated
   const ruler = screen.getByLabelText('阅读进度');
   const ticks = within(ruler).getAllByTestId(/^ruler-tick-/);
   expect(ticks).toHaveLength(11);
+  const accent = jest.requireActual('../../ui/theme').lightTokens.colors.accent;
+  for (const tick of ticks) {
+    expect(tick.props.style.backgroundColor).not.toBe(accent);
+  }
   expect(within(ruler).getAllByTestId('ruler-strip')).toHaveLength(1);
   const animatedViews = screen.UNSAFE_getAllByType(
     jest.requireMock('react-native-reanimated').default.View,
@@ -412,7 +416,7 @@ it('renders one tick per page without half-page ticks and uses a single animated
   expect(stripViews).toHaveLength(1);
 });
 
-it('uses decay inertia on fast flick, holds exact page on pause/moderate release, and snaps off-integer with spring', () => {
+it('uses pixel-domain decay inertia on fast flick, holds exact page on pause/moderate release, and snaps off-integer with spring', () => {
   mockReducedMotion = false;
   const reanimated = jest.requireMock('react-native-reanimated');
   const decaySpy = jest.spyOn(reanimated, 'withDecay');
@@ -436,18 +440,18 @@ it('uses decay inertia on fast flick, holds exact page on pause/moderate release
   const pan = rulerPan(screen);
   const nowSpy = jest.spyOn(Date, 'now');
   nowSpy.mockReturnValue(1000);
-  // Fast flick, immediate release -> withDecay
+  // Fast flick, immediate release -> withDecay in pixel domain (29 * 10 = 290)
   act(() => {
     pan.onStart({ translationX: 0, velocityX: 0 });
     pan.onUpdate({ translationX: -30, velocityX: -800 });
     pan.onEnd({ velocityX: -800 }, true);
   });
   expect(decaySpy).toHaveBeenCalledWith(
-    expect.objectContaining({ deceleration: 0.988, clamp: [0, 29] }),
+    expect.objectContaining({ deceleration: 0.996, clamp: [0, 290] }),
     expect.any(Function),
   );
 
-  // Moderate velocity below 550 -> NO decay, lands on exact integer page held
+  // Moderate velocity below 420 -> NO decay, lands on exact integer page held
   decaySpy.mockClear();
   springSpy.mockClear();
   seek.mockClear();
@@ -488,12 +492,33 @@ it('uses decay inertia on fast flick, holds exact page on pause/moderate release
   expect(decaySpy).not.toHaveBeenCalled();
   expect(springSpy).toHaveBeenCalledWith(
     expect.any(Number),
-    expect.objectContaining({ damping: 20, stiffness: 420, mass: 0.5 }),
+    expect.objectContaining({ damping: 22, stiffness: 360, mass: 0.55 }),
     expect.any(Function),
   );
   nowSpy.mockRestore();
   decaySpy.mockRestore();
   springSpy.mockRestore();
+});
+
+it('animates a smooth fade/scale settle when seeking via the ruler with motion enabled', async () => {
+  mockReducedMotion = false;
+  const reanimated = jest.requireMock('react-native-reanimated');
+  const timingSpy = jest.spyOn(reanimated, 'withTiming');
+  const onProgress = jest.fn(async (): Promise<void> => undefined);
+  const screen = render(<DocumentReader book={book} back={jest.fn()} onProgress={onProgress} />);
+  await waitFor(() => expect(onProgress).toHaveBeenCalled());
+  tap(screen, 180, 200);
+  timingSpy.mockClear();
+  const pan = rulerPan(screen);
+  act(() => {
+    pan.onStart({ translationX: 0, velocityX: 0 });
+    pan.onUpdate({ translationX: -20, velocityX: -100 });
+    pan.onEnd({ velocityX: 0 }, true);
+  });
+  expect(timingSpy).toHaveBeenCalledWith(1, expect.objectContaining({ duration: 220 }));
+  expect(onProgress).toHaveBeenLastCalledWith(0.4, 'epub:4');
+  timingSpy.mockRestore();
+  screen.unmount();
 });
 
 it.each(['ltr', 'rtl'] as const)('re-pairs %s at the exact saved page without reopening', async readingDirection => {
