@@ -728,7 +728,7 @@ export function DocumentReader({
         </View>
       </SafeAreaView>
     );
-  if (!comic)
+  if (!comic || !preferencesReady)
     return (
       <SafeAreaView style={styles.documentReader}>
         <View style={styles.readerMessage}>

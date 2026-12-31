@@ -53,6 +53,7 @@ class VeaderRulerView(context: Context) : View(context) {
 
   // Configurable properties
   private var groupCount: Int = 1
+  private var requestedGroup: Int = 0
   private var currentGroup: Int = 0
   private var pageCount: Int = 1
   private var isLtr: Boolean = true
@@ -206,12 +207,16 @@ class VeaderRulerView(context: Context) : View(context) {
 
   private fun syncIdleOffset() {
     if (mode != MODE_IDLE) return
-    val clamped = currentGroup.coerceIn(0, maxGroup())
+    val clamped = requestedGroup.coerceIn(0, maxGroup())
     currentGroup = clamped
     offsetPx = clamped * stepPx()
     lastTickGroup = clamped
     updateA11y(clamped)
     invalidate()
+  }
+
+  fun onPropsUpdated() {
+    syncIdleOffset()
   }
 
   // Property setters
@@ -223,9 +228,11 @@ class VeaderRulerView(context: Context) : View(context) {
   }
 
   fun setCurrentGroup(value: Int) {
-    val safe = value.coerceIn(0, maxGroup())
-    if (currentGroup == safe && mode == MODE_IDLE) return
-    currentGroup = safe
+    // Store the raw requested group before clamping: React Native delivers
+    // props alphabetically (currentGroup before groupCount), so clamping
+    // early with default groupCount=1 wrongly collapses RTL page 1 to 0 (last page).
+    if (requestedGroup == value && mode == MODE_IDLE) return
+    requestedGroup = value
     syncIdleOffset()
   }
 
@@ -398,6 +405,7 @@ class VeaderRulerView(context: Context) : View(context) {
     }
     val origin = dragOriginGroup
     mode = MODE_IDLE
+    requestedGroup = clamped
     currentGroup = clamped
     offsetPx = clamped * stepPx()
     velocityPxPerSec = 0f

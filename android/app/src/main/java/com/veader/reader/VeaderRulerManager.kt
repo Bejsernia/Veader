@@ -57,4 +57,9 @@ class VeaderRulerManager : SimpleViewManager<VeaderRulerView>() {
 
   @ReactProp(name = "fadeColor", customType = "Color", defaultInt = Color.BLACK)
   fun setFadeColor(view: VeaderRulerView, value: Int) = view.setFadeColor(value)
+
+  override fun onAfterUpdateTransaction(view: VeaderRulerView) {
+    super.onAfterUpdateTransaction(view)
+    view.onPropsUpdated()
+  }
 }
