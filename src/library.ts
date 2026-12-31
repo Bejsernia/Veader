@@ -46,7 +46,7 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
     LEFT JOIN bangumi_matches b ON b.series_id = s.id GROUP BY s.id ORDER BY s.updated_at DESC`);
   if (!options.fast) {
     for (const row of rows) {
-      if (/^(smb|ftp):/i.test(String(row.source_uri))) continue;
+      if (/^(smb|ftp|webdavs?|https?):/i.test(String(row.source_uri))) continue;
       await restoreSeriesCover(row, db);
       if (row.author_source !== 'manual' && (options.refreshMetadata || !String(row.author ?? '').trim())) {
         const firstChapter = await db.getFirstAsync<any>('SELECT local_uri, original_name, format FROM chapters WHERE series_id = ? ORDER BY chapter_number, original_name LIMIT 1', row.id);
@@ -362,8 +362,8 @@ export async function refreshAllLibraries(
     }
   }
   {
-    for (const source of sources.filter(item => (item.type === 'ftp' || item.type === 'smb') && item.enabled && (sourceId === undefined || item.id === sourceId))) {
-      const adapter = createRemoteSourceAdapter(source.type as 'ftp' | 'smb');
+    for (const source of sources.filter(item => (item.type === 'ftp' || item.type === 'smb' || item.type === 'webdav') && item.enabled && (sourceId === undefined || item.id === sourceId))) {
+      const adapter = createRemoteSourceAdapter(source.type as 'ftp' | 'smb' | 'webdav');
       try {
         await adapter.connect({ endpoint: source.endpoint });
         const entries = await adapter.list('');
@@ -431,7 +431,7 @@ export async function refreshAllLibraries(
         }
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        const detail = reason.includes('无法读取已保存的远程凭据') || reason.includes('FTP 登录失败')
+        const detail = reason.includes('无法读取已保存的远程凭据') || reason.includes('FTP 登录失败') || reason.startsWith('WebDAV ')
           ? reason
           : reason.includes('STATUS_LOGON_FAILURE')
             ? '登录失败，请检查用户名和密码'
@@ -580,13 +580,13 @@ export async function acquireChapterLocal(chapter: StoredChapter): Promise<{ cha
   if (offline) return offline;
   const db = await getDatabase();
   const source = await db.getFirstAsync<any>('SELECT type, endpoint FROM sources WHERE id = ?', chapter.sourceId);
-  if (!source || (source.type !== 'ftp' && source.type !== 'smb')) throw new Error('远程来源不存在');
+  if (!source || (source.type !== 'ftp' && source.type !== 'smb' && source.type !== 'webdav')) throw new Error('远程来源不存在');
   const fingerprint = chapter.contentFingerprint || String(chapter.remoteSize ?? 0) + ':' + String(chapter.remoteModifiedAt ?? 0);
   if (source.type === 'smb' && supportsSmbReading(chapter.format)) {
     const uri = smbChapterUri(source.endpoint, chapter.remotePath, fingerprint, chapter.format);
     return { chapter: { ...chapter, localUri: uri }, release: () => undefined };
   }
-  const adapter = createRemoteSourceAdapter(source.type as 'ftp' | 'smb');
+  const adapter = createRemoteSourceAdapter(source.type);
   const target = await remoteCacheTargetForFingerprint(chapter.sourceId, chapter.remotePath, chapter.format, fingerprint);
   const releaseTarget = acquireCacheLease(target);
   const releaseTemporary = acquireCacheLease(target + '.part');
@@ -725,7 +725,7 @@ export async function deleteSource(id: number) {
     }
   }
   for (const cover of removedCovers) await removeBangumiCover(cover);
-  if (source && (source.type === 'ftp' || source.type === 'smb')) {
+  if (source && (source.type === 'ftp' || source.type === 'smb' || source.type === 'webdav')) {
     await deleteOfflineForSource(id).catch(() => undefined);
     if (FileSystem.cacheDirectory) {
       const root = `${FileSystem.cacheDirectory}remote-books/`;

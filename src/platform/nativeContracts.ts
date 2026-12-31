@@ -66,8 +66,8 @@ export type RemoteSourceModule = {
   readSmbEpub?: (uri: string) => Promise<RemoteEpubIndex>;
   extractSmbPages?: (uri: string, entries: string[], directory: string, filenames: string[]) => Promise<void>;
   closeSmbEpub?: (uri: string) => void;
-  scan?: (type: 'ftp' | 'smb', endpoint: string, username?: string, password?: string) => Promise<Array<{ name: string; path: string; size?: number; modifiedAt?: number; directory?: boolean }>>;
-  download?: (type: 'ftp' | 'smb', endpoint: string, remotePath: string, username: string | undefined, password: string | undefined, localUri: string) => Promise<void>;
+  scan?: (type: 'ftp' | 'smb' | 'webdav', endpoint: string, username?: string, password?: string) => Promise<Array<{ name: string; path: string; size?: number; modifiedAt?: number; directory?: boolean }>>;
+  download?: (type: 'ftp' | 'smb' | 'webdav', endpoint: string, remotePath: string, username: string | undefined, password: string | undefined, localUri: string) => Promise<void>;
   saveCredentials?: (endpoint: string, username: string, password: string) => Promise<void>;
   deleteCredentials?: (endpoint: string) => Promise<void>;
 };

@@ -30,12 +30,12 @@ import { ScreenHeader } from '../../ui/components/screen-header';
 import { ChoiceField } from '../../ui/components/choice-field';
 import { SectionHeader } from '../../ui/components/section-header';
 import { TextField } from '../../ui/components/text-field';
-type SourceKind = '本地文件夹' | 'SMB' | 'FTP';
+type SourceKind = '本地文件夹' | 'SMB' | 'WebDAV' | 'FTP';
 import { motionSpring } from '../../ui/motion';
 const SOURCE_DELETE_WIDTH = 60;
 
 export function sourceLocation({ type, endpoint }: Pick<StoredSource, 'type' | 'endpoint'>) {
-  if (type !== 'local') return endpoint.replace(/^(?:ftp|smb):\/\//i, '').replace(/^[^/]*@/, '');
+  if (type !== 'local') return endpoint.replace(/^(?:ftp|smb|webdavs?|https?):\/\//i, '').replace(/^[^/]*@/, '');
   const tree = endpoint.match(/\/tree\/([^/?#]+)/)?.[1];
   if (!tree) return endpoint.startsWith('content:') ? '已授权文件夹' : endpoint.replace(/^file:\/\//, '');
   try {
@@ -102,9 +102,11 @@ export function SwipeableSourceRow({
                 name={
                   source.type === 'local'
                     ? 'folder-open-outline'
-                    : source.type === 'ftp'
-                      ? 'globe-outline'
-                      : 'server-outline'
+                    : source.type === 'webdav'
+                      ? 'cloud-outline'
+                      : source.type === 'ftp'
+                        ? 'globe-outline'
+                        : 'server-outline'
                 }
                 size={23}
                 color={tokens.colors.onSelectedContainer}
@@ -115,7 +117,7 @@ export function SwipeableSourceRow({
                 {source.name}
               </Text>
               <Text numberOfLines={1} ellipsizeMode="middle" style={styles.meta}>
-                {source.type === 'local' ? '本地' : source.type.toUpperCase()} · {sourceLocation(source)}
+                {source.type === 'local' ? '本地' : source.type === 'webdav' ? 'WebDAV' : source.type.toUpperCase()} · {sourceLocation(source)}
               </Text>
               <Text
                 numberOfLines={1}
@@ -183,7 +185,7 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
     setError('');
     try {
       await saveRemoteCredentials(address.trim(), username.trim(), password);
-      await sourceRepository.save(kind.toLowerCase() as 'smb' | 'ftp', name.trim(), address.trim());
+      await sourceRepository.save(kind.toLowerCase() as 'smb' | 'ftp' | 'webdav', name.trim(), address.trim());
       await refresh();
       setName('');
       setAddress('');
@@ -286,7 +288,7 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
           <EmptyState
             icon="folder-open-outline"
             title="尚未添加漫画源"
-            description="选择本地文件夹，或添加 SMB、FTP 远程目录。"
+            description="选择本地文件夹，或添加 SMB、WebDAV、FTP 远程目录。"
           />
         }
       />
@@ -300,7 +302,7 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
             label="来源类型"
             value={kind}
             onChange={setKind}
-            options={(['本地文件夹', 'SMB', 'FTP'] as SourceKind[]).map((value) => ({ value, label: value }))}
+            options={(['本地文件夹', 'SMB', 'WebDAV', 'FTP'] as SourceKind[]).map((value) => ({ value, label: value }))}
           />
           {kind === '本地文件夹' ? (
             <>
@@ -339,7 +341,13 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
                 onChangeText={setAddress}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder={kind === 'SMB' ? 'smb://服务器/共享名/目录' : 'ftp://服务器/目录'}
+                placeholder={
+                  kind === 'SMB'
+                    ? 'smb://服务器/共享名/目录'
+                    : kind === 'WebDAV'
+                      ? 'https://服务器/dav/目录'
+                      : 'ftp://服务器/目录'
+                }
               />
               <Button
                 label="保存漫画源"

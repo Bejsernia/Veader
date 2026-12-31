@@ -8,7 +8,7 @@ export type DownloadResult = { localUri: string };
 
 export interface RemoteSourceAdapter {
   readonly id: string;
-  readonly scheme: 'ftp' | 'smb';
+  readonly scheme: 'ftp' | 'smb' | 'webdav';
   readonly capabilities: { list: boolean; download: boolean; modifiedTime: boolean };
   connect(credentials: RemoteCredentials): Promise<void>;
   list(path: string): Promise<RemoteEntry[]>;
@@ -17,12 +17,12 @@ export interface RemoteSourceAdapter {
 }
 
 export class NativeModuleRequiredError extends Error {
-  constructor(public readonly protocol: 'FTP' | 'SMB') {
+  constructor(public readonly protocol: 'FTP' | 'SMB' | 'WebDAV') {
     super(`${protocol} 需要 Veader development build，Expo Go 不包含对应的原生协议模块。`);
   }
 }
 
-function remoteModule(protocol: 'FTP' | 'SMB' = 'FTP'): RemoteSourceModule & { scan: NonNullable<RemoteSourceModule['scan']>; download: NonNullable<RemoteSourceModule['download']> } {
+function remoteModule(protocol: 'FTP' | 'SMB' | 'WebDAV' = 'FTP'): RemoteSourceModule & { scan: NonNullable<RemoteSourceModule['scan']>; download: NonNullable<RemoteSourceModule['download']> } {
   const module = getRemoteSource();
   if (!module?.scan || !module.download) throw new NativeModuleRequiredError(protocol);
   return module as RemoteSourceModule & { scan: NonNullable<RemoteSourceModule['scan']>; download: NonNullable<RemoteSourceModule['download']> };
@@ -60,6 +60,19 @@ export class SmbAdapter implements RemoteSourceAdapter {
   async disconnect() { this.credentials = undefined; }
 }
 
-export function createRemoteSourceAdapter(scheme: 'ftp' | 'smb'): RemoteSourceAdapter {
-  return scheme === 'ftp' ? new FtpAdapter() : new SmbAdapter();
+export class WebDavAdapter implements RemoteSourceAdapter {
+  readonly id = 'webdav';
+  readonly scheme = 'webdav' as const;
+  readonly capabilities = { list: true, download: true, modifiedTime: true };
+  private credentials?: RemoteCredentials;
+  async connect(credentials: RemoteCredentials) { this.credentials = credentials; }
+  async list(path: string): Promise<RemoteEntry[]> { const c = this.credentials; if (!c) throw new Error('WebDAV 尚未连接'); return (await remoteModule('WebDAV').scan('webdav', c.endpoint, c.username, c.password)).filter(item => !path || item.path.startsWith(path)).map(item => ({ name: item.name, path: item.path, size: Number(item.size ?? 0), directory: Boolean(item.directory), modifiedAt: item.modifiedAt })); }
+  async download(input: DownloadInput) { const c = this.credentials; if (!c) throw new Error('WebDAV 尚未连接'); await remoteModule('WebDAV').download('webdav', c.endpoint, input.remotePath, c.username, c.password, input.localUri); return { localUri: input.localUri }; }
+  async disconnect() { this.credentials = undefined; }
+}
+
+export function createRemoteSourceAdapter(scheme: 'ftp' | 'smb' | 'webdav'): RemoteSourceAdapter {
+  if (scheme === 'ftp') return new FtpAdapter();
+  if (scheme === 'webdav') return new WebDavAdapter();
+  return new SmbAdapter();
 }

@@ -14,6 +14,10 @@ import java.util.concurrent.TimeUnit
 import com.hierynomus.smbj.share.File as SmbFile
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.share.DiskShare
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.apache.commons.net.ftp.FTPClient
 import java.io.File
 import java.io.FileOutputStream
@@ -52,7 +56,11 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
   fun scan(type: String, endpoint: String, username: String?, password: String?, promise: Promise) = ioWorker.submit(promise) {
     try {
       val credentials = resolveCredentials(endpoint, username.orEmpty(), password.orEmpty())
-      val entries = if (type.equals("ftp", true)) scanFtp(endpoint, credentials.first, credentials.second) else scanSmb(endpoint, credentials.first, credentials.second)
+      val entries = when {
+        type.equals("ftp", true) -> scanFtp(endpoint, credentials.first, credentials.second)
+        type.equals("webdav", true) -> scanWebDav(endpoint, credentials.first, credentials.second)
+        else -> scanSmb(endpoint, credentials.first, credentials.second)
+      }
       val result = Arguments.createArray()
       entries.forEach { entry ->
         val map = Arguments.createMap(); map.putString("name", entry.name); map.putString("path", entry.path); map.putDouble("size", entry.size.toDouble()); map.putBoolean("directory", entry.directory); entry.modifiedAt?.let { map.putDouble("modifiedAt", it.toDouble()) }; result.pushMap(map)
@@ -67,8 +75,11 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
       val credentials = resolveCredentials(endpoint, username.orEmpty(), password.orEmpty())
       val target = File(Uri.parse(targetUri).path ?: throw IllegalArgumentException("无效的缓存路径"))
       target.parentFile?.mkdirs()
-      if (type.equals("ftp", true)) downloadFtp(endpoint, remotePath, credentials.first, credentials.second, target)
-      else downloadSmb(endpoint, remotePath, credentials.first, credentials.second, target)
+      when {
+        type.equals("ftp", true) -> downloadFtp(endpoint, remotePath, credentials.first, credentials.second, target)
+        type.equals("webdav", true) -> downloadWebDav(endpoint, remotePath, credentials.first, credentials.second, target)
+        else -> downloadSmb(endpoint, remotePath, credentials.first, credentials.second, target)
+      }
       promise.resolve(target.toURI().toString())
     } catch (error: Exception) { promise.reject("REMOTE_DOWNLOAD_FAILED", error.message, error) }
   }
@@ -135,6 +146,30 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
             }
             check(client.completePendingCommand()) { "FTP 传输未完成" }
           }
+          "webdav" -> {
+            val url = resolveWebDavUrl(endpoint, path)
+            val offset = part.length()
+            val reqBuilder = Request.Builder().url(url).get()
+            basicAuthHeader(user, pass)?.let { reqBuilder.header("Authorization", it) }
+            if (offset > 0L) reqBuilder.header("Range", "bytes=$offset-")
+            httpClient.newCall(reqBuilder.build()).execute().use { response ->
+              if (response.code == 401 || response.code == 403) throw IllegalArgumentException("WebDAV 登录失败")
+              if (response.code == 404) throw IllegalArgumentException("WebDAV 找不到远程文件")
+              if (!response.isSuccessful) throw IllegalStateException("WebDAV 下载失败：HTTP ${response.code}")
+              val append = offset > 0L && response.code == 206
+              val body = response.body ?: throw IllegalStateException("WebDAV 响应为空")
+              body.byteStream().use { stream ->
+                FileOutputStream(part, append).use { out ->
+                  while (true) {
+                    checkActive()
+                    val n = stream.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                  }
+                }
+              }
+            }
+          }
           else -> error("不支持的来源")
         }
         checkActive()
@@ -150,6 +185,8 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
           error is java.io.IOException && error.message?.contains("ENOSPC") == true -> "本机存储空间不足"
           error.message?.startsWith("无法读取已保存") == true -> "请在漫画源中重新保存登录信息"
           error.message == "FTP 登录失败" -> "FTP 登录失败，请检查登录信息"
+          error.message == "WebDAV 登录失败" -> "WebDAV 登录失败，请检查用户名和密码"
+          error.message?.startsWith("WebDAV ") == true -> error.message!!
           else -> "下载未完成，请重试（" + error.javaClass.simpleName + "）"
         }
         android.util.Log.w("VeaderOffline", generateSequence<Throwable>(error) { it.cause }.take(5).joinToString("/") { it.javaClass.name })
@@ -223,6 +260,92 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
       val child = join(path, file.name)
       if (file.isDirectory) scanFtpDirectory(client, child, result, depth + 1)
       else if (isBook(file.name)) result.add(Entry(file.name, child, file.size, false, file.timestamp?.timeInMillis))
+    }
+  }
+
+  private val httpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+      .connectTimeout(15, TimeUnit.SECONDS)
+      .readTimeout(30, TimeUnit.SECONDS)
+      .followRedirects(true)
+      .followSslRedirects(true)
+      .build()
+  }
+
+  private fun basicAuthHeader(username: String, password: String): String? {
+    if (username.isBlank() && password.isEmpty()) return null
+    val raw = "$username:$password".toByteArray(Charsets.UTF_8)
+    return "Basic " + Base64.encodeToString(raw, Base64.NO_WRAP)
+  }
+
+  private fun scanWebDav(endpoint: String, username: String, password: String): List<Entry> {
+    val base = normalizeWebDavEndpoint(endpoint)
+    val result = mutableListOf<Entry>()
+    val visited = mutableSetOf<String>()
+    scanWebDavDirectory(base, "/", username, password, result, visited, 0)
+    return result
+  }
+
+  private fun scanWebDavDirectory(
+    endpoint: String,
+    dirPath: String,
+    username: String,
+    password: String,
+    result: MutableList<Entry>,
+    visited: MutableSet<String>,
+    depth: Int,
+  ) {
+    if (depth > 12 || !visited.add(dirPath)) return
+    val url = resolveWebDavUrl(endpoint, dirPath, trailingSlash = true)
+    val bodyXml = """<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"""
+    val reqBuilder = Request.Builder()
+      .url(url)
+      .method("PROPFIND", bodyXml.toRequestBody("application/xml; charset=utf-8".toMediaType()))
+      .header("Depth", "1")
+    basicAuthHeader(username, password)?.let { reqBuilder.header("Authorization", it) }
+
+    val bytes = httpClient.newCall(reqBuilder.build()).execute().use { response ->
+      when (response.code) {
+        401, 403 -> throw IllegalArgumentException("WebDAV 登录失败")
+        404 -> throw IllegalArgumentException("WebDAV 找不到目录")
+        405 -> throw IllegalArgumentException("WebDAV 服务器不支持 PROPFIND")
+      }
+      if (!response.isSuccessful && response.code != 207) {
+        throw IllegalStateException("WebDAV 扫描失败：HTTP ${response.code}")
+      }
+      response.body?.bytes() ?: throw IllegalStateException("WebDAV 目录响应为空")
+    }
+    val items = parseWebDavPropfind(bytes, endpoint, dirPath)
+    for (item in items) {
+      if (item.directory) {
+        scanWebDavDirectory(endpoint, item.path, username, password, result, visited, depth + 1)
+      } else if (isBook(item.name)) {
+        result.add(Entry(item.name, item.path, item.size, false, item.modifiedAt))
+      }
+    }
+  }
+
+  private fun downloadWebDav(endpoint: String, remotePath: String, username: String, password: String, target: File) {
+    val url = resolveWebDavUrl(endpoint, remotePath)
+    val reqBuilder = Request.Builder().url(url).get()
+    basicAuthHeader(username, password)?.let { reqBuilder.header("Authorization", it) }
+    httpClient.newCall(reqBuilder.build()).execute().use { response ->
+      when (response.code) {
+        401, 403 -> throw IllegalArgumentException("WebDAV 登录失败")
+        404 -> throw IllegalArgumentException("WebDAV 找不到远程文件")
+      }
+      if (!response.isSuccessful) throw IllegalStateException("WebDAV 下载失败：HTTP ${response.code}")
+      val body = response.body ?: throw IllegalStateException("WebDAV 响应为空")
+      val buffer = ByteArray(128 * 1024)
+      body.byteStream().use { input ->
+        FileOutputStream(target).use { output ->
+          while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            output.write(buffer, 0, n)
+          }
+        }
+      }
     }
   }
 

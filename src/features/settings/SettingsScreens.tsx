@@ -58,7 +58,7 @@ const destinations = [
     title: '漫画源',
     icon: 'folder',
     color: '#EB9228',
-    terms: '添加 本地 远程 目录 文件夹 FTP SMB',
+    terms: '添加 本地 远程 目录 文件夹 FTP SMB WebDAV',
   },
   { screen: 'workMatching', title: '作品匹配', icon: 'search', color: '#6578D8', terms: 'bangumi 自动匹配 元数据 作品信息 刮削 搜索语言 中文 日文' },
   { screen: 'cache', title: '缓存', icon: 'layers', color: '#20A78F', terms: '存储 清理 空间 额度' },

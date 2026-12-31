@@ -62,7 +62,7 @@ async function transfer(task: Task) {
   if (task.paused) return;
   const native = getRemoteSource();
   if (!native?.saveOffline) throw new Error('请安装支持离线下载的 Android 版本');
-  if (!source || !['ftp', 'smb'].includes(source.type)) throw new Error('远程来源不存在');
+  if (!source || !['ftp', 'smb', 'webdav'].includes(source.type)) throw new Error('远程来源不存在');
   await native.saveOffline(job, source.type, source.endpoint, chapter.remotePath!, name, chapter.remoteSize ?? 0);
 }
 

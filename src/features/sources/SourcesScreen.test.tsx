@@ -1,8 +1,11 @@
-import { sourceLocation } from './SourcesScreen';
+import { sourceLocation, Sources } from './SourcesScreen';
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SwipeableSourceRow } from './SourcesScreen';
 import type { StoredSource } from '../../domain/models';
+const mockSaveSource = jest.fn((..._args: unknown[]) => Promise.resolve(1));
+const mockListSources = jest.fn((..._args: unknown[]) => Promise.resolve([]));
+const mockSaveCredentials = jest.fn((..._args: unknown[]) => Promise.resolve(undefined));
 jest.mock('../../ui/theme', () => ({
   ...jest.requireActual('../../ui/theme'),
   useTheme: () => ({
@@ -12,8 +15,33 @@ jest.mock('../../ui/theme', () => ({
   }),
 }));
 jest.mock('../../data/library-repository', () => ({}));
-jest.mock('../../data/source-repository', () => ({}));
-jest.mock('../../protocols', () => ({}));
+jest.mock('../../data/source-repository', () => ({
+  sourceRepository: {
+    list: (...args: unknown[]) => mockListSources(...args),
+    save: (...args: unknown[]) => mockSaveSource(...args),
+    setEnabled: jest.fn(),
+    remove: jest.fn(),
+    rename: jest.fn(),
+  },
+}));
+jest.mock('../../protocols', () => ({
+  saveRemoteCredentials: (...args: unknown[]) => mockSaveCredentials(...args),
+  deleteRemoteCredentials: jest.fn(async () => undefined),
+}));
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
+jest.mock('../../ui/components/floating-panel', () => ({
+  ...jest.requireActual('../../ui/components/floating-panel'),
+  useMenuAnchor: () => {
+    const state = jest.requireActual('../../ui/components/floating-panel').useMenuAnchor();
+    return {
+      ...state,
+      ref: (node: unknown) => {
+        state.ref.current = node ? { measureInWindow: (done: Function) => done(12, 40, 280, 56) } : null;
+      },
+    };
+  },
+  FloatingPanel: ({ visible, children }: any) => (visible ? children : null),
+}));
 
 it('keeps the source switch outside touch-blocking content and preserves row actions', () => {
   const toggle = jest.fn();
@@ -50,4 +78,32 @@ it('presents a readable folder without exposing credentials or malformed escape 
   ).toBe('Books/漫画');
   expect(sourceLocation({ type: 'local', endpoint: 'content://files/tree/%E1' })).toBe('已授权文件夹');
   expect(sourceLocation({ type: 'ftp', endpoint: 'ftp://user:pass@host/books' })).toBe('host/books');
+  expect(sourceLocation({ type: 'webdav', endpoint: 'https://user:pass@nas.local:5006/dav/books' })).toBe('nas.local:5006/dav/books');
+  expect(sourceLocation({ type: 'webdav', endpoint: 'webdav://192.168.1.2:5005/dav' })).toBe('192.168.1.2:5005/dav');
+});
+
+it('displays WebDAV label and saves credentials with webdav source type', async () => {
+  const row = render(
+    <SwipeableSourceRow
+      source={{ id: 2, name: '坚果云', type: 'webdav', endpoint: 'https://dav.example.com/books', enabled: true, bookCount: 5 } as StoredSource}
+      onToggle={jest.fn()}
+      onRename={jest.fn()}
+      onRemove={jest.fn()}
+    />,
+  );
+  expect(row.getByText('WebDAV · dav.example.com/books')).toBeTruthy();
+  row.unmount();
+
+  const screen = render(<Sources back={jest.fn()} onBooksChanged={jest.fn()} />);
+  fireEvent.press(await screen.findByLabelText('添加漫画源'));
+  fireEvent.press(screen.getByLabelText('来源类型'));
+  fireEvent.press(screen.getByLabelText('来源类型：WebDAV'));
+  expect(screen.getByPlaceholderText('https://服务器/dav/目录')).toBeTruthy();
+  fireEvent.changeText(screen.getByLabelText('显示名称'), '我的 WebDAV');
+  fireEvent.changeText(screen.getByLabelText('用户名（可留空使用匿名）'), 'alice');
+  fireEvent.changeText(screen.getByLabelText('密码'), 'secret');
+  fireEvent.changeText(screen.getByLabelText('服务器目录'), 'https://dav.example.com/manga');
+  fireEvent.press(screen.getByLabelText('保存漫画源'));
+  await waitFor(() => expect(mockSaveCredentials).toHaveBeenCalledWith('https://dav.example.com/manga', 'alice', 'secret'));
+  expect(mockSaveSource).toHaveBeenCalledWith('webdav', '我的 WebDAV', 'https://dav.example.com/manga');
 });

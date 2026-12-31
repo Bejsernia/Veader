@@ -26,7 +26,7 @@ export type StoredBook = {
 
 export type StoredSource = {
   id: number;
-  type: 'local' | 'smb' | 'ftp';
+  type: 'local' | 'smb' | 'ftp' | 'webdav';
   name: string;
   endpoint: string;
   enabled: boolean;
