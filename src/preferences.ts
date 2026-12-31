@@ -3,6 +3,9 @@ import * as FileSystem from 'expo-file-system';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type BangumiLanguage = 'system' | 'zh' | 'ja';
+export type ShelfStyle = 'standard' | 'clear' | 'wood';
+export type CollectionStyle = 'stack' | 'obi' | 'basket';
+export type DetailViewMode = 'grid' | 'list';
 
 export type ReaderPreferences = {
   readingDirection?: 'ltr' | 'rtl' | 'vertical';
@@ -21,7 +24,12 @@ type Preferences = {
   autoBangumi?: boolean;
   bangumiLanguage?: BangumiLanguage;
   shelfColumns?: 2 | 3;
+  shelfStyle?: ShelfStyle;
+  collectionStyle?: CollectionStyle;
+  shelfShowTitles?: boolean;
+  detailViewMode?: DetailViewMode;
   palette?: Palette;
+  paletteVersion?: number;
   accentMode?: string;
   themeMode?: ThemeMode;
   reader?: ReaderPreferences;
@@ -52,17 +60,47 @@ function updatePreferences(patch: Preferences) {
   return task;
 }
 
+function isShelfStyle(value: unknown): value is ShelfStyle {
+  return value === 'standard' || value === 'clear' || value === 'wood';
+}
+
+function isCollectionStyle(value: unknown): value is CollectionStyle {
+  return value === 'stack' || value === 'obi' || value === 'basket';
+}
+
 export async function loadAppearance() {
   await pending;
-  const { themeMode, palette, accentMode } = await readPreferences();
+  const { themeMode, palette, paletteVersion, accentMode, shelfStyle, collectionStyle, shelfShowTitles } = await readPreferences();
+  // Smoothly migrate pre-V3 saved amber ("slate") users to V3's monochrome + warm amber ("ink")
+  // instead of silently shifting them onto the new rose-pink accent.
+  const resolvedPalette = isPalette(palette)
+    ? palette === 'slate' && (paletteVersion ?? 0) < 2
+      ? ('ink' as const)
+      : palette
+    : (palette ?? accentMode) === 'orange'
+      ? ('ink' as const)
+      : defaultPalette;
   return {
     mode: themeMode ?? 'dark',
-    palette: isPalette(palette) ? palette : (palette ?? accentMode) === 'orange' ? ('slate' as const) : defaultPalette,
+    palette: resolvedPalette,
+    shelfStyle: isShelfStyle(shelfStyle) ? shelfStyle : ('wood' as ShelfStyle),
+    collectionStyle: isCollectionStyle(collectionStyle) ? collectionStyle : ('stack' as CollectionStyle),
+    shelfShowTitles: shelfShowTitles !== false,
   };
 }
 
 export const saveThemeMode = (themeMode: ThemeMode) => updatePreferences({ themeMode });
-export const savePalette = (palette: Palette) => updatePreferences({ palette });
+export const savePalette = (palette: Palette) => updatePreferences({ palette, paletteVersion: 2 });
+export const saveShelfStyle = (shelfStyle: ShelfStyle) => updatePreferences({ shelfStyle });
+export const saveCollectionStyle = (collectionStyle: CollectionStyle) => updatePreferences({ collectionStyle });
+export const saveShelfShowTitles = (shelfShowTitles: boolean) => updatePreferences({ shelfShowTitles });
+
+export async function loadDetailViewMode(): Promise<DetailViewMode> {
+  await pending;
+  return (await readPreferences()).detailViewMode === 'list' ? 'list' : 'grid';
+}
+
+export const saveDetailViewMode = (detailViewMode: DetailViewMode) => updatePreferences({ detailViewMode });
 
 export async function loadAutoBangumi() {
   await pending;

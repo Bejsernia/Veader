@@ -52,6 +52,7 @@ export type LibrarySeries = {
   sourceUri: string;
   sourceId?: number;
   coverUri: string | null;
+  volumeCovers?: string[];
   progress: number;
   currentChapterId: number | null;
   currentChapterTitle: string | null;

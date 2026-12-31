@@ -35,6 +35,7 @@ import { TextField } from '../../ui/components/text-field';
 
 import { PressableScale } from '../../ui/components/pressable-scale';
 import { themeFor, useTheme } from '../../ui/theme';
+import { ShelfAppearanceControls } from '../library/ShelfComponents';
 import { ReaderSettingsFields } from '../reader/ReaderSettingsFields';
 
 const modeNames = { system: '跟随系统', light: '浅色', dark: '深色' };
@@ -396,6 +397,8 @@ export function AppearancePage({ back }: { back: () => void }) {
               </View>
             </View>
           </SettingsGroup>
+          <SectionHeader title="书架陈列" />
+          <ShelfAppearanceControls />
         </View>
       </View>
     </Screen>

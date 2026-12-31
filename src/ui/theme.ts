@@ -1,7 +1,17 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, TextStyle, useColorScheme } from 'react-native';
 import { defaultPalette, Palette, palettes } from '../palettes';
-import { ThemeMode, loadAppearance, savePalette, saveThemeMode } from '../preferences';
+import {
+  CollectionStyle,
+  ShelfStyle,
+  ThemeMode,
+  loadAppearance,
+  saveCollectionStyle,
+  savePalette,
+  saveShelfShowTitles,
+  saveShelfStyle,
+  saveThemeMode,
+} from '../preferences';
 
 export type ThemeTokens = {
   colors: {
@@ -80,21 +90,21 @@ export const typography: ThemeTokens['typography'] = {
 export const darkTokens: ThemeTokens = {
   colors: {
     background: '#0B0B0E',
-    surface: '#17171B',
-    elevated: '#24242A',
+    surface: '#16161B',
+    elevated: '#23232A',
     text: '#F4F3F7',
     mutedText: '#A6A4AE',
-    primary: '#B39AFF',
+    primary: '#F4F3F7',
     accentText: '#FFAC62',
-    accentSurface: '#442B1B',
+    accentSurface: '#3C2719',
     accent: '#FFAC62',
     divider: '#282830',
     danger: '#FF8496',
     success: '#81DAB5',
-    onPrimary: '#181225',
+    onPrimary: '#121216',
     scrim: 'rgba(0,0,0,0.58)',
-    selectedContainer: '#30264A',
-    onSelectedContainer: '#D8C9FF',
+    selectedContainer: '#26262E',
+    onSelectedContainer: '#F4F3F7',
     dangerContainer: '#3A2229',
   },
   spacing,
@@ -105,22 +115,22 @@ export const darkTokens: ThemeTokens = {
 
 export const lightTokens: ThemeTokens = {
   colors: {
-    background: '#F7F6F3',
+    background: '#F5F2EC',
     surface: '#FFFFFF',
-    elevated: '#EFECE7',
+    elevated: '#EAE4D9',
     text: '#1D1C22',
     mutedText: '#63606B',
-    primary: '#6747D8',
+    primary: '#1D1C22',
     accentText: '#A44B0B',
     accentSurface: '#FFEBD9',
     accent: '#C65F10',
-    divider: '#E6E3DD',
+    divider: '#E3DDD2',
     danger: '#B12E49',
     success: '#216747',
     onPrimary: '#FFFFFF',
     scrim: 'rgba(0,0,0,0.52)',
-    selectedContainer: '#EBE4FF',
-    onSelectedContainer: '#5935B5',
+    selectedContainer: '#E7E2D8',
+    onSelectedContainer: '#1D1C22',
     dangerContainer: '#FBE7EC',
   },
   spacing,
@@ -135,7 +145,7 @@ const primaries = {
   blue: ['#2363CF', '#87B5FF', '#DFEBFF', '#182F50', '#174DAB', '#C0D8FF'],
   slate: ['#505C6D', '#B3BFCE', '#E5EAF0', '#2B323B', '#3F4B5D', '#DDE5ED'],
   teal: ['#006B70', '#62CED0', '#D5F1F1', '#153637', '#005457', '#B0E6E7'],
-  ink: ['#26292E', '#E1E4E9', '#E8EAED', '#303238', '#202328', '#F1F3F6'],
+  ink: ['#1D1C22', '#F4F3F7', '#E7E2D8', '#26262E', '#1D1C22', '#F4F3F7'],
   wine: ['#8B304C', '#E98FA8', '#F7E5EB', '#40202C', '#792540', '#FFC3D4'],
 };
 const accents = {
@@ -174,6 +184,12 @@ export type ThemeContextValue = {
   tokens: ThemeTokens;
   reducedMotion: boolean;
   setMode: (mode: ThemeMode) => void;
+  shelfStyle?: ShelfStyle;
+  setShelfStyle?: (value: ShelfStyle) => void;
+  collectionStyle?: CollectionStyle;
+  setCollectionStyle?: (value: CollectionStyle) => void;
+  shelfShowTitles?: boolean;
+  setShelfShowTitles?: (value: boolean) => void;
 };
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -182,7 +198,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [mode, setModeState] = useState<ThemeMode>('dark');
   const [palette, setPaletteState] = useState<Palette>(defaultPalette);
-  const edited = React.useRef({ mode: false, palette: false });
+  const [shelfStyle, setShelfStyleState] = useState<ShelfStyle>('wood');
+  const [collectionStyle, setCollectionStyleState] = useState<CollectionStyle>('stack');
+  const [shelfShowTitles, setShelfShowTitlesState] = useState<boolean>(true);
+  const edited = React.useRef({
+    mode: false,
+    palette: false,
+    shelfStyle: false,
+    collectionStyle: false,
+    shelfShowTitles: false,
+  });
   const [reducedMotion, setReducedMotion] = useState(false);
   const isDark = mode === 'dark' || (mode === 'system' && systemScheme === 'dark');
 
@@ -193,6 +218,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         if (!edited.current.mode) setModeState(value.mode);
         if (!edited.current.palette) setPaletteState(value.palette);
+        if (!edited.current.shelfStyle && value.shelfStyle) setShelfStyleState(value.shelfStyle);
+        if (!edited.current.collectionStyle && value.collectionStyle) setCollectionStyleState(value.collectionStyle);
+        if (!edited.current.shelfShowTitles && value.shelfShowTitles !== undefined) setShelfShowTitlesState(value.shelfShowTitles);
       })
       .catch(console.warn);
     return () => {
@@ -221,6 +249,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       tokens: themeFor(isDark, palette),
       palette,
       reducedMotion,
+      shelfStyle,
+      collectionStyle,
+      shelfShowTitles,
       setMode: (next) => {
         edited.current.mode = true;
         setModeState(next);
@@ -231,8 +262,23 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         setPaletteState(next);
         void savePalette(next).catch(console.warn);
       },
+      setShelfStyle: (next) => {
+        edited.current.shelfStyle = true;
+        setShelfStyleState(next);
+        void saveShelfStyle(next).catch(console.warn);
+      },
+      setCollectionStyle: (next) => {
+        edited.current.collectionStyle = true;
+        setCollectionStyleState(next);
+        void saveCollectionStyle(next).catch(console.warn);
+      },
+      setShelfShowTitles: (next) => {
+        edited.current.shelfShowTitles = true;
+        setShelfShowTitlesState(next);
+        void saveShelfShowTitles(next).catch(console.warn);
+      },
     }),
-    [isDark, mode, palette, reducedMotion],
+    [collectionStyle, isDark, mode, palette, reducedMotion, shelfShowTitles, shelfStyle],
   );
 
   return React.createElement(ThemeContext.Provider, { value }, children);

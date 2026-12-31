@@ -12,6 +12,7 @@ export interface LibraryRepository {
   recordContentInfo(chapterId: number, pageCount: number, status?: 'ready' | 'error'): Promise<void>;
   setSeriesCover(seriesId: number, coverUri: string): Promise<string>;
   chooseSeriesCover(seriesId: number): Promise<string | null>;
+  hydrateLocalCovers?: (seriesId: number) => Promise<boolean>;
 }
 
 export interface ProgressRepository {

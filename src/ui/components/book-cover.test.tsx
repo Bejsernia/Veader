@@ -38,3 +38,13 @@ it('fills a fixed shelf frame by cropping without distorting the image', () => {
   screen.rerender(<BookCover uri="file:///wide.jpg" title="横幅封面" style={{ width: 160 }} />);
   expect(screen.UNSAFE_getByType(Image).props.contentFit).toBe('contain');
 });
+
+it('renders crisp physical paper corners, page block fore-edge, and optional bookmark ribbon', () => {
+  const screen = render(
+    <BookCover uri="file:///vol2.jpg" title="富江 下" coverFit="cover" showBookmarkRibbon style={{ width: 110 }} />,
+  );
+  const style = require('react-native').StyleSheet.flatten((screen.toJSON() as any).props.style);
+  expect(style.borderRadius).toBeLessThanOrEqual(2);
+  expect(screen.getByTestId('book-page-edge')).toBeTruthy();
+  expect(screen.getByTestId('book-bookmark-ribbon')).toBeTruthy();
+});

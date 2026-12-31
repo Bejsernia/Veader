@@ -1,8 +1,6 @@
 import React from 'react';
-import { Text } from 'react-native';
 import type { LibrarySeries } from '../../domain/models';
 import { BookCard } from '../../ui/components/book-card';
-import { useTheme } from '../../ui/theme';
 
 export function compactAuthor(author: string) {
   const names = author
@@ -34,15 +32,6 @@ export function compactPosition(series: LibrarySeries) {
   if (series.currentChapterNumber === series.chapterCount && series.progress >= 1) return '已读完';
   return '第 ' + (series.currentChapterNumber || 1) + '/' + series.chapterCount + ' 卷';
 }
-function SeriesProgress({ series }: { series: LibrarySeries }) {
-  const { tokens } = useTheme();
-  return (
-    <Text numberOfLines={1} style={{ fontSize: 11.5, lineHeight: 16, fontVariant: ['tabular-nums'], color: tokens.colors.mutedText }}>
-      {compactPosition(series)}
-    </Text>
-  );
-}
-
 /** Shared book entry; callers own grid sizing and navigation. */
 export function SeriesCard({
   series,
@@ -50,7 +39,7 @@ export function SeriesCard({
   onPress,
   onLongPress,
   naturalCover = false,
-  coverFit = 'contain',
+  coverFit = 'cover',
 }: {
   series: LibrarySeries;
   index: number;
@@ -59,17 +48,15 @@ export function SeriesCard({
   naturalCover?: boolean;
   coverFit?: 'contain' | 'cover';
 }) {
-  const showProgress = series.currentChapterId !== null && series.progress > 0 && series.progress < 1;
   return (
     <BookCard
       naturalCover={naturalCover}
       coverFit={coverFit}
       title={series.title}
       coverUri={series.coverUri}
-      progress={showProgress ? series.progress : undefined}
       index={index}
-      onLongPress={onLongPress} onPress={onPress}
-      footer={<SeriesProgress series={series} />}
+      onLongPress={onLongPress}
+      onPress={onPress}
     />
   );
 }

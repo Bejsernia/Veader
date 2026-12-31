@@ -20,6 +20,9 @@ import { cacheManager } from '../../data/cache-manager';
 let mockThemeMode: 'system' | 'light' | 'dark' = 'system';
 const mockSetPalette = jest.fn();
 const mockSetThemeMode = jest.fn();
+const mockSetShelfStyle = jest.fn();
+const mockSetCollectionStyle = jest.fn();
+const mockSetShelfShowTitles = jest.fn();
 jest.mock('../../ui/theme', () => ({
   ...jest.requireActual('../../ui/theme'),
   useTheme: () => ({
@@ -29,6 +32,12 @@ jest.mock('../../ui/theme', () => ({
     reducedMotion: true,
     mode: mockThemeMode,
     setMode: mockSetThemeMode,
+    shelfStyle: 'wood',
+    setShelfStyle: mockSetShelfStyle,
+    collectionStyle: 'stack',
+    setCollectionStyle: mockSetCollectionStyle,
+    shelfShowTitles: true,
+    setShelfShowTitles: mockSetShelfShowTitles,
   }),
 }));
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { version: '0.1.0' } } }));
@@ -119,11 +128,17 @@ it('emits a single preference patch and exposes the selected choice', () => {
   expect(screen.getByLabelText('封面单独成页').props.value).toBe(false);
 });
 
-it('exposes the selected color pair and lets users choose a different theme', () => {
+it('exposes the selected color pair and lets users choose a different theme and shelf appearance', () => {
   const screen = render(<AppearancePage back={jest.fn()} />);
   expect(screen.getByLabelText('紫色与松石绿').props.accessibilityState.checked).toBe(true);
   fireEvent.press(screen.getByLabelText('钴蓝与金黄'));
   expect(mockSetPalette).toHaveBeenCalledWith('blue');
+  fireEvent.press(screen.getByLabelText('层板材质：玻璃'));
+  expect(mockSetShelfStyle).toHaveBeenCalledWith('clear');
+  fireEvent.press(screen.getByLabelText('合集形态：腰封'));
+  expect(mockSetCollectionStyle).toHaveBeenCalledWith('obi');
+  fireEvent(screen.getByLabelText('层板下显示书名'), 'valueChange', false);
+  expect(mockSetShelfShowTitles).toHaveBeenCalledWith(false);
 });
 
 it('filters settings by protocol and opens the matching source screen', async () => {

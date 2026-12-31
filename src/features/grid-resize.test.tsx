@@ -199,9 +199,9 @@ it.each([true, false].flatMap(dark => [320, 390, 768, 1024].flatMap(width =>
   const shelf = render(<SeriesLibrary series={[{...series,currentChapterId:3,chapterCount:2,progress:0.5}]}
     importing={false} refreshLibraries={jest.fn()} openSeries={jest.fn()} continueSeries={jest.fn()} openSources={jest.fn()} />);
   fireEvent.press(shelf.getByLabelText('排序和筛选'));
-  fireEvent.press(shelf.getByText('未读'));
+  fireEvent.press(shelf.getAllByText('未读').at(-1)!);
   expect(shelf.UNSAFE_getByType(FlashList).props.data).toHaveLength(0);
-  fireEvent.press(shelf.getByText('在读'));
+  fireEvent.press(shelf.getAllByText('在读').at(-1)!);
   expect(shelf.UNSAFE_getByType(FlashList).props.data).toHaveLength(1);
 });
 

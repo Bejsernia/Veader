@@ -68,7 +68,7 @@ export function BottomTabBar({ tabs, value, onChange }: Props) {
           >
             {tabs.map((tab) => {
               const active = tab.key === value;
-              const tint = active ? tokens.colors.primary : tokens.colors.mutedText;
+              const tint = active ? tokens.colors.accent : tokens.colors.mutedText;
               return (
                 <View key={tab.key} style={{ flex: 1, minWidth: 0, alignSelf: 'stretch' }}>
                   <PressableScale
@@ -87,9 +87,18 @@ export function BottomTabBar({ tabs, value, onChange }: Props) {
                       gap: 2,
                     }}
                   >
+                    <View
+                      style={{
+                        width: 14,
+                        height: 2.5,
+                        borderRadius: 2,
+                        marginBottom: 1,
+                        backgroundColor: active ? tokens.colors.accent : 'transparent',
+                      }}
+                    />
                     <Ionicons
                       name={active ? (tab.activeIcon ?? tab.icon) : tab.icon}
-                      size={22}
+                      size={21}
                       color={tint}
                     />
                     <Text

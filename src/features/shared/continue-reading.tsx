@@ -1,136 +1,243 @@
 import React from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { LibrarySeries } from '../../domain/models';
 import { useCoverTone } from '../../ui/cover-tone';
-import { FeaturedCover } from '../../ui/components/featured-cover';
+import { BookCover } from '../../ui/components/book-cover';
 import { PressableScale } from '../../ui/components/pressable-scale';
 import { ProgressBar } from '../../ui/components/progress-bar';
 import { SmoothGradient, withAlpha } from '../../ui/components/smooth-gradient';
 import { useTheme } from '../../ui/theme';
 import { readingPosition } from './library-ui';
 
-export function ContinueReading({ series, onPress }: { series: LibrarySeries; onPress: () => void }) {
-  const { width, height, fontScale } = useWindowDimensions();
+function ContinueCard({
+  series,
+  width,
+  stackedBehind = false,
+  onPress,
+}: {
+  series: LibrarySeries;
+  width: number;
+  stackedBehind?: boolean;
+  onPress: () => void;
+}) {
   const { tokens, isDark } = useTheme();
   const tone = useCoverTone(series.coverUri);
-  const stacked = width < 210 + 102 * fontScale;
-  const wide = width > height;
-  const size = wide ? 64 : width < 360 || fontScale > 1.3 ? 76 : width >= 600 ? 116 : 94;
+  const borderColor = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(29,28,34,0.08)';
+  const subtitle = [series.currentChapterTitle, readingPosition(series)].filter(Boolean).join(' · ');
+
   return (
-    <PressableScale
-      cover
-      scale={0.985}
-      accessibilityRole="button"
-      accessibilityLabel={'继续阅读 ' + series.title + ' ' + readingPosition(series)}
-      onPress={onPress}
-      style={{
-        position: 'relative',
-        overflow: 'hidden',
-        borderRadius: 18,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(29,28,34,0.06)',
-        flexDirection: stacked ? 'column' : 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: width < 360 ? 14 : 18,
-        padding: wide ? 12 : width < 360 ? 14 : 16,
-      }}
-    >
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: tokens.colors.surface }]} />
-        {tone && (
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: tone.color, opacity: isDark ? 0.16 : 0.10 }]} />
-        )}
-        <SmoothGradient
-          orientation="horizontal"
-          colors={[
-            withAlpha(tokens.colors.background, isDark ? 0.28 : 0.22),
-            withAlpha(tokens.colors.background, isDark ? 0.72 : 0.76),
-            withAlpha(tokens.colors.background, isDark ? 0.86 : 0.90),
-          ]}
-          style={StyleSheet.absoluteFill}
+    <View style={{ width, position: 'relative' }}>
+      {stackedBehind && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 4,
+            bottom: -3,
+            left: 10,
+            right: 10,
+            borderRadius: 14,
+            backgroundColor: isDark ? 'rgba(28,28,35,0.55)' : 'rgba(232,226,216,0.72)',
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor,
+          }}
         />
-      </View>
-      <FeaturedCover width={size} uri={series.coverUri} title={series.title} angle="0deg" />
-      <View
+      )}
+      <PressableScale
+        cover
+        scale={0.985}
+        accessibilityRole="button"
+        accessibilityLabel={'继续阅读 ' + series.title + ' ' + readingPosition(series)}
+        onPress={onPress}
         style={{
-          flex: stacked ? undefined : 1,
-          minWidth: 0,
-          flexDirection: wide ? 'row' : 'column',
-          alignItems: wide ? 'center' : stacked ? 'center' : 'flex-start',
-          gap: wide ? 16 : 0,
+          height: 76,
+          width: '100%',
+          position: 'relative',
+          overflow: 'hidden',
+          borderRadius: 14,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          paddingHorizontal: 11,
+          paddingVertical: 10,
         }}
       >
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: tokens.colors.surface }]} />
+          {tone && (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: tone.color, opacity: isDark ? 0.18 : 0.10 },
+              ]}
+            />
+          )}
+          <SmoothGradient
+            orientation="horizontal"
+            colors={[
+              withAlpha(tokens.colors.surface, isDark ? 0.42 : 0.35),
+              withAlpha(tokens.colors.surface, isDark ? 0.84 : 0.88),
+              withAlpha(tokens.colors.surface, isDark ? 0.94 : 0.96),
+            ]}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
         <View
           style={{
-            flex: wide ? 1 : undefined,
-            width: stacked ? '100%' : undefined,
-            alignSelf: stacked ? 'stretch' : 'stretch',
-            minWidth: 0,
-            alignItems: stacked ? 'center' : 'flex-start',
-            gap: 3,
+            shadowColor: '#000000',
+            shadowOffset: { width: 0, height: 3 },
+            shadowOpacity: isDark ? 0.48 : 0.18,
+            shadowRadius: 5,
+            elevation: 3,
           }}
         >
-          <Text
-            style={{
-              fontSize: 11.5,
-              lineHeight: 15,
-              fontWeight: '600',
-              letterSpacing: 0.6,
-              color: tokens.colors.mutedText,
-            }}
-          >
-            继续阅读
-          </Text>
+          <BookCover
+            uri={series.coverUri}
+            title={series.title}
+            coverFit="cover"
+            pageEdge={false}
+            style={{ width: 39 }}
+          />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text
             numberOfLines={1}
-            style={[
-              tokens.typography.workTitle,
-              { color: tokens.colors.text, textAlign: stacked ? 'center' : 'left' },
-            ]}
+            style={{
+              fontSize: 14.5,
+              lineHeight: 19,
+              fontWeight: '600',
+              color: tokens.colors.text,
+            }}
           >
             {series.title}
           </Text>
           <Text
             numberOfLines={1}
-            style={[
-              tokens.typography.caption,
-              { color: tokens.colors.mutedText, textAlign: stacked ? 'center' : 'left' },
-            ]}
+            style={{
+              fontSize: 11.5,
+              lineHeight: 15,
+              color: tokens.colors.mutedText,
+              fontVariant: ['tabular-nums'],
+            }}
           >
-            {[series.currentChapterTitle, readingPosition(series)].filter(Boolean).join(' · ')}
+            {subtitle}
           </Text>
-          <View style={{ width: stacked ? '80%' : '100%', marginTop: 4 }}>
+          <View style={{ marginTop: 2 }}>
             <ProgressBar value={series.progress} color={tokens.colors.accent} height={2.5} />
           </View>
         </View>
         <View
           style={{
+            width: 32,
+            height: 32,
+            borderRadius: 16,
             backgroundColor: tokens.colors.primary,
-            borderRadius: tokens.radius.pill,
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 5,
-            minHeight: 36,
-            paddingHorizontal: 16,
-            flexDirection: 'row',
-            marginTop: wide ? 0 : 12,
+            flexShrink: 0,
           }}
         >
-          <Ionicons name="play" color={tokens.colors.onPrimary} size={12} />
+          <Ionicons name="play" color={tokens.colors.onPrimary} size={13} style={{ marginLeft: 1.5 }} />
+        </View>
+      </PressableScale>
+    </View>
+  );
+}
+
+export function ContinueReading({
+  series,
+  items,
+  onPress,
+  onSelect,
+  pageInset = 16,
+}: {
+  series?: LibrarySeries;
+  items?: LibrarySeries[];
+  onPress?: () => void;
+  onSelect?: (series: LibrarySeries) => void;
+  pageInset?: number;
+}) {
+  const { width } = useWindowDimensions();
+  const { tokens } = useTheme();
+  const list = items?.length ? items : series ? [series] : [];
+  if (!list.length) return null;
+
+  const contentWidth = Math.max(220, width - pageInset * 2);
+  const multiple = list.length > 1;
+  const cardWidth = multiple ? Math.min(Math.round(contentWidth * 0.86), 312) : contentWidth;
+  const handleSelect = (item: LibrarySeries) => {
+    if (onSelect) onSelect(item);
+    else onPress?.();
+  };
+
+  return (
+    <View style={{ marginBottom: 6 }}>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          marginBottom: 8,
+        }}
+      >
+        <Text
+          style={{
+            fontSize: 12,
+            lineHeight: 16,
+            fontWeight: '600',
+            letterSpacing: 0.4,
+            color: tokens.colors.mutedText,
+          }}
+        >
+          继续阅读
+        </Text>
+        {multiple && (
           <Text
             style={{
-              fontSize: 13.5,
-              lineHeight: 18,
-              color: tokens.colors.onPrimary,
-              fontWeight: '600',
+              fontSize: 11.5,
+              lineHeight: 15,
+              color: tokens.colors.mutedText,
+              fontVariant: ['tabular-nums'],
             }}
           >
-            继续阅读
+            {list.length} 本在读
           </Text>
-        </View>
+        )}
       </View>
-    </PressableScale>
+      {multiple ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          decelerationRate="fast"
+          snapToAlignment="start"
+          snapToInterval={cardWidth + 10}
+          contentContainerStyle={{
+            gap: 10,
+            paddingBottom: 5,
+            paddingRight: pageInset,
+          }}
+          style={{ marginRight: -pageInset }}
+        >
+          {list.map((item, idx) => (
+            <ContinueCard
+              key={item.id}
+              series={item}
+              width={cardWidth}
+              stackedBehind={idx === 0}
+              onPress={() => handleSelect(item)}
+            />
+          ))}
+        </ScrollView>
+      ) : (
+        <ContinueCard
+          series={list[0]!}
+          width={cardWidth}
+          onPress={() => handleSelect(list[0]!)}
+        />
+      )}
+    </View>
   );
 }

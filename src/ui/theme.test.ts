@@ -2,16 +2,22 @@ import { palettes, Palette } from '../palettes';
 import { themeFor, darkTokens, lightTokens } from './theme';
 
 describe('theme tokens', () => {
-  test('dark mode uses neutral surfaces and has readable contrast tokens', () => {
+  test('dark mode uses neutral surfaces and monochrome CTA with warm amber accent', () => {
     expect(darkTokens.colors.background).toBe('#0B0B0E');
+    expect(darkTokens.colors.primary).toBe('#F4F3F7');
+    expect(darkTokens.colors.onPrimary).toBe('#121216');
+    expect(darkTokens.colors.accent).toBe('#FFAC62');
     expect(darkTokens.colors.text).not.toBe(darkTokens.colors.background);
     expect(darkTokens.spacing).toEqual({ xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 });
     expect(darkTokens.motion.fast).toBe(160);
   });
 
-  test('light mode keeps the same structural scale', () => {
+  test('light mode uses warm paper surface and deep ink CTA', () => {
     expect(lightTokens.spacing).toEqual(darkTokens.spacing);
     expect(lightTokens.radius).toEqual(darkTokens.radius);
+    expect(lightTokens.colors.background).toBe('#F5F2EC');
+    expect(lightTokens.colors.primary).toBe('#1D1C22');
+    expect(lightTokens.colors.accent).toBe('#C65F10');
     expect(lightTokens.colors.background).not.toBe(darkTokens.colors.background);
   });
 });

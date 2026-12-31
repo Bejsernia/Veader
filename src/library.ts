@@ -60,6 +60,22 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
     }
   }
   const tagMap = await listSeriesTagsForIds(rows.map(row => Number(row.id)));
+  const volumeCoverMap = new Map<number, string[]>();
+  try {
+    const coverRows = await db.getAllAsync<{ series_id: number; cover_uri: string }>(
+      "SELECT series_id, cover_uri FROM chapters WHERE cover_uri IS NOT NULL AND cover_uri != '' ORDER BY series_id, chapter_number, original_name",
+    );
+    for (const coverRow of coverRows ?? []) {
+      const seriesId = Number(coverRow.series_id);
+      const uri = String(coverRow.cover_uri || '').trim();
+      if (!uri) continue;
+      const list = volumeCoverMap.get(seriesId) ?? [];
+      if (list.length < 4 && !list.includes(uri)) {
+        list.push(uri);
+        volumeCoverMap.set(seriesId, list);
+      }
+    }
+  } catch { /* Keep shelf usable even if cover rows are unavailable. */ }
   return rows.map(row => {
     const chapterNames = String(row.chapter_search ?? '').split('\x1f');
     const mainNames = chapterNames.filter(name => !/番外|画集|畫集|原画册|設定集|设定集|公式书|公式書|资料集|資料集|特典|画册|畫冊/i.test(name));
@@ -68,9 +84,15 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
       title: row.match_title ?? undefined, author: row.match_author ?? undefined,
       coverUri: row.match_cover ?? undefined, summary: row.match_summary ?? undefined,
     } : undefined;
+    const coverUri = row.cover_source === 'manual' ? row.cover_uri : bangumi?.coverUri ?? row.cover_uri;
+    const volumeCovers: string[] = [];
+    for (const candidate of [coverUri, ...(volumeCoverMap.get(Number(row.id)) ?? [])]) {
+      if (candidate && !volumeCovers.includes(candidate)) volumeCovers.push(candidate);
+      if (volumeCovers.length >= 4) break;
+    }
     return {
       id: row.id, title: bangumi?.title ?? row.title, author: bangumi?.author ?? row.author,
-      coverUri: row.cover_source === 'manual' ? row.cover_uri : bangumi?.coverUri ?? row.cover_uri,
+      coverUri, volumeCovers,
       coverSource: row.cover_source, bangumi, bangumiPaused: !!row.match_id && !bangumi,
       localTitle: row.title, localAuthor: row.author, localCoverUri: row.cover_uri,
       sourceUri: row.source_uri, sourceId: row.source_id ?? undefined,
@@ -174,6 +196,53 @@ async function persistCoverUri(seriesId: number, coverUri: string) {
   await FileSystem.copyAsync({ from: coverUri, to: target });
   return target;
   } finally { release(); }
+}
+
+async function persistChapterCoverUri(chapterId: number, coverUri: string) {
+  if (!FileSystem.documentDirectory) return coverUri;
+  const release = acquireCacheLease(coverUri);
+  try {
+    const root = `${FileSystem.documentDirectory}covers/`;
+    if (coverUri.startsWith(root)) return coverUri;
+    await FileSystem.makeDirectoryAsync(root, { intermediates: true });
+    const extension = coverUri.split('?')[0]?.split('.').pop()?.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
+    const target = `${root}chapter-${chapterId}.${extension}`;
+    await FileSystem.copyAsync({ from: coverUri, to: target });
+    return target;
+  } finally { release(); }
+}
+
+export async function hydrateLocalChapterCovers(seriesId: number, limit = 12): Promise<boolean> {
+  if (!FileSystem.documentDirectory) return false;
+  try {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{ id: number; local_uri: string; format: BookFormat }>(
+      "SELECT id, local_uri, format FROM chapters WHERE series_id = ? AND remote_path IS NULL AND (cover_uri IS NULL OR cover_uri = '') ORDER BY chapter_number, original_name LIMIT ?",
+      seriesId,
+      limit,
+    );
+    if (!rows?.length) return false;
+    let updated = false;
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(2, rows.length) }, async () => {
+      while (true) {
+        const index = cursor++;
+        if (index >= rows.length) return;
+        const row = rows[index]!;
+        try {
+          const firstPage = await firstPageUri(row.local_uri, row.format, seriesId);
+          if (!firstPage) continue;
+          const persisted = await persistChapterCoverUri(row.id, firstPage);
+          await db.runAsync('UPDATE chapters SET cover_uri = ? WHERE id = ?', persisted, row.id);
+          updated = true;
+        } catch { /* Keep detail page usable when a local file is unavailable. */ }
+      }
+    });
+    await Promise.all(workers);
+    return updated;
+  } catch {
+    return false;
+  }
 }
 
 async function restoreSeriesCover(row: any, db: SQLite.SQLiteDatabase) {

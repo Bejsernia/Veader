@@ -2,10 +2,15 @@ import {
   loadAppearance,
   loadAutoBangumi,
   loadBangumiLanguage,
+  loadDetailViewMode,
   loadShelfColumns,
   saveBangumiLanguage,
   saveAutoBangumi,
+  saveCollectionStyle,
+  saveDetailViewMode,
   saveShelfColumns,
+  saveShelfShowTitles,
+  saveShelfStyle,
   loadReaderPreferences,
   saveThemeMode,
   savePalette,
@@ -22,7 +27,13 @@ jest.mock('expo-file-system', () => ({
   },
 }));
 it('upgrades old preferences and merges overlapping appearance and reader writes', async () => {
-  expect(await loadAppearance()).toEqual({ mode: 'light', palette: 'green' });
+  expect(await loadAppearance()).toEqual({
+    mode: 'light',
+    palette: 'ink',
+    shelfStyle: 'wood',
+    collectionStyle: 'stack',
+    shelfShowTitles: true,
+  });
   await Promise.all([
     savePalette('green'),
     saveReaderPreferences({ crop: true }),
@@ -30,15 +41,47 @@ it('upgrades old preferences and merges overlapping appearance and reader writes
     savePalette('blue'),
     savePalette('slate'),
   ]);
-  expect(await loadAppearance()).toEqual({ mode: 'dark', palette: 'slate' });
+  expect(await loadAppearance()).toEqual({
+    mode: 'dark',
+    palette: 'slate',
+    shelfStyle: 'wood',
+    collectionStyle: 'stack',
+    shelfShowTitles: true,
+  });
   expect(await loadReaderPreferences()).toEqual({ crop: true, volume: true });
 });
 
-it('preserves the explicit legacy orange choice and falls back for invalid palettes', async () => {
+it('preserves the explicit legacy orange choice, migrates pre-V3 slate to ink, and falls back for invalid palettes', async () => {
   mockStored = '{"accentMode":"orange"}';
+  expect((await loadAppearance()).palette).toBe('ink');
+  mockStored = '{"palette":"slate"}';
+  expect((await loadAppearance()).palette).toBe('ink');
+  mockStored = '{"palette":"slate","paletteVersion":2}';
   expect((await loadAppearance()).palette).toBe('slate');
   mockStored = '{"palette":"constructor"}';
-  expect((await loadAppearance()).palette).toBe('green');
+  expect((await loadAppearance()).palette).toBe('ink');
+});
+
+it('persists shelf material, collection style, shelf titles, and detail view mode with safe fallbacks', async () => {
+  mockStored = '{"shelfStyle":"invalid","collectionStyle":"unknown","detailViewMode":"invalid"}';
+  expect(await loadAppearance()).toMatchObject({
+    shelfStyle: 'wood',
+    collectionStyle: 'stack',
+    shelfShowTitles: true,
+  });
+  expect(await loadDetailViewMode()).toBe('grid');
+  await Promise.all([
+    saveShelfStyle('clear'),
+    saveCollectionStyle('obi'),
+    saveShelfShowTitles(false),
+    saveDetailViewMode('list'),
+  ]);
+  expect(await loadAppearance()).toMatchObject({
+    shelfStyle: 'clear',
+    collectionStyle: 'obi',
+    shelfShowTitles: false,
+  });
+  expect(await loadDetailViewMode()).toBe('list');
 });
 
 it('requires explicit consent for automatic lookup and persists it alongside reader preferences', async () => {

@@ -59,23 +59,23 @@ export function FeaturedCover({
   width: number;
   angle?: string;
 }) {
-  const { tokens, isDark } = useTheme();
+  const { isDark } = useTheme();
   return (
     <View
       style={{
         width,
         aspectRatio: 0.7,
         transform: [{ rotate: angle }],
-        shadowColor: '#18102C',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: isDark ? 0.4 : 0.18,
-        shadowRadius: 12,
-        elevation: isDark ? 4 : 6,
-        backgroundColor: tokens.colors.surface,
-        borderRadius: tokens.radius.sm,
+        shadowColor: '#000000',
+        shadowOffset: { width: -2, height: 10 },
+        shadowOpacity: isDark ? 0.62 : 0.24,
+        shadowRadius: 16,
+        elevation: isDark ? 6 : 8,
+        backgroundColor: 'transparent',
+        borderRadius: 2,
       }}
     >
-      <BookCover uri={uri} title={title} coverFit="cover" style={{ width }} />
+      <BookCover uri={uri} title={title} coverFit="cover" pageEdge style={{ width }} />
     </View>
   );
 }
