@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { LibrarySeries } from '../../domain/models';
-import type { CollectionStyle, ShelfStyle, ThemeMode } from '../../preferences';
+import type { CollectionStyle, ShelfStyle, ShelfViewMode, ThemeMode } from '../../preferences';
 import { BookCover } from '../../ui/components/book-cover';
 import { FloatingPanel, PanelHeader } from '../../ui/components/floating-panel';
 import { IconButton } from '../../ui/components/icon-button';
@@ -655,6 +655,8 @@ export function ShelfAppearanceControls({
     setMode,
     shelfStyle = 'wood',
     setShelfStyle,
+    shelfViewMode = 'cover',
+    setShelfViewMode,
     collectionStyle = 'stack',
     setCollectionStyle,
     shelfShowTitles = true,
@@ -664,6 +666,10 @@ export function ShelfAppearanceControls({
     { value: 'system', label: '跟随系统' },
     { value: 'light', label: '浅色' },
     { value: 'dark', label: '深色' },
+  ];
+  const shelfViewOptions: ReadonlyArray<{ value: ShelfViewMode; label: string }> = [
+    { value: 'cover', label: '封面陈列' },
+    { value: 'spine', label: '书脊陈列' },
   ];
 
   return (
@@ -705,6 +711,40 @@ export function ShelfAppearanceControls({
           </View>
         </>
       )}
+
+      <SectionHeader compact title="书架模式" />
+      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 4 }}>
+        {shelfViewOptions.map((option) => {
+          const active = shelfViewMode === option.value;
+          return (
+            <PressableScale
+              key={option.value}
+              accessibilityRole="radio"
+              accessibilityLabel={'书架模式：' + option.label}
+              accessibilityState={{ checked: active }}
+              onPress={() => setShelfViewMode?.(option.value)}
+              style={{
+                flex: 1,
+                minHeight: 38,
+                borderRadius: tokens.radius.pill,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: active ? tokens.colors.primary : tokens.colors.elevated,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 13,
+                  fontWeight: active ? '600' : '500',
+                  color: active ? tokens.colors.onPrimary : tokens.colors.text,
+                }}
+              >
+                {option.label}
+              </Text>
+            </PressableScale>
+          );
+        })}
+      </View>
 
       <SectionHeader compact title="层板材质" />
       <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 4 }}>

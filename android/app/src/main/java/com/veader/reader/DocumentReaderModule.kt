@@ -3,6 +3,7 @@ package com.veader.reader
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.net.Uri
 import com.facebook.react.bridge.*
@@ -301,6 +302,89 @@ class DocumentReaderModule(private val context: ReactApplicationContext) : React
         bitmap.recycle()
       }
     } catch (error: Exception) { promise.reject("IMAGE_CROP_FAILED", error.message, error) }
+  }
+
+  @ReactMethod
+  fun sliceJacket(input: ReadableMap, promise: Promise) = coverWorker.submit(promise) {
+    try {
+      val sourceUri = input.getString("sourceUri") ?: throw IllegalArgumentException("缺少书衣图片路径")
+      val rawOutputDir = input.getString("outputDir") ?: throw IllegalArgumentException("缺少输出目录")
+      val outputDirPath = if (rawOutputDir.startsWith("file://")) Uri.parse(rawOutputDir).path ?: rawOutputDir.removePrefix("file://") else rawOutputDir
+      val prefix = input.getString("prefix") ?: "jacket-${System.currentTimeMillis()}"
+      val rotation = if (input.hasKey("rotation")) ((input.getInt("rotation") % 360) + 360) % 360 else 0
+      val binding = input.getString("binding") ?: "rtl"
+      val cropLeft = (if (input.hasKey("cropLeft")) input.getDouble("cropLeft") else 0.0).coerceIn(0.0, 0.9)
+      val cropTop = (if (input.hasKey("cropTop")) input.getDouble("cropTop") else 0.0).coerceIn(0.0, 0.9)
+      val cropRight = (if (input.hasKey("cropRight")) input.getDouble("cropRight") else 1.0).coerceIn(cropLeft + 0.05, 1.0)
+      val cropBottom = (if (input.hasKey("cropBottom")) input.getDouble("cropBottom") else 1.0).coerceIn(cropTop + 0.05, 1.0)
+      val spineLeft = (if (input.hasKey("spineLeft")) input.getDouble("spineLeft") else 0.455).coerceIn(0.05, 0.92)
+      val spineRight = (if (input.hasKey("spineRight")) input.getDouble("spineRight") else 0.545).coerceIn(spineLeft + 0.02, 0.95)
+
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      openInput(sourceUri).use { BitmapFactory.decodeStream(it, null, bounds) }
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        throw IllegalArgumentException("无法读取书衣图片尺寸")
+      }
+      val options = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, 3200)
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+      }
+      val decoded = openInput(sourceUri).use { BitmapFactory.decodeStream(it, null, options) }
+        ?: throw IllegalStateException("书衣图片解码失败")
+      var rotated: Bitmap? = null
+      var cropped: Bitmap? = null
+      var leftPanel: Bitmap? = null
+      var spinePanel: Bitmap? = null
+      var rightPanel: Bitmap? = null
+      try {
+        rotated = if (rotation != 0) {
+          val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+          Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        } else decoded
+        val base = rotated!!
+        val cx = (base.width * cropLeft).toInt().coerceIn(0, (base.width - 3).coerceAtLeast(0))
+        val cy = (base.height * cropTop).toInt().coerceIn(0, (base.height - 1).coerceAtLeast(0))
+        val cw = (base.width * (cropRight - cropLeft)).toInt().coerceIn(3, (base.width - cx).coerceAtLeast(3))
+        val ch = (base.height * (cropBottom - cropTop)).toInt().coerceIn(1, (base.height - cy).coerceAtLeast(1))
+        cropped = if (cx == 0 && cy == 0 && cw == base.width && ch == base.height) base else Bitmap.createBitmap(base, cx, cy, cw, ch)
+        val w = cropped!!.width
+        val h = cropped!!.height
+        if (w < 3 || h < 1) throw IllegalStateException("裁切区域过小")
+        val leftEnd = (w * spineLeft).toInt().coerceIn(1, w - 2)
+        val spineEnd = (w * spineRight).toInt().coerceIn(leftEnd + 1, w - 1)
+        leftPanel = Bitmap.createBitmap(cropped!!, 0, 0, leftEnd, h)
+        spinePanel = Bitmap.createBitmap(cropped!!, leftEnd, 0, spineEnd - leftEnd, h)
+        rightPanel = Bitmap.createBitmap(cropped!!, spineEnd, 0, w - spineEnd, h)
+
+        val outDir = File(outputDirPath)
+        if (!outDir.exists()) outDir.mkdirs()
+        val frontFile = File(outDir, "$prefix-front.jpg")
+        val spineFile = File(outDir, "$prefix-spine.jpg")
+        val backFile = File(outDir, "$prefix-back.jpg")
+
+        val frontBitmap = if (binding == "ltr") rightPanel!! else leftPanel!!
+        val backBitmap = if (binding == "ltr") leftPanel!! else rightPanel!!
+        publishBitmap(frontFile, frontBitmap, Bitmap.CompressFormat.JPEG)
+        publishBitmap(spineFile, spinePanel!!, Bitmap.CompressFormat.JPEG)
+        publishBitmap(backFile, backBitmap, Bitmap.CompressFormat.JPEG)
+
+        val result = Arguments.createMap().apply {
+          putString("frontUri", Uri.fromFile(frontFile).toString())
+          putString("spineUri", Uri.fromFile(spineFile).toString())
+          putString("backUri", Uri.fromFile(backFile).toString())
+        }
+        promise.resolve(result)
+      } finally {
+        if (leftPanel != null && !leftPanel!!.isRecycled) leftPanel!!.recycle()
+        if (spinePanel != null && !spinePanel!!.isRecycled) spinePanel!!.recycle()
+        if (rightPanel != null && !rightPanel!!.isRecycled) rightPanel!!.recycle()
+        if (cropped != null && cropped !== rotated && cropped !== decoded && !cropped!!.isRecycled) cropped!!.recycle()
+        if (rotated != null && rotated !== decoded && !rotated!!.isRecycled) rotated!!.recycle()
+        if (!decoded.isRecycled) decoded.recycle()
+      }
+    } catch (error: Exception) {
+      promise.reject("JACKET_SLICE_FAILED", error.message, error)
+    }
   }
 
   private fun sourceVersion(uri: String): String {

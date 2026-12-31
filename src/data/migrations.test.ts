@@ -61,6 +61,8 @@ describe('library schema migrations', () => {
     expect(database.transactions).toBe(CURRENT_LIBRARY_SCHEMA_VERSION - 1);
     expect(database.execs.some(sql => sql.includes('CREATE TABLE IF NOT EXISTS series ('))).toBe(false);
     expect(database.execs.some(sql => sql.includes('ALTER TABLE chapters ADD COLUMN remote_path'))).toBe(true);
+    expect(database.execs.some(sql => sql.includes('ALTER TABLE chapters ADD COLUMN spine_uri'))).toBe(true);
+    expect(database.execs.some(sql => sql.includes('ALTER TABLE chapters ADD COLUMN back_uri'))).toBe(true);
     expect(database.version).toBe(CURRENT_LIBRARY_SCHEMA_VERSION);
   });
 

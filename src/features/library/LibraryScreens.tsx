@@ -7,6 +7,8 @@ import {
   type DetailViewMode,
 } from '../../preferences';
 import { ShelfAppearanceSheet, ShelfBookItem, ShelfRowLedge } from './ShelfComponents';
+import { DetailSpineShowcase, ShelfSpineSeriesGroup } from './SpineShelfComponents';
+import { BookCoversScreen } from './BookCoversScreen';
 import { libraryRepository } from '../../data/library-repository';
 import { lightImpact } from '../../ui/haptics';
 import { useCoverTone } from '../../ui/cover-tone';
@@ -97,6 +99,7 @@ function SeriesLibrary({
     tokens,
     isDark,
     shelfStyle = 'wood',
+    shelfViewMode = 'cover',
     collectionStyle = 'stack',
     shelfShowTitles = true,
   } = useTheme();
@@ -144,6 +147,8 @@ function SeriesLibrary({
         .slice(0, 6),
     [series],
   );
+  const isSpineShelf = shelfViewMode === 'spine';
+  const activeColumns = isSpineShelf ? (width >= 760 ? 3 : 2) : grid.columns;
   const shelfGutter = Math.max(grid.gutter, 12);
   const handleChangeColumns = (value: 2 | 3) => {
     editedColumns.current = true;
@@ -163,12 +168,12 @@ function SeriesLibrary({
   return (
     <>
       <FlashList
-        key={grid.columns}
+        key={`${shelfViewMode}-${activeColumns}`}
         estimatedListSize={{ width, height }}
-        estimatedItemSize={grid.cardWidth * 1.48 + (shelfShowTitles ? 34 : 18)}
-        extraData={`${width}:${fontScale}:${shelfStyle}:${collectionStyle}:${shelfShowTitles}:${visible.length}:${isDark}`}
+        estimatedItemSize={isSpineShelf ? 196 : grid.cardWidth * 1.48 + (shelfShowTitles ? 34 : 18)}
+        extraData={`${width}:${fontScale}:${shelfStyle}:${shelfViewMode}:${collectionStyle}:${shelfShowTitles}:${visible.length}:${isDark}`}
         data={visible}
-        numColumns={grid.columns}
+        numColumns={activeColumns}
         keyExtractor={(item) => String(item.id)}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
@@ -384,25 +389,45 @@ function SeriesLibrary({
             />
           )
         }
-        renderItem={({ item, index }) => (
-          <ShelfBookItem
-            series={item}
-            collectionStyle={collectionStyle}
-            shelfStyle={shelfStyle}
-            showTitle={shelfShowTitles}
-            columnIndex={index % grid.columns}
-            columnCount={grid.columns}
-            isFirstInRow={index % grid.columns === 0}
-            isLastInRow={index % grid.columns === grid.columns - 1}
-            isLastItem={index === visible.length - 1}
-            gutter={shelfGutter}
-            onPress={() => openSeries(item)}
-            onLongPress={() => {
-              lightImpact();
-              select(item);
-            }}
-          />
-        )}
+        renderItem={({ item, index }) =>
+          isSpineShelf ? (
+            <ShelfSpineSeriesGroup
+              series={item}
+              collectionStyle={collectionStyle}
+              shelfStyle={shelfStyle}
+              showTitle={shelfShowTitles}
+              columnIndex={index % activeColumns}
+              columnCount={activeColumns}
+              isFirstInRow={index % activeColumns === 0}
+              isLastInRow={index % activeColumns === activeColumns - 1}
+              isLastItem={index === visible.length - 1}
+              gutter={shelfGutter}
+              onPress={() => openSeries(item)}
+              onLongPress={() => {
+                lightImpact();
+                select(item);
+              }}
+            />
+          ) : (
+            <ShelfBookItem
+              series={item}
+              collectionStyle={collectionStyle}
+              shelfStyle={shelfStyle}
+              showTitle={shelfShowTitles}
+              columnIndex={index % activeColumns}
+              columnCount={activeColumns}
+              isFirstInRow={index % activeColumns === 0}
+              isLastInRow={index % activeColumns === activeColumns - 1}
+              isLastItem={index === visible.length - 1}
+              gutter={shelfGutter}
+              onPress={() => openSeries(item)}
+              onLongPress={() => {
+                lightImpact();
+                select(item);
+              }}
+            />
+          )
+        }
       />
       <ShelfAppearanceSheet
         visible={appearanceOpen}
@@ -534,6 +559,8 @@ function SeriesDetail({
   const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
   const [tagName, setTagName] = useState('');
   const [viewMode, setViewMode] = useState<DetailViewMode>('grid');
+  const [coverStudioOpen, setCoverStudioOpen] = useState(false);
+  const [coverStudioChapterId, setCoverStudioChapterId] = useState<number>();
   const editedViewMode = useRef(false);
   const hydratedSeries = useRef<Set<number>>(new Set());
   const scrollY = useSharedValue(0);
@@ -567,7 +594,7 @@ function SeriesDetail({
   }, [series.id, seriesChapters, onSeriesChanged]);
 
   const toggleViewMode = () => {
-    const next: DetailViewMode = viewMode === 'grid' ? 'list' : 'grid';
+    const next: DetailViewMode = viewMode === 'grid' ? 'spine' : viewMode === 'spine' ? 'list' : 'grid';
     editedViewMode.current = true;
     setViewMode(next);
     void saveDetailViewMode(next).catch(console.warn);
@@ -912,7 +939,7 @@ function SeriesDetail({
         <FlatList
           key={`${viewMode}-${volColumns}`}
           style={{ flex: 1 }}
-          data={seriesChapters}
+          data={viewMode === 'spine' ? [] : seriesChapters}
           numColumns={volColumns}
           keyExtractor={(chapterItem) => String(chapterItem.id)}
           contentInsetAdjustmentBehavior="never"
@@ -961,7 +988,13 @@ function SeriesDetail({
                         }}
                       >
                         <Ionicons
-                          name={viewMode === 'grid' ? 'list-outline' : 'grid-outline'}
+                          name={
+                            viewMode === 'grid'
+                              ? 'albums-outline'
+                              : viewMode === 'spine'
+                                ? 'list-outline'
+                                : 'grid-outline'
+                          }
                           size={16}
                           color={tokens.colors.text}
                         />
@@ -970,9 +1003,23 @@ function SeriesDetail({
                   }
                 />
               </View>
+              {viewMode === 'spine' && seriesChapters.length > 0 && (
+                <DetailSpineShowcase
+                  chapters={seriesChapters}
+                  fallbackCoverUri={series.coverUri}
+                  currentChapterId={series.currentChapterId}
+                  shelfStyle={shelfStyle}
+                  pageInset={wide ? 0 : pageInset}
+                  onPressChapter={openChapter}
+                  onLongPressChapter={(vol) => {
+                    lightImpact();
+                    setChapterMenu(vol);
+                  }}
+                />
+              )}
             </>
           }
-          ListEmptyComponent={<EmptyState title="尚未找到章节" />}
+          ListEmptyComponent={viewMode === 'spine' && seriesChapters.length > 0 ? null : <EmptyState title="尚未找到章节" />}
           renderItem={({ item: vol, index }) => {
             const isCurrent = vol.id === series.currentChapterId;
             if (viewMode === 'list') {
@@ -986,7 +1033,7 @@ function SeriesDetail({
                   current={isCurrent}
                   divider={index < seriesChapters.length - 1}
                   onPress={() => openChapter(vol)}
-                  onLongPress={vol.remotePath ? () => { lightImpact(); setChapterMenu(vol); } : undefined}
+                  onLongPress={() => { lightImpact(); setChapterMenu(vol); }}
                 />
               );
             }
@@ -1024,7 +1071,7 @@ function SeriesDetail({
                     accessibilityLabel={'打开第 ' + vol.chapterNumber + ' 章：' + vol.chapterTitle}
                     accessibilityState={{ selected: isCurrent }}
                     onPress={() => openChapter(vol)}
-                    onLongPress={vol.remotePath ? () => { lightImpact(); setChapterMenu(vol); } : undefined}
+                    onLongPress={() => { lightImpact(); setChapterMenu(vol); }}
                     style={{ width: '100%' }}
                   >
                     <BookCover
@@ -1121,6 +1168,15 @@ function SeriesDetail({
                   openChapter(target);
                 }}
               />
+              <SettingsRow
+                title="自定义本卷书衣 / 书脊"
+                onPress={() => {
+                  const targetId = chapterMenu.id;
+                  setChapterMenu(undefined);
+                  setCoverStudioChapterId(targetId);
+                  setCoverStudioOpen(true);
+                }}
+              />
               {chapterOfflineActions(chapterMenu, files).map((action) => (
                 <SettingsRow
                   key={action.key}
@@ -1154,6 +1210,15 @@ function SeriesDetail({
                   onPress={openMatch}
                 />
                 <SettingsRow title="修改作品信息" onPress={() => setEditingInfo(true)} />
+                <SettingsRow
+                  title="封面与书衣工坊"
+                  description="管理每卷封面、书脊、封底与展开书衣裁切"
+                  onPress={() => {
+                    closeActions();
+                    setCoverStudioChapterId(undefined);
+                    setCoverStudioOpen(true);
+                  }}
+                />
                 {remote && <SeriesDownload chapters={seriesChapters} files={files} />}
               </>
             ) : (
@@ -1185,6 +1250,17 @@ function SeriesDetail({
         </ScrollView>
       </FloatingPanel>
       {matching && <BangumiPanel series={series} onClose={() => setMatching(false)} onChanged={() => onSeriesChanged?.()} />}
+      <BookCoversScreen
+        visible={coverStudioOpen}
+        series={series}
+        chapters={seriesChapters}
+        initialChapterId={coverStudioChapterId}
+        onClose={() => {
+          setCoverStudioOpen(false);
+          setCoverStudioChapterId(undefined);
+        }}
+        onChanged={() => onSeriesChanged?.()}
+      />
     </Screen>
   );
 }

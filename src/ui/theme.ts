@@ -4,12 +4,14 @@ import { defaultPalette, Palette, palettes } from '../palettes';
 import {
   CollectionStyle,
   ShelfStyle,
+  ShelfViewMode,
   ThemeMode,
   loadAppearance,
   saveCollectionStyle,
   savePalette,
   saveShelfShowTitles,
   saveShelfStyle,
+  saveShelfViewMode,
   saveThemeMode,
 } from '../preferences';
 
@@ -186,6 +188,8 @@ export type ThemeContextValue = {
   setMode: (mode: ThemeMode) => void;
   shelfStyle?: ShelfStyle;
   setShelfStyle?: (value: ShelfStyle) => void;
+  shelfViewMode?: ShelfViewMode;
+  setShelfViewMode?: (value: ShelfViewMode) => void;
   collectionStyle?: CollectionStyle;
   setCollectionStyle?: (value: CollectionStyle) => void;
   shelfShowTitles?: boolean;
@@ -199,12 +203,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>('dark');
   const [palette, setPaletteState] = useState<Palette>(defaultPalette);
   const [shelfStyle, setShelfStyleState] = useState<ShelfStyle>('wood');
+  const [shelfViewMode, setShelfViewModeState] = useState<ShelfViewMode>('cover');
   const [collectionStyle, setCollectionStyleState] = useState<CollectionStyle>('stack');
   const [shelfShowTitles, setShelfShowTitlesState] = useState<boolean>(true);
   const edited = React.useRef({
     mode: false,
     palette: false,
     shelfStyle: false,
+    shelfViewMode: false,
     collectionStyle: false,
     shelfShowTitles: false,
   });
@@ -219,6 +225,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         if (!edited.current.mode) setModeState(value.mode);
         if (!edited.current.palette) setPaletteState(value.palette);
         if (!edited.current.shelfStyle && value.shelfStyle) setShelfStyleState(value.shelfStyle);
+        if (!edited.current.shelfViewMode && value.shelfViewMode) setShelfViewModeState(value.shelfViewMode);
         if (!edited.current.collectionStyle && value.collectionStyle) setCollectionStyleState(value.collectionStyle);
         if (!edited.current.shelfShowTitles && value.shelfShowTitles !== undefined) setShelfShowTitlesState(value.shelfShowTitles);
       })
@@ -250,6 +257,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       palette,
       reducedMotion,
       shelfStyle,
+      shelfViewMode,
       collectionStyle,
       shelfShowTitles,
       setMode: (next) => {
@@ -267,6 +275,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         setShelfStyleState(next);
         void saveShelfStyle(next).catch(console.warn);
       },
+      setShelfViewMode: (next) => {
+        edited.current.shelfViewMode = true;
+        setShelfViewModeState(next);
+        void saveShelfViewMode(next).catch(console.warn);
+      },
       setCollectionStyle: (next) => {
         edited.current.collectionStyle = true;
         setCollectionStyleState(next);
@@ -278,7 +291,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         void saveShelfShowTitles(next).catch(console.warn);
       },
     }),
-    [collectionStyle, isDark, mode, palette, reducedMotion, shelfShowTitles, shelfStyle],
+    [collectionStyle, isDark, mode, palette, reducedMotion, shelfShowTitles, shelfStyle, shelfViewMode],
   );
 
   return React.createElement(ThemeContext.Provider, { value }, children);

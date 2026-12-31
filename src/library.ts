@@ -61,18 +61,42 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
   }
   const tagMap = await listSeriesTagsForIds(rows.map(row => Number(row.id)));
   const volumeCoverMap = new Map<number, string[]>();
+  const volumeSpineMap = new Map<number, Array<{ id: number; chapterNumber: number; title: string; coverUri: string | null; spineUri: string | null; backUri: string | null; pageCount?: number }>>();
   try {
-    const coverRows = await db.getAllAsync<{ series_id: number; cover_uri: string }>(
-      "SELECT series_id, cover_uri FROM chapters WHERE cover_uri IS NOT NULL AND cover_uri != '' ORDER BY series_id, chapter_number, original_name",
+    const coverRows = await db.getAllAsync<{
+      id: number;
+      series_id: number;
+      chapter_number: number;
+      chapter_title: string;
+      cover_uri: string | null;
+      spine_uri: string | null;
+      back_uri: string | null;
+      page_count: number | null;
+    }>(
+      'SELECT id, series_id, chapter_number, chapter_title, cover_uri, spine_uri, back_uri, page_count FROM chapters ORDER BY series_id, chapter_number, original_name',
     );
     for (const coverRow of coverRows ?? []) {
       const seriesId = Number(coverRow.series_id);
       const uri = String(coverRow.cover_uri || '').trim();
-      if (!uri) continue;
-      const list = volumeCoverMap.get(seriesId) ?? [];
-      if (list.length < 4 && !list.includes(uri)) {
-        list.push(uri);
-        volumeCoverMap.set(seriesId, list);
+      if (uri) {
+        const list = volumeCoverMap.get(seriesId) ?? [];
+        if (list.length < 4 && !list.includes(uri)) {
+          list.push(uri);
+          volumeCoverMap.set(seriesId, list);
+        }
+      }
+      const spines = volumeSpineMap.get(seriesId) ?? [];
+      if (spines.length < 6) {
+        spines.push({
+          id: Number(coverRow.id),
+          chapterNumber: Number(coverRow.chapter_number || spines.length + 1),
+          title: String(coverRow.chapter_title || ''),
+          coverUri: uri || null,
+          spineUri: coverRow.spine_uri ? String(coverRow.spine_uri).trim() || null : null,
+          backUri: coverRow.back_uri ? String(coverRow.back_uri).trim() || null : null,
+          pageCount: coverRow.page_count ? Number(coverRow.page_count) : undefined,
+        });
+        volumeSpineMap.set(seriesId, spines);
       }
     }
   } catch { /* Keep shelf usable even if cover rows are unavailable. */ }
@@ -92,7 +116,7 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
     }
     return {
       id: row.id, title: bangumi?.title ?? row.title, author: bangumi?.author ?? row.author,
-      coverUri, volumeCovers,
+      coverUri, volumeCovers, volumeSpines: volumeSpineMap.get(Number(row.id)) ?? [],
       coverSource: row.cover_source, bangumi, bangumiPaused: !!row.match_id && !bangumi,
       localTitle: row.title, localAuthor: row.author, localCoverUri: row.cover_uri,
       sourceUri: row.source_uri, sourceId: row.source_id ?? undefined,
@@ -147,7 +171,7 @@ function chapterFromRow(row: any, catalog: CatalogEntry[] = []): StoredChapter {
   const title = catalog.length ? catalogTitle(row.original_name || row.chapter_title, catalog) ?? row.chapter_title : row.chapter_title;
   return { id: row.id, seriesId: row.series_id, chapterNumber: row.chapter_number, chapterTitle: title,
     title, author: '', format: row.format, localUri: row.local_uri, originalName: row.original_name, fileSize: row.file_size,
-    coverUri: row.cover_uri ?? null, progress: row.progress, currentLocation: row.current_location, addedAt: row.added_at, updatedAt: row.updated_at,
+    coverUri: row.cover_uri ?? null, spineUri: row.spine_uri ?? null, backUri: row.back_uri ?? null, progress: row.progress, currentLocation: row.current_location, addedAt: row.added_at, updatedAt: row.updated_at,
     sourceId: row.remote_path ? Number(row.source_id ?? 0) || undefined : undefined, remotePath: row.remote_path ?? undefined,
     remoteLocator: row.remote_locator ?? undefined, remoteSize: row.remote_size ?? undefined, remoteModifiedAt: row.remote_modified_at ?? undefined,
     contentFingerprint: row.content_fingerprint ?? undefined, pageCount: row.page_count ?? undefined,

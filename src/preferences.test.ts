@@ -31,6 +31,7 @@ it('upgrades old preferences and merges overlapping appearance and reader writes
     mode: 'light',
     palette: 'ink',
     shelfStyle: 'wood',
+    shelfViewMode: 'cover',
     collectionStyle: 'stack',
     shelfShowTitles: true,
   });
@@ -45,6 +46,7 @@ it('upgrades old preferences and merges overlapping appearance and reader writes
     mode: 'dark',
     palette: 'slate',
     shelfStyle: 'wood',
+    shelfViewMode: 'cover',
     collectionStyle: 'stack',
     shelfShowTitles: true,
   });
@@ -66,6 +68,7 @@ it('persists shelf material, collection style, shelf titles, and detail view mod
   mockStored = '{"shelfStyle":"invalid","collectionStyle":"unknown","detailViewMode":"invalid"}';
   expect(await loadAppearance()).toMatchObject({
     shelfStyle: 'wood',
+    shelfViewMode: 'cover',
     collectionStyle: 'stack',
     shelfShowTitles: true,
   });

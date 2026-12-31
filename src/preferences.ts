@@ -4,8 +4,9 @@ import * as FileSystem from 'expo-file-system';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type BangumiLanguage = 'system' | 'zh' | 'ja';
 export type ShelfStyle = 'standard' | 'clear' | 'wood';
+export type ShelfViewMode = 'cover' | 'spine';
 export type CollectionStyle = 'stack' | 'obi' | 'basket';
-export type DetailViewMode = 'grid' | 'list';
+export type DetailViewMode = 'grid' | 'spine' | 'list';
 export type ReaderCanvasBackground = 'auto' | 'dark' | 'paper' | 'white';
 export type ReaderPaperTexture = 'none' | 'fine' | 'rough' | 'vintage';
 export type ReaderProfile = 'custom' | 'manga' | 'comic' | 'webtoon';
@@ -75,6 +76,7 @@ type Preferences = {
   bangumiLanguage?: BangumiLanguage;
   shelfColumns?: 2 | 3;
   shelfStyle?: ShelfStyle;
+  shelfViewMode?: ShelfViewMode;
   collectionStyle?: CollectionStyle;
   shelfShowTitles?: boolean;
   detailViewMode?: DetailViewMode;
@@ -120,7 +122,7 @@ function isCollectionStyle(value: unknown): value is CollectionStyle {
 
 export async function loadAppearance() {
   await pending;
-  const { themeMode, palette, paletteVersion, accentMode, shelfStyle, collectionStyle, shelfShowTitles } = await readPreferences();
+  const { themeMode, palette, paletteVersion, accentMode, shelfStyle, shelfViewMode, collectionStyle, shelfShowTitles } = await readPreferences();
   // Smoothly migrate pre-V3 saved amber ("slate") users to V3's monochrome + warm amber ("ink")
   // instead of silently shifting them onto the new rose-pink accent.
   const resolvedPalette = isPalette(palette)
@@ -134,6 +136,7 @@ export async function loadAppearance() {
     mode: themeMode ?? 'dark',
     palette: resolvedPalette,
     shelfStyle: isShelfStyle(shelfStyle) ? shelfStyle : ('wood' as ShelfStyle),
+    shelfViewMode: shelfViewMode === 'spine' ? ('spine' as ShelfViewMode) : ('cover' as ShelfViewMode),
     collectionStyle: isCollectionStyle(collectionStyle) ? collectionStyle : ('stack' as CollectionStyle),
     shelfShowTitles: shelfShowTitles !== false,
   };
@@ -142,12 +145,14 @@ export async function loadAppearance() {
 export const saveThemeMode = (themeMode: ThemeMode) => updatePreferences({ themeMode });
 export const savePalette = (palette: Palette) => updatePreferences({ palette, paletteVersion: 2 });
 export const saveShelfStyle = (shelfStyle: ShelfStyle) => updatePreferences({ shelfStyle });
+export const saveShelfViewMode = (shelfViewMode: ShelfViewMode) => updatePreferences({ shelfViewMode });
 export const saveCollectionStyle = (collectionStyle: CollectionStyle) => updatePreferences({ collectionStyle });
 export const saveShelfShowTitles = (shelfShowTitles: boolean) => updatePreferences({ shelfShowTitles });
 
 export async function loadDetailViewMode(): Promise<DetailViewMode> {
   await pending;
-  return (await readPreferences()).detailViewMode === 'list' ? 'list' : 'grid';
+  const value = (await readPreferences()).detailViewMode;
+  return value === 'list' || value === 'spine' ? value : 'grid';
 }
 
 export const saveDetailViewMode = (detailViewMode: DetailViewMode) => updatePreferences({ detailViewMode });

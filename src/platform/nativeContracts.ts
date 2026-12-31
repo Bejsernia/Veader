@@ -17,6 +17,26 @@ export type RenderPageInput = {
 
 export type PrefetchInput = RenderPageInput & { pageIndexes: number[] };
 
+export type SliceJacketInput = {
+  sourceUri: string;
+  outputDir: string;
+  prefix: string;
+  rotation: 0 | 90 | 180 | 270;
+  binding: 'rtl' | 'ltr';
+  cropLeft?: number;
+  cropTop?: number;
+  cropRight?: number;
+  cropBottom?: number;
+  spineLeft: number;
+  spineRight: number;
+};
+
+export type SliceJacketResult = {
+  frontUri: string;
+  spineUri: string;
+  backUri: string;
+};
+
 export type DocumentReaderModule = {
   inspectCover?: (uri: string) => Promise<{ ratio: number; color: string } | null>;
   getInfo?: (uri: string, format?: BookFormat) => Promise<ContentInfo | { pageCount?: number; title?: string; author?: string; imageRecords?: number[] }>;
@@ -29,6 +49,7 @@ export type DocumentReaderModule = {
   getMobiInfo?: (uri: string) => Promise<{ imageRecords?: number[]; title?: string; author?: string }>;
   renderMobiPage?: (uri: string, recordIndex: number, targetWidth: number) => Promise<string>;
   cropImage?: (uri: string) => Promise<string>;
+  sliceJacket?: (input: SliceJacketInput) => Promise<SliceJacketResult>;
 };
 
 export type SafScannerModule = {

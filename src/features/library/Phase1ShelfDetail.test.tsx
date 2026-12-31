@@ -283,7 +283,9 @@ it('renders full-bleed detail with volume cover wall, bookmark ribbon, and grid/
   expect(screen.queryByLabelText('继续阅读当前作品')).toBeNull();
   expect(screen.queryByLabelText('开始阅读当前作品')).toBeNull();
 
-  // Switch from 3-column physical cover shelf wall to clean text list.
+  // Switch from 3-column physical cover shelf wall -> spine showcase -> clean text list.
+  fireEvent.press(screen.getByLabelText('切换目录视图'));
+  await waitFor(() => expect(screen.getByTestId('detail-spine-showcase')).toBeTruthy());
   fireEvent.press(screen.getByLabelText('切换目录视图'));
   await waitFor(() => expect(screen.UNSAFE_getByType(FlatList).props.numColumns).toBe(1));
   expect(screen.getByText('富江 上')).toBeTruthy();

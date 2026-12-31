@@ -9,6 +9,8 @@ export type StoredBook = {
   originalName: string;
   fileSize: number;
   coverUri: string | null;
+  spineUri?: string | null;
+  backUri?: string | null;
   progress: number;
   currentLocation: string | null;
   addedAt: number;
@@ -45,6 +47,16 @@ export type BangumiMatch = {
   manual: boolean;
 };
 
+export type VolumeSpineSummary = {
+  id: number;
+  chapterNumber: number;
+  title: string;
+  coverUri: string | null;
+  spineUri: string | null;
+  backUri: string | null;
+  pageCount?: number;
+};
+
 export type LibrarySeries = {
   id: number;
   title: string;
@@ -53,6 +65,7 @@ export type LibrarySeries = {
   sourceId?: number;
   coverUri: string | null;
   volumeCovers?: string[];
+  volumeSpines?: VolumeSpineSummary[];
   progress: number;
   currentChapterId: number | null;
   currentChapterTitle: string | null;

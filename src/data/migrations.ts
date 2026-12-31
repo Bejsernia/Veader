@@ -1,7 +1,7 @@
 import type * as SQLite from 'expo-sqlite';
 
 export const LIBRARY_SCHEMA_NAME = 'library';
-export const CURRENT_LIBRARY_SCHEMA_VERSION = 10;
+export const CURRENT_LIBRARY_SCHEMA_VERSION = 11;
 
 export type Migration = {
   version: number;
@@ -264,6 +264,14 @@ export const libraryMigrations: Migration[] = [
         );
         CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, page_index);
       `);
+    },
+  },
+  {
+    version: 11,
+    description: 'add per-chapter spine and back cover asset columns for spine shelves and jacket studio',
+    migrate: async db => {
+      await addColumn(db, 'chapters', 'spine_uri TEXT');
+      await addColumn(db, 'chapters', 'back_uri TEXT');
     },
   },
 ];
