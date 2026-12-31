@@ -155,10 +155,10 @@ export function PageOverviewSheet({
     () => spreadLayout(comic.pages.length, readingDirection, true, doubleCoverSolo),
     [comic.pages.length, readingDirection, doubleCoverSolo],
   );
-  const spreadGroups = useMemo(
-    () => Array.from({ length: layout.groupCount }, (_, group) => layout.pages(group)),
-    [layout],
-  );
+  const spreadGroups = useMemo(() => {
+    const groups = Array.from({ length: layout.groupCount }, (_, group) => layout.pages(group));
+    return readingDirection === 'rtl' ? groups.reverse() : groups;
+  }, [layout, readingDirection]);
   const singlePageIndices = useMemo(
     () => Array.from({ length: comic.pages.length }, (_, index) => index),
     [comic.pages.length],
@@ -182,7 +182,7 @@ export function PageOverviewSheet({
   const topBarHeight = safeTop + 60;
   const glassBg = isDark ? 'rgba(28,28,35,0.94)' : 'rgba(255,255,255,0.95)';
   const glassBorder = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(29,28,34,0.12)';
-  const backdropBg = isDark ? 'rgba(9,9,12,0.97)' : 'rgba(245,242,236,0.98)';
+  const backdropBg = isDark ? '#0B0B0E' : '#F5F2EC';
 
   const tabs: ReadonlyArray<{ key: OverviewTab; icon: keyof typeof Ionicons.glyphMap; label: string }> = [
     { key: 'grid', icon: 'grid-outline', label: '全书缩略图网格' },
@@ -196,7 +196,8 @@ export function PageOverviewSheet({
   const chapterRowHeight = Math.max(66, Math.ceil(58 * fontScale + 18));
   const currentSingleRow = Math.max(0, Math.floor(currentPage / singleCols) - 1);
   const maxSingleRow = Math.max(0, Math.ceil(singlePageIndices.length / singleCols) - 1);
-  const currentSpreadRow = Math.max(0, Math.floor(layout.toGroup(currentPage) / 2) - 1);
+  const currentSpreadIndex = Math.max(0, spreadGroups.findIndex((pages) => pages.includes(currentPage)));
+  const currentSpreadRow = Math.max(0, Math.floor(currentSpreadIndex / 2) - 1);
   const maxSpreadRow = Math.max(0, Math.ceil(spreadGroups.length / 2) - 1);
 
   return (

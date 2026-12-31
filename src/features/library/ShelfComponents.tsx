@@ -265,7 +265,7 @@ export function ShelfBookItem({
   const thirdUri = covers[2];
   const hasMulti = series.chapterCount > 1;
   const showStack = collectionStyle === 'stack' && hasMulti && covers.length > 1;
-  const showObi = collectionStyle === 'obi' && hasMulti;
+  const showObi = collectionStyle === 'obi';
   const showBasket = collectionStyle === 'basket' && hasMulti;
   const showTitleBelow = showTitle && !showObi;
 
@@ -419,7 +419,7 @@ export function ShelfBookItem({
               </View>
             ) : (
               <View style={{ flex: 1, position: 'relative' }}>
-                {(showStack || showObi) && thirdUri && (
+                {(showStack || (showObi && hasMulti)) && thirdUri && (
                   <View
                     testID={showStack ? 'collection-stack-layer' : undefined}
                     style={{
@@ -438,7 +438,7 @@ export function ShelfBookItem({
                     <SiblingThumb uri={thirdUri} tintOpacity={0.34} />
                   </View>
                 )}
-                {(showStack || showObi) && secondUri && (
+                {(showStack || (showObi && hasMulti)) && secondUri && (
                   <View
                     testID={showStack ? 'collection-stack-layer' : undefined}
                     style={{
@@ -510,7 +510,7 @@ export function ShelfBookItem({
                         fontVariant: ['tabular-nums'],
                       }}
                     >
-                      {series.chapterCount} 卷合集
+                      {hasMulti ? `${series.chapterCount} 卷合集` : (series.author?.trim() || '单行本')}
                     </Text>
                   </View>
                 )}

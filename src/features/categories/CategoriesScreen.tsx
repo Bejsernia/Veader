@@ -1,10 +1,9 @@
 import { useTabLayout } from '../../ui/tab-layout';
-import { FeaturedCover, CoverBackdrop } from '../../ui/components/featured-cover';
 import { PageTransition } from '../../ui/components/motion-views';
 import { ActionMenu } from '../../ui/components/action-menu';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, FlatList, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { categoryRepository } from '../../data/category-repository';
 import { tagRepository } from '../../data/tag-repository';
 import type { Category, LibrarySeries, LibraryTag } from '../../domain/models';
@@ -59,70 +58,81 @@ function CategoryCovers({ category, series }: { category: DisplayCategory; serie
     </View>
   );
 }
-function CollectionTile({
+function AuthorChip({
   category,
   series,
   onPress,
-  cardWidth,
 }: {
   category: DisplayCategory;
   series: LibrarySeries[];
   onPress: () => void;
-  cardWidth: number;
 }) {
-  const { tokens } = useTheme();
-  const books = series
-    .filter((item) => category.tags.some((tag) => item.tags.some((t) => t.id === tag.id)))
-    .slice(0, 3);
-  const tileHeight = Math.min(136, cardWidth * 0.73);
-  const coverWidth = tileHeight * 0.54;
+  const { tokens, isDark } = useTheme();
+  const coverUri = series.find((item) =>
+    category.tags.some((tag) => item.tags.some((t) => t.id === tag.id)) && item.coverUri,
+  )?.coverUri;
   return (
     <PressableScale
+      scale={0.97}
       accessibilityRole="button"
       accessibilityLabel={'打开分类' + category.name}
       onPress={onPress}
-      style={{ width: cardWidth, minWidth: 0 }}
+      style={{
+        height: 44,
+        borderRadius: 12,
+        paddingLeft: 5,
+        paddingRight: 11,
+        gap: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: tokens.colors.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(29,28,34,0.08)',
+      }}
     >
-      <View
-        style={{
-          height: tileHeight,
-          borderRadius: tokens.radius.md,
-          alignItems: 'center',
-          justifyContent: 'center',
-          overflow: 'hidden',
-        }}
-      >
-        <CoverBackdrop uri={books[0]?.coverUri} radius={tokens.radius.md} />
-        {books.length ? (
-          books
-            .slice()
-            .reverse()
-            .map((book, i) => {
-              const offset = books.length - 1 - i;
-              return (
-                <View
-                  key={book.id}
-                  style={{
-                    position: 'absolute',
-                    transform: [{ translateX: (offset - (books.length - 1) / 2) * coverWidth * 0.38 }],
-                  }}
-                >
-                  <FeaturedCover title={book.title} uri={book.coverUri} width={coverWidth} />
-                </View>
-              );
-            })
-        ) : (
-          <Ionicons name="albums-outline" size={24} color={tokens.colors.primary} />
-        )}
-      </View>
+      {coverUri ? (
+        <BookCover
+          uri={coverUri}
+          title={category.name}
+          coverFit="cover"
+          pageEdge={false}
+          style={{ width: 22, borderRadius: 2 }}
+        />
+      ) : (
+        <View
+          style={{
+            width: 22,
+            height: 31,
+            borderRadius: 3,
+            backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(29,28,34,0.06)',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Ionicons name="person-outline" size={13} color={tokens.colors.mutedText} />
+        </View>
+      )}
       <Text
-        numberOfLines={2}
-        style={[tokens.typography.bookTitle, { marginTop: 9, color: tokens.colors.text }]}
+        numberOfLines={1}
+        style={{
+          fontSize: 13.5,
+          lineHeight: 18,
+          fontWeight: '600',
+          color: tokens.colors.text,
+          maxWidth: 140,
+        }}
       >
         {category.name}
       </Text>
-      <Text style={[tokens.typography.caption, { marginTop: 2, color: tokens.colors.mutedText }]}>
-        {category.bookCount} 部作品
+      <Text
+        style={{
+          fontSize: 11.5,
+          lineHeight: 15,
+          color: tokens.colors.mutedText,
+          fontVariant: ['tabular-nums'],
+        }}
+      >
+        {category.bookCount} 部
       </Text>
     </PressableScale>
   );
@@ -132,9 +142,6 @@ export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: 
   const { width, fontScale } = useTabLayout();
   const grid = getGridLayout(width, fontScale);
   const { tokens } = useTheme();
-  const contentWidth = width - 2 * grid.pageInset;
-  const columns = Math.max(1, Math.min(6, Math.floor((contentWidth + 12) / (116 * Math.max(1, fontScale)))));
-  const tileWidth = Math.floor((contentWidth - 12 * (columns - 1)) / columns);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [tags, setTags] = useState<LibraryTag[]>([]);
@@ -349,17 +356,33 @@ export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: 
                 title="作者"
                 trailing={<Text style={styles.meta}>{automaticAuthors.length} 位</Text>}
               />
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 18 }}>
-                {automaticAuthors.map((category) => (
-                  <CollectionTile
-                    key={category.id}
-                    cardWidth={tileWidth}
-                    category={category}
-                    series={series}
-                    onPress={() => setSelected(category)}
-                  />
-                ))}
-              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ marginHorizontal: -grid.pageInset }}
+                contentContainerStyle={{ paddingHorizontal: grid.pageInset }}
+              >
+                <View style={{ gap: 8 }}>
+                  {(automaticAuthors.length <= 4
+                    ? [automaticAuthors]
+                    : [
+                        automaticAuthors.filter((_, idx) => idx % 2 === 0),
+                        automaticAuthors.filter((_, idx) => idx % 2 === 1),
+                      ]
+                  ).map((row, rowIndex) => (
+                    <View key={rowIndex} style={{ flexDirection: 'row', gap: 8 }}>
+                      {row.map((category) => (
+                        <AuthorChip
+                          key={category.id}
+                          category={category}
+                          series={series}
+                          onPress={() => setSelected(category)}
+                        />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              </ScrollView>
             </>
           )}
           {!!automaticTags.length && (

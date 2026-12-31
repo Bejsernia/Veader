@@ -7,8 +7,9 @@ import { ActivityIndicator, Alert, BackHandler, StatusBar, StyleSheet, Text, Vie
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AppScreen as Screen, AppTab as Tab } from './navigation';
 import { appTabs } from './navigation';
-import type { LibrarySeries, LibraryTag, ReadingStatsSummary, StoredBook, StoredChapter } from '../domain/models';
+import type { LibrarySeries, LibraryTag, ReadingStatsSummary, StoredBook, StoredChapter, StoredSource } from '../domain/models';
 import { libraryRepository } from '../data/library-repository';
+import { sourceRepository } from '../data/source-repository';
 import { matchShelf } from '../data/bangumi-repository';
 import { progressRepository } from '../data/progress-repository';
 import { statsRepository } from '../data/stats-repository';
@@ -20,6 +21,7 @@ import { chapterPrefetcher } from '../reader/chapter-prefetcher';
 
 export type LibraryFeatureProps = {
   series: LibrarySeries[];
+  sources?: StoredSource[];
   importing: boolean;
   refreshError?: string;
   refreshLibraries: () => void | Promise<void>;
@@ -89,6 +91,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   const [refreshError, setRefreshError] = useState('');
   const [libraryReady, setLibraryReady] = useState(false);
   const [series, setSeries] = useState<LibrarySeries[]>([]);
+  const [sources, setSources] = useState<StoredSource[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<LibrarySeries>();
   const selectedId = useRef<number>();
   selectedId.current = selectedSeries?.id;
@@ -122,7 +125,12 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   }, [isDark, tokens.colors.background]);
 
   const refreshBooks = async (refreshMetadata = false) => {
-    setSeries(await libraryRepository.listSeries(refreshMetadata ? { refreshMetadata: true } : undefined));
+    const [nextSeries, nextSources] = await Promise.all([
+      libraryRepository.listSeries(refreshMetadata ? { refreshMetadata: true } : undefined),
+      sourceRepository.list().catch(() => undefined),
+    ]);
+    setSeries(nextSeries);
+    if (nextSources) setSources(nextSources);
   };
   const sessionCleanup = useRef<Promise<void>>();
   const attemptedMatches = useRef(new Set<string>());
@@ -160,9 +168,13 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     const bootstrap = async () => {
       try {
         await libraryRepository.initialize();
-        const fastSeries = await libraryRepository.listSeries();
+        const [fastSeries, loadedSources] = await Promise.all([
+          libraryRepository.listSeries(),
+          sourceRepository.list().catch(() => [] as StoredSource[]),
+        ]);
         if (!active) return;
         setSeries(fastSeries);
+        setSources(loadedSources);
         setLibraryReady(true);
         // Recovery and stale archive removal must finish before the first
         // reader session, but the shelf can already be used.
@@ -441,6 +453,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
   ) : tab === 'library' ? (
     <features.Library
       series={series}
+      sources={sources}
       importing={importing}
       refreshError={refreshError}
       refreshLibraries={refreshLibraries}

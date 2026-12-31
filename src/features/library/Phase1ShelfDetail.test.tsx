@@ -117,7 +117,7 @@ it('keeps the main bookshelf free of progress bars and renders a stacked continu
   );
   // Two reading series appear in the stacked Continue Reading deck.
   expect(screen.getByTestId('continue-stacked-deck')).toBeTruthy();
-  expect(screen.getByText('1 / 2 · 上滑切换')).toBeTruthy();
+  expect(screen.getByText('1 / 2 · 左右滑动')).toBeTruthy();
   const progressBars = screen.getAllByRole('progressbar');
   // Only the active top stacked card has a progress bar — zero on shelf grid items.
   expect(progressBars).toHaveLength(1);
@@ -127,9 +127,54 @@ it('keeps the main bookshelf free of progress bars and renders a stacked continu
 
   // Flip deck to the 2nd card (银魂) and tap to continue reading.
   fireEvent.press(screen.getByLabelText('切换下一本继续阅读'));
-  await waitFor(() => expect(screen.getByText('2 / 2 · 上滑切换')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('2 / 2 · 左右滑动')).toBeTruthy());
   fireEvent.press(screen.getByLabelText(/继续阅读 银魂/));
   expect(continueSeries).toHaveBeenCalledWith(sampleSeries[1]);
+});
+
+it('renders the obi wrap even for single-volume series and supports bookshelf source switching', async () => {
+  mockState.collectionStyle = 'obi';
+  const singleVolume: LibrarySeries = {
+    id: 3,
+    title: '短篇集',
+    author: '藤本树',
+    sourceUri: 'content://local/oneshots',
+    sourceId: 20,
+    coverUri: 'file:///covers/oneshot.jpg',
+    progress: 0,
+    currentChapterId: null,
+    currentChapterTitle: null,
+    currentChapterNumber: null,
+    chapterSearchText: '短篇集',
+    chapterCount: 1,
+    updatedAt: 50,
+    tags: [],
+  };
+  const sources = [
+    { id: 10, type: 'smb' as const, name: 'NAS', endpoint: 'smb://nas/', enabled: true, bookCount: 2, createdAt: 1 },
+    { id: 20, type: 'local' as const, name: '本机', endpoint: 'content://local/', enabled: true, bookCount: 1, createdAt: 2 },
+  ];
+  const screen = render(
+    <SeriesLibrary
+      series={[...sampleSeries, singleVolume]}
+      sources={sources}
+      importing={false}
+      refreshLibraries={jest.fn()}
+      openSeries={jest.fn()}
+      continueSeries={jest.fn()}
+      openSources={jest.fn()}
+    />,
+  );
+  // All 3 books (including single-volume 短篇集) get the obi strip.
+  expect(screen.getAllByTestId('collection-obi-band')).toHaveLength(3);
+  expect(screen.getByText('藤本树')).toBeTruthy();
+
+  // Filter bookshelf by source via switcher pill.
+  fireEvent.press(screen.getByLabelText('切换漫画源'));
+  fireEvent.press(screen.getByText('本机'));
+  await waitFor(() => expect(screen.getAllByTestId('collection-obi-band')).toHaveLength(1));
+  expect(screen.getByText('1 部')).toBeTruthy();
+  expect(screen.queryByText('银魂')).toBeNull();
 });
 
 it('supports switching shelf material, collection style, and pure cover gallery mode', async () => {

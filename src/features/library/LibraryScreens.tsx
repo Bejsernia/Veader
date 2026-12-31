@@ -25,7 +25,10 @@ import Animated, {
   interpolate,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
 } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { motionSpring } from '../../ui/motion';
 import {
   ActivityIndicator,
   Alert,
@@ -40,7 +43,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { tagRepository } from '../../data/tag-repository';
-import type { LibrarySeries, LibraryTag, ReadingStatsSummary, StoredChapter } from '../../domain/models';
+import type { LibrarySeries, LibraryTag, ReadingStatsSummary, StoredChapter, StoredSource } from '../../domain/models';
 import { BookCover } from '../../ui/components/book-cover';
 import { FloatingPanel, PanelHeader } from '../../ui/components/floating-panel';
 import { Notice } from '../../ui/components/notice';
@@ -65,8 +68,20 @@ import { compactAuthor, formatReadingDuration } from '../shared/library-ui';
 import { BangumiPanel } from './BangumiPanel';
 import { chapterOfflineActions, downloadState, SeriesDownload, useOfflineFiles } from './offline-controls';
 
+function matchesSource(item: LibrarySeries, source: StoredSource) {
+  return item.sourceId === source.id || (!!source.endpoint && item.sourceUri.startsWith(source.endpoint));
+}
+
+function sourceTypeLabel(type: StoredSource['type']) {
+  if (type === 'smb') return 'SMB';
+  if (type === 'webdav') return 'WebDAV';
+  if (type === 'ftp') return 'FTP';
+  return '本地';
+}
+
 function SeriesLibrary({
   series,
+  sources,
   importing,
   refreshError,
   refreshLibraries,
@@ -75,6 +90,7 @@ function SeriesLibrary({
   openSources,
 }: {
   series: LibrarySeries[];
+  sources?: StoredSource[];
   importing: boolean;
   refreshError?: string;
   refreshLibraries: () => void;
@@ -105,10 +121,29 @@ function SeriesLibrary({
   const compactSearch = searching && rail;
   const [sort, setSort] = useState<ShelfSort>('默认顺序');
   const [filter, setFilter] = useState<ShelfFilter>('全部作品');
+  const [selectedSourceId, setSelectedSourceId] = useState<number | 'all'>('all');
+  const [sourceSheetOpen, setSourceSheetOpen] = useState(false);
   const [options, setOptions] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [selected, select] = useState<LibrarySeries>();
-  const visible = useMemo(() => shelfItems(series, query, sort, filter), [query, series, sort, filter]);
+  const enabledSources = useMemo(() => (sources ?? []).filter((item) => item.enabled), [sources]);
+  const activeSource = useMemo(
+    () => (selectedSourceId === 'all' ? undefined : enabledSources.find((item) => item.id === selectedSourceId)),
+    [enabledSources, selectedSourceId],
+  );
+  useEffect(() => {
+    if (selectedSourceId !== 'all' && !enabledSources.some((item) => item.id === selectedSourceId)) {
+      setSelectedSourceId('all');
+    }
+  }, [enabledSources, selectedSourceId]);
+  const sourceFilteredSeries = useMemo(
+    () => (activeSource ? series.filter((item) => matchesSource(item, activeSource)) : series),
+    [activeSource, series],
+  );
+  const visible = useMemo(
+    () => shelfItems(sourceFilteredSeries, query, sort, filter),
+    [query, sourceFilteredSeries, sort, filter],
+  );
   const recentReading = useMemo(
     () =>
       series
@@ -255,6 +290,65 @@ function SeriesLibrary({
                   style={{ flex: 1 }}
                   contentContainerStyle={{ gap: 7, alignItems: 'center', paddingRight: 6 }}
                 >
+                  {enabledSources.length > 0 && (
+                    <>
+                      <PressableScale
+                        scale={0.96}
+                        accessibilityRole="button"
+                        accessibilityLabel="切换漫画源"
+                        accessibilityState={{ selected: !!activeSource }}
+                        onPress={() => setSourceSheetOpen(true)}
+                        style={{
+                          height: 30,
+                          paddingHorizontal: 10,
+                          borderRadius: tokens.radius.pill,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4.5,
+                          backgroundColor: activeSource ? tokens.colors.primary : tokens.colors.surface,
+                          borderWidth: activeSource ? 0 : StyleSheet.hairlineWidth,
+                          borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(29,28,34,0.12)',
+                        }}
+                      >
+                        <Ionicons
+                          name={
+                            activeSource
+                              ? activeSource.type === 'local'
+                                ? 'folder-outline'
+                                : 'server-outline'
+                              : 'layers-outline'
+                          }
+                          size={13}
+                          color={activeSource ? tokens.colors.onPrimary : tokens.colors.text}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            maxWidth: 104,
+                            fontSize: 12.5,
+                            lineHeight: 16,
+                            fontWeight: '600',
+                            color: activeSource ? tokens.colors.onPrimary : tokens.colors.text,
+                          }}
+                        >
+                          {activeSource ? activeSource.name : '全部来源'}
+                        </Text>
+                        <Ionicons
+                          name="chevron-down"
+                          size={13}
+                          color={activeSource ? tokens.colors.onPrimary : tokens.colors.mutedText}
+                        />
+                      </PressableScale>
+                      <View
+                        style={{
+                          width: StyleSheet.hairlineWidth,
+                          height: 14,
+                          marginHorizontal: 1,
+                          backgroundColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(29,28,34,0.16)',
+                        }}
+                      />
+                    </>
+                  )}
                   {filters.map((value) => {
                     const active = filter === value;
                     return (
@@ -345,6 +439,47 @@ function SeriesLibrary({
         columns={width < 600 && width >= 360 ? shelfColumns : undefined}
         onChangeColumns={width < 600 && width >= 360 ? handleChangeColumns : undefined}
       />
+      <FloatingPanel visible={sourceSheetOpen} onClose={() => setSourceSheetOpen(false)} maxHeight="75%">
+        <PanelHeader
+          title="切换漫画源"
+          trailing={<IconButton name="close" label="关闭漫画源切换" onPress={() => setSourceSheetOpen(false)} />}
+        />
+        <ScrollView style={{ flexShrink: 1 }}>
+          <SettingsRow
+            title="全部来源"
+            value={series.length + ' 部'}
+            onPress={() => {
+              setSelectedSourceId('all');
+              setSourceSheetOpen(false);
+            }}
+            control={selectedSourceId === 'all' ? <Ionicons name="checkmark" size={22} color={tokens.colors.accent} /> : false}
+          />
+          {enabledSources.map((source) => {
+            const count = series.filter((item) => matchesSource(item, source)).length;
+            const selectedItem = selectedSourceId === source.id;
+            return (
+              <SettingsRow
+                key={source.id}
+                title={source.name}
+                value={`${sourceTypeLabel(source.type)} · ${count} 部`}
+                onPress={() => {
+                  setSelectedSourceId(source.id);
+                  setSourceSheetOpen(false);
+                }}
+                control={selectedItem ? <Ionicons name="checkmark" size={22} color={tokens.colors.accent} /> : false}
+              />
+            );
+          })}
+          <SettingsRow
+            title="管理漫画源"
+            icon={<Ionicons name="folder-open-outline" size={20} color={tokens.colors.mutedText} />}
+            onPress={() => {
+              setSourceSheetOpen(false);
+              openSources();
+            }}
+          />
+        </ScrollView>
+      </FloatingPanel>
       <FloatingPanel visible={options} onClose={() => setOptions(false)} maxHeight="85%">
         <PanelHeader title="排序和筛选" trailing={<IconButton name="checkmark" label="完成" onPress={() => setOptions(false)} />} />
         <ScrollView style={{ flexShrink: 1 }}>
@@ -703,9 +838,18 @@ function SeriesDetail({
             </PressableScale>
           )}
           {tags.some((tag) => tag.kind === 'general') && (
-            <View style={[styles.tagList, { marginTop: 0 }]}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginHorizontal: wide ? -4 : -pageInset }}
+              contentContainerStyle={{
+                gap: 8,
+                paddingHorizontal: wide ? 4 : pageInset,
+                alignItems: 'center',
+              }}
+            >
               {tags.filter((tag) => tag.kind === 'general').map(renderTag)}
-            </View>
+            </ScrollView>
           )}
         </View>
       )}
@@ -749,48 +893,24 @@ function SeriesDetail({
           gap: 10,
         }}
       >
-        <View
+        <PressableScale
+          scale={0.92}
+          accessibilityRole="button"
+          accessibilityLabel="返回作品"
+          onPress={back}
           style={{
-            flexDirection: 'row',
-            alignItems: 'center',
+            width: 44,
             height: 44,
-            borderRadius: 999,
+            borderRadius: 22,
             backgroundColor: glassBg,
             borderWidth: StyleSheet.hairlineWidth,
             borderColor: glassBorder,
-            overflow: 'hidden',
+            alignItems: 'center',
+            justifyContent: 'center',
           }}
         >
-          <PressableScale
-            scale={0.92}
-            accessibilityRole="button"
-            accessibilityLabel="返回作品"
-            onPress={back}
-            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Ionicons name="chevron-back" size={22} color={glassIconColor} />
-          </PressableScale>
-          <View
-            style={{
-              width: StyleSheet.hairlineWidth,
-              height: 18,
-              backgroundColor: glassBorder,
-            }}
-          />
-          <PressableScale
-            scale={0.92}
-            accessibilityRole="button"
-            accessibilityLabel="切换目录视图"
-            onPress={toggleViewMode}
-            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Ionicons
-              name={viewMode === 'grid' ? 'list-outline' : 'grid-outline'}
-              size={19}
-              color={glassIconColor}
-            />
-          </PressableScale>
-        </View>
+          <Ionicons name="chevron-back" size={22} color={glassIconColor} />
+        </PressableScale>
 
         {!wide && (
           <Animated.View
@@ -888,11 +1008,35 @@ function SeriesDetail({
                 <SectionHeader
                   title="目录"
                   trailing={
-                    <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
-                      {downloadedCount > 0
-                        ? seriesChapters.length + ' 卷 · 已离线 ' + downloadedCount
-                        : seriesChapters.length + ' 卷'}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}>
+                        {downloadedCount > 0
+                          ? seriesChapters.length + ' 卷 · 已离线 ' + downloadedCount
+                          : seriesChapters.length + ' 卷'}
+                      </Text>
+                      <PressableScale
+                        scale={0.92}
+                        accessibilityRole="button"
+                        accessibilityLabel="切换目录视图"
+                        onPress={toggleViewMode}
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 8,
+                          backgroundColor: tokens.colors.surface,
+                          borderWidth: StyleSheet.hairlineWidth,
+                          borderColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(29,28,34,0.10)',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Ionicons
+                          name={viewMode === 'grid' ? 'list-outline' : 'grid-outline'}
+                          size={16}
+                          color={tokens.colors.text}
+                        />
+                      </PressableScale>
+                    </View>
                   }
                 />
               </View>
@@ -1179,6 +1323,179 @@ function StatsSummaryCard({
   );
 }
 
+const RECENT_DELETE_WIDTH = 84;
+
+function RecentSwipeRow({
+  item,
+  onOpen,
+  onDelete,
+}: {
+  item: LibrarySeries;
+  onOpen: () => void;
+  onDelete: () => void;
+}) {
+  const { tokens, isDark, reducedMotion } = useTheme();
+  const translateX = useSharedValue(0);
+  const origin = useSharedValue(0);
+  const pan = Gesture.Pan()
+    .activeOffsetX([-10, 10])
+    .failOffsetY([-12, 12])
+    .onStart(() => {
+      origin.value = translateX.value;
+    })
+    .onUpdate((event) => {
+      translateX.value = Math.max(-RECENT_DELETE_WIDTH, Math.min(0, origin.value + event.translationX));
+    })
+    .onEnd(() => {
+      const target = translateX.value < -36 ? -RECENT_DELETE_WIDTH : 0;
+      translateX.value = reducedMotion ? target : withSpring(target, motionSpring);
+    });
+
+  const cardStyle = useAnimatedStyle(() => ({ transform: [{ translateX: translateX.value }] }));
+  const deletePillStyle = useAnimatedStyle(() => {
+    const progress = Math.min(1, Math.max(0, -translateX.value / RECENT_DELETE_WIDTH));
+    return {
+      opacity: interpolate(progress, [0, 0.25, 1], [0.2, 0.78, 1]),
+      transform: [{ scale: interpolate(progress, [0, 1], [0.86, 1]) }],
+    };
+  });
+
+  const closeRow = () => {
+    translateX.value = reducedMotion ? 0 : withSpring(0, motionSpring);
+  };
+
+  return (
+    <View style={{ position: 'relative', marginBottom: 10 }}>
+      <Animated.View
+        style={[
+          {
+            position: 'absolute',
+            right: 4,
+            top: 4,
+            bottom: 4,
+            width: 72,
+            borderRadius: 14,
+            overflow: 'hidden',
+          },
+          deletePillStyle,
+        ]}
+      >
+        <PressableScale
+          scale={0.94}
+          accessibilityRole="button"
+          accessibilityLabel={'删除 ' + item.title + ' 的阅读记录'}
+          onPress={() => {
+            closeRow();
+            Alert.alert('删除阅读记录', item.title, [
+              { text: '取消', style: 'cancel' },
+              { text: '删除', style: 'destructive', onPress: onDelete },
+            ]);
+          }}
+          style={{
+            flex: 1,
+            borderRadius: 14,
+            backgroundColor: tokens.colors.dangerContainer,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: withAlpha(tokens.colors.danger, isDark ? 0.34 : 0.22),
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 3,
+          }}
+        >
+          <Ionicons name="trash-outline" size={18} color={tokens.colors.danger} />
+          <Text
+            style={{
+              fontSize: 11.5,
+              lineHeight: 15,
+              fontWeight: '600',
+              color: tokens.colors.danger,
+            }}
+          >
+            删除
+          </Text>
+        </PressableScale>
+      </Animated.View>
+
+      <GestureDetector gesture={pan}>
+        <Animated.View
+          style={[
+            {
+              borderRadius: 16,
+              backgroundColor: tokens.colors.surface,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(29,28,34,0.08)',
+              overflow: 'hidden',
+            },
+            cardStyle,
+          ]}
+        >
+          <PressableScale
+            scale={0.985}
+            accessibilityRole="button"
+            accessibilityLabel={'打开 ' + item.title}
+            onPress={() => {
+              if (translateX.value < -12) {
+                closeRow();
+                return;
+              }
+              onOpen();
+            }}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 14,
+              paddingVertical: 12,
+              gap: 14,
+            }}
+          >
+            <BookCover uri={item.coverUri} title={item.title} coverFit="cover" style={{ width: 52 }} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontSize: 15,
+                  lineHeight: 20,
+                  fontWeight: '600',
+                  color: tokens.colors.text,
+                }}
+              >
+                {item.title}
+              </Text>
+              {!!item.author && (
+                <Text
+                  numberOfLines={1}
+                  style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginTop: 2 }]}
+                >
+                  {compactAuthor(item.author)}
+                </Text>
+              )}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 7 }}>
+                <Text
+                  numberOfLines={1}
+                  style={[tokens.typography.caption, { color: tokens.colors.mutedText, flex: 1 }]}
+                >
+                  {item.currentChapterTitle || '章节'}
+                </Text>
+                <Text
+                  style={[
+                    tokens.typography.caption,
+                    { color: tokens.colors.accentText, fontWeight: '600', fontVariant: ['tabular-nums'] },
+                  ]}
+                >
+                  {Math.round(item.progress * 100)}%
+                </Text>
+              </View>
+              <View style={{ marginTop: 6 }}>
+                <ProgressBar value={item.progress} height={3} color={tokens.colors.accent} />
+              </View>
+            </View>
+          </PressableScale>
+        </Animated.View>
+      </GestureDetector>
+    </View>
+  );
+}
+
 function Recent({
   series,
   openSeries,
@@ -1236,69 +1553,12 @@ function Recent({
           }
         />
       )}
-      renderItem={({ item, index, section }) => (
-        <View
-          style={[
-            groupRow(index, section.data.length, tokens),
-            { flexDirection: 'row', alignItems: 'center', paddingVertical: 12 },
-          ]}
-        >
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel={'打开 ' + item.title}
-            onPress={() => openSeries(item)}
-            style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 }}
-          >
-            <BookCover uri={item.coverUri} title={item.title} style={{ width: 50 }} />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={2} style={[tokens.typography.label, { color: tokens.colors.text }]}>
-                {item.title}
-              </Text>
-              {!!item.author && (
-                <Text
-                  numberOfLines={1}
-                  style={[tokens.typography.caption, { color: tokens.colors.mutedText }]}
-                >
-                  {compactAuthor(item.author)}
-                </Text>
-              )}
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                <Text
-                  numberOfLines={1}
-                  style={[tokens.typography.caption, { color: tokens.colors.mutedText, flex: 1 }]}
-                >
-                  {item.currentChapterTitle || '章节'}
-                </Text>
-                <Text
-                  style={[tokens.typography.caption, { color: tokens.colors.accentText, textAlign: 'right' }]}
-                >
-                  {Math.round(item.progress * 100)}%
-                </Text>
-              </View>
-              <View style={{ marginTop: 6 }}>
-                <ProgressBar value={item.progress} height={3} color={tokens.colors.accent} />
-              </View>
-            </View>
-          </PressableScale>
-          <View style={{ marginRight: -12 }}>
-            <ActionMenu
-              title={item.title}
-              label={'管理 ' + item.title + ' 的阅读记录'}
-              actions={[
-                {
-                  title: '删除阅读记录',
-                  icon: 'trash-outline',
-                  danger: true,
-                  run: () =>
-                    Alert.alert('删除阅读记录', item.title, [
-                      { text: '取消', style: 'cancel' },
-                      { text: '删除', style: 'destructive', onPress: () => clearHistory(item.id) },
-                    ]),
-                },
-              ]}
-            />
-          </View>
-        </View>
+      renderItem={({ item }) => (
+        <RecentSwipeRow
+          item={item}
+          onOpen={() => openSeries(item)}
+          onDelete={() => clearHistory(item.id)}
+        />
       )}
       ListEmptyComponent={
         <EmptyState

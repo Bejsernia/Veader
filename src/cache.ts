@@ -10,7 +10,7 @@ const DEFAULT_THUMBNAIL_LIMIT_MB = 256;
 type CacheSettings = { pageCacheLimitMb?: number; sourceCacheLimitMb?: number; thumbnailCacheLimitMb?: number };
 type CacheFile = { uri: string; size: number; modified: number };
 const PAGE_CACHE_ROOTS = ['epub-pages', 'pdf-pages', 'mobi-pages', 'mobi-pages-native', 'cropped-pages'];
-const THUMBNAIL_CACHE_ROOT = 'thumbnails';
+const THUMBNAIL_CACHE_ROOTS = ['thumbnails', 'image_manager_disk_cache', 'image_cache'];
 // Disk remains authoritative. Rebuild on the first trim and explicit maintenance.
 // While reading, reconcile only the returned page URIs, including cache hits.
 let pageIndex: Map<string, CacheFile> | undefined;
@@ -151,7 +151,7 @@ export async function trimThumbnailCacheToLimit(limitMb?: number) {
   return maintain(async () => {
     if (!FileSystem.cacheDirectory) return;
     const limit = (limitMb ?? await getThumbnailCacheLimitMb()) * 1024 ** 2;
-    const files = await listFiles(`${FileSystem.cacheDirectory}${THUMBNAIL_CACHE_ROOT}/`);
+    const files = await listThumbnailCacheFiles();
     for (const file of selectLruFilesToTrim(files.map(file => ({ ...file, protected: isCacheLeased(file.uri) })), limit)) {
       if (isCacheLeased(file.uri)) continue;
       try { await FileSystem.deleteAsync(file.uri, { idempotent: true }); } catch { /* Ignore active thumbnail. */ }
@@ -162,7 +162,7 @@ export async function trimThumbnailCacheToLimit(limitMb?: number) {
 export async function clearThumbnailCache() {
   return maintain(async () => {
     if (!FileSystem.cacheDirectory) return;
-    const files = await listFiles(`${FileSystem.cacheDirectory}${THUMBNAIL_CACHE_ROOT}/`);
+    const files = await listThumbnailCacheFiles();
     if (files.some(file => isCacheLeased(file.uri))) throw new Error('缩略图仍在使用，请退出阅读后再清理');
     for (const file of files) {
       if (isCacheLeased(file.uri)) throw new Error('缩略图仍在使用，请退出阅读后再清理');
@@ -205,7 +205,7 @@ export async function getCacheBreakdown() {
     const relative = file.uri.startsWith(root) ? file.uri.slice(root.length) : file.uri;
     const top = relative.split('/').filter(Boolean)[0] ?? '';
     if (top === 'remote-books') source += file.size;
-    else if (top === THUMBNAIL_CACHE_ROOT) thumbnail += file.size;
+    else if (THUMBNAIL_CACHE_ROOTS.includes(top)) thumbnail += file.size;
     else if (top === 'epub-archives') session += file.size;
     else if (PAGE_CACHE_ROOTS.includes(top)) {
       if (file.uri.includes('/cover-')) cover += file.size;
@@ -314,6 +314,13 @@ export async function cleanupStaleSessionCache() {
 /** Backwards-compatible alias for the old page-cache action. */
 export async function clearAppCache() {
   return clearPageCache();
+}
+
+async function listThumbnailCacheFiles() {
+  if (!FileSystem.cacheDirectory) return [] as CacheFile[];
+  const files: CacheFile[] = [];
+  for (const root of THUMBNAIL_CACHE_ROOTS) files.push(...await listFiles(`${FileSystem.cacheDirectory}${root}/`));
+  return files;
 }
 
 async function listPageCacheFiles() {

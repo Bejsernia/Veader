@@ -67,17 +67,11 @@ const destinations = [
 ] as const;
 
 export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
-  const { mode, setMode, tokens } = useTheme();
+  const { mode, tokens } = useTheme();
   const [query, setQuery] = useState('');
   const { width, height } = useWindowDimensions();
   const [availableHeight, setAvailableHeight] = useState(height);
   const short = width > height && availableHeight < 300;
-  const nextMode: ThemeMode = mode === 'system' ? 'light' : mode === 'light' ? 'dark' : 'system';
-  const modeIcons = {
-    system: 'phone-portrait-outline',
-    light: 'sunny-outline',
-    dark: 'moon-outline',
-  } as const;
   const term = query.trim().toLowerCase();
   const matches = destinations.filter((item) => (item.title + ' ' + item.terms).toLowerCase().includes(term));
   const groups = term
@@ -95,13 +89,6 @@ export function Me({ navigate }: { navigate: (screen: AppScreen) => void }) {
           primary
           style={{ marginHorizontal: 14, marginTop: 10, marginBottom: 10 }}
           title="设置"
-          trailing={
-            <IconButton
-              name={modeIcons[mode]}
-              label={`当前${modeNames[mode]}外观，切换为${modeNames[nextMode]}`}
-              onPress={() => setMode(nextMode)}
-            />
-          }
         />
       )}
       <View

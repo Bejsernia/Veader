@@ -22,8 +22,6 @@ import { readingPosition } from './library-ui';
 
 const CARD_HEIGHT = 78;
 const DECK_HEIGHT = 94;
-const ENTER_MS = 230;
-const EXIT_MS = 140;
 
 function DeckBackingCard({
   series,
@@ -268,10 +266,10 @@ export function ContinueReading({
     if (activeIndex >= count && count > 0) setActiveIndex(0);
   }, [activeIndex, count]);
 
-  const frontY = useSharedValue(0);
+  const frontX = useSharedValue(0);
   const frontOpacity = useSharedValue(1);
   const frontScale = useSharedValue(1);
-  // liftProgress goes 0 (rest) -> 1 (incoming card risen fully into front slot)
+  // liftProgress goes 0 (rest) -> 1 (incoming card lifted into front slot)
   const liftProgress = useSharedValue(0);
   const transitioningRef = useRef(false);
 
@@ -280,29 +278,29 @@ export function ContinueReading({
       if (count <= 1) return;
       setActiveIndex((prev) => (prev + delta + count) % count);
       if (reducedMotion) {
-        frontY.value = 0;
+        frontX.value = 0;
         frontOpacity.value = 1;
         frontScale.value = 1;
         liftProgress.value = 0;
         transitioningRef.current = false;
         return;
       }
-      // Incoming card rises smoothly from below while fading in
-      frontY.value = delta === 1 ? 22 : -18;
+      // Incoming card flies in from the opposite side while fading in
+      frontX.value = delta === 1 ? 58 : -58;
       frontOpacity.value = 0;
-      frontScale.value = 0.945;
+      frontScale.value = 0.95;
       liftProgress.value = 0;
-      frontY.value = withTiming(0, { duration: ENTER_MS, easing: Easing.out(Easing.cubic) });
-      frontScale.value = withTiming(1, { duration: ENTER_MS, easing: Easing.out(Easing.cubic) });
+      frontX.value = withTiming(0, { duration: 220, easing: Easing.out(Easing.cubic) });
+      frontScale.value = withTiming(1, { duration: 220, easing: Easing.out(Easing.cubic) });
       frontOpacity.value = withTiming(
         1,
-        { duration: ENTER_MS, easing: Easing.out(Easing.quad) },
+        { duration: 220, easing: Easing.out(Easing.quad) },
         () => {
           transitioningRef.current = false;
         },
       );
     },
-    [count, frontOpacity, frontScale, frontY, liftProgress, reducedMotion],
+    [count, frontOpacity, frontScale, frontX, liftProgress, reducedMotion],
   );
 
   const cycleCard = useCallback(
@@ -313,46 +311,46 @@ export function ContinueReading({
         return;
       }
       transitioningRef.current = true;
-      cancelAnimation(frontY);
+      cancelAnimation(frontX);
       cancelAnimation(frontOpacity);
       cancelAnimation(frontScale);
       cancelAnimation(liftProgress);
-      const exitY = delta === 1 ? -22 : 20;
-      frontY.value = withTiming(exitY, { duration: EXIT_MS, easing: Easing.in(Easing.quad) });
-      frontScale.value = withTiming(0.96, { duration: EXIT_MS, easing: Easing.in(Easing.quad) });
-      liftProgress.value = withTiming(1, { duration: EXIT_MS, easing: Easing.out(Easing.quad) });
+      const exitX = delta === 1 ? -68 : 68;
+      frontX.value = withTiming(exitX, { duration: 135, easing: Easing.in(Easing.quad) });
+      frontScale.value = withTiming(0.94, { duration: 135, easing: Easing.in(Easing.quad) });
+      liftProgress.value = withTiming(1, { duration: 135, easing: Easing.out(Easing.quad) });
       frontOpacity.value = withTiming(
         0,
-        { duration: EXIT_MS, easing: Easing.in(Easing.quad) },
+        { duration: 135, easing: Easing.in(Easing.quad) },
         (finished) => {
           if (finished) runOnJS(commitSwitch)(delta);
           else transitioningRef.current = false;
         },
       );
     },
-    [commitSwitch, count, frontOpacity, frontScale, frontY, liftProgress, reducedMotion],
+    [commitSwitch, count, frontOpacity, frontScale, frontX, liftProgress, reducedMotion],
   );
 
   const pan = Gesture.Pan()
     .enabled(multiple)
-    .activeOffsetY([-10, 10])
-    .failOffsetX([-20, 20])
+    .activeOffsetX([-10, 10])
+    .failOffsetY([-12, 12])
     .onUpdate((event) => {
       if (transitioningRef.current) return;
-      const clamped = Math.max(-44, Math.min(44, event.translationY));
-      frontY.value = clamped * 0.65;
-      frontOpacity.value = interpolate(Math.abs(clamped), [0, 44], [1, 0.42]);
-      frontScale.value = interpolate(Math.abs(clamped), [0, 44], [1, 0.96]);
-      liftProgress.value = Math.min(1, Math.abs(clamped) / 36);
+      const clamped = Math.max(-72, Math.min(72, event.translationX));
+      frontX.value = clamped * 0.72;
+      frontOpacity.value = interpolate(Math.abs(clamped), [0, 72], [1, 0.35]);
+      frontScale.value = interpolate(Math.abs(clamped), [0, 72], [1, 0.94]);
+      liftProgress.value = Math.min(1, Math.abs(clamped) / 56);
     })
     .onEnd((event) => {
       if (transitioningRef.current) return;
-      if (event.translationY < -24 || event.velocityY < -360) {
+      if (event.translationX < -32 || event.velocityX < -280) {
         runOnJS(cycleCard)(1);
-      } else if (event.translationY > 24 || event.velocityY > 360) {
+      } else if (event.translationX > 32 || event.velocityX > 280) {
         runOnJS(cycleCard)(-1);
       } else {
-        frontY.value = withTiming(0, { duration: 150, easing: Easing.out(Easing.cubic) });
+        frontX.value = withTiming(0, { duration: 150, easing: Easing.out(Easing.cubic) });
         frontOpacity.value = withTiming(1, { duration: 150 });
         frontScale.value = withTiming(1, { duration: 150 });
         liftProgress.value = withTiming(0, { duration: 150 });
@@ -361,7 +359,7 @@ export function ContinueReading({
 
   const frontStyle = useAnimatedStyle(() => ({
     opacity: frontOpacity.value,
-    transform: [{ translateY: frontY.value }, { scale: frontScale.value }],
+    transform: [{ translateX: frontX.value }, { scale: frontScale.value }],
   }));
 
   const back1Style = useAnimatedStyle(() => ({
@@ -419,7 +417,7 @@ export function ContinueReading({
               fontVariant: ['tabular-nums'],
             }}
           >
-            {`${safeIndex + 1} / ${count} · 上滑切换`}
+            {`${safeIndex + 1} / ${count} · 左右滑动`}
           </Text>
         )}
       </View>

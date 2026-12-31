@@ -143,8 +143,12 @@ it('matches double-page overview to double mode and shows chapters tab only for 
     />,
   );
 
+  const overviewList = screen.UNSAFE_getByType(FlatList);
   expect(screen.getByTestId('overview-spread-grid')).toBeTruthy();
-  expect(screen.UNSAFE_getByType(FlatList).props.numColumns).toBe(2);
+  expect(overviewList.props.numColumns).toBe(2);
+  // RTL double-page overview must still proceed top-to-bottom starting from cover [0],
+  // while keeping each internal spread right-to-left ([2, 1], [4, 3], [6, 5]).
+  expect(overviewList.props.data).toEqual([[0], [2, 1], [4, 3], [6, 5]]);
   fireEvent.press(screen.getByLabelText('章节目录'));
   expect(screen.getByTestId('overview-chapter-list')).toBeTruthy();
 });

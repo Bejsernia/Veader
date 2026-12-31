@@ -974,7 +974,7 @@ export function DocumentReader({
         </View>
       )}
       <ReaderMenu
-        visible={menu}
+        visible={menu && overview === null}
         comic={comic}
         currentPage={currentPage}
         readingDirection={readingDirection}

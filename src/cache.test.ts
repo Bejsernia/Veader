@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system';
 import { acquireCacheLease } from './data/cache-leases';
-import { getPageCacheLimitMb, getSourceCacheLimitMb, getThumbnailCacheLimitMb, clearPageCache, clearSessionCache, clearThumbnailCache, invalidatePageCacheUri, trimCacheToLimit, trimSourceCacheToLimit, trimThumbnailCacheToLimit, withPageCacheWrite } from './cache';
+import { getCacheBreakdown, getPageCacheLimitMb, getSourceCacheLimitMb, getThumbnailCacheLimitMb, clearPageCache, clearSessionCache, clearThumbnailCache, invalidatePageCacheUri, trimCacheToLimit, trimSourceCacheToLimit, trimThumbnailCacheToLimit, withPageCacheWrite } from './cache';
 
 const mockFiles = new Map<string, number>();
 jest.mock('expo-file-system', () => ({
@@ -32,9 +32,14 @@ it('defaults page to 512 MB, thumbnail to 256 MB, and source to 1024 MB and hono
 
 it('manages thumbnail cache separately and protects leased thumbnails', async () => {
   const thumbA = 'file:///cache/thumbnails/a.jpg';
+  const glideThumb = 'file:///cache/image_manager_disk_cache/b.0';
   const pageA = 'file:///cache/pdf-pages/p.jpg';
   mockFiles.set(thumbA, 40 * 1024 ** 2);
+  mockFiles.set(glideThumb, 2 * 1024 ** 2);
   mockFiles.set(pageA, 10 * 1024 ** 2);
+  const breakdown = await getCacheBreakdown();
+  expect(breakdown.thumbnail).toBe(42 * 1024 ** 2);
+  expect(breakdown.page).toBe(10 * 1024 ** 2);
   const release = acquireCacheLease(thumbA);
   await trimThumbnailCacheToLimit(32);
   expect(mockFiles.has(thumbA)).toBe(true);
@@ -42,6 +47,7 @@ it('manages thumbnail cache separately and protects leased thumbnails', async ()
   release();
   await clearThumbnailCache();
   expect(mockFiles.has(thumbA)).toBe(false);
+  expect(mockFiles.has(glideThumb)).toBe(false);
   expect(mockFiles.has(pageA)).toBe(true);
 });
 

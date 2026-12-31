@@ -56,20 +56,11 @@ jest.mock('../../data/cache-manager', () => ({
   },
 }));
 
-it('cycles the settings header through system, light, and dark appearance', async () => {
-  mockThemeMode = 'system';
-  mockSetThemeMode.mockClear();
+it('omits the theme toggle button from the settings header', () => {
   const screen = render(<Me navigate={jest.fn()} />);
-  fireEvent.press(screen.getByLabelText('当前跟随系统外观，切换为浅色'));
-  expect(mockSetThemeMode).toHaveBeenLastCalledWith('light');
-  mockThemeMode = 'light';
-  screen.rerender(<Me navigate={jest.fn()} />);
-  fireEvent.press(screen.getByLabelText('当前浅色外观，切换为深色'));
-  expect(mockSetThemeMode).toHaveBeenLastCalledWith('dark');
-  mockThemeMode = 'dark';
-  screen.rerender(<Me navigate={jest.fn()} />);
-  fireEvent.press(screen.getByLabelText('当前深色外观，切换为跟随系统'));
-  expect(mockSetThemeMode).toHaveBeenLastCalledWith('system');
+  expect(screen.getByText('设置')).toBeTruthy();
+  expect(screen.getByLabelText('外观与配色')).toBeTruthy();
+  expect(screen.queryByLabelText(/当前.*外观/)).toBeNull();
 });
 
 it('shows the Veader entry and the author GitHub link without about copy', async () => {
