@@ -1,6 +1,7 @@
 import React from 'react';
 import { FlatList } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
 import type { LibrarySeries, StoredChapter } from '../../domain/models';
 import type { CollectionStyle, ShelfStyle } from '../../preferences';
 import { SeriesDetail, SeriesLibrary } from './LibraryScreens';
@@ -115,9 +116,10 @@ it('keeps the main bookshelf free of progress bars and renders a stacked continu
       openSources={jest.fn()}
     />,
   );
-  // Two reading series appear in the stacked Continue Reading deck.
+  // Two reading series appear in the clean stacked Continue Reading deck (no caption, play icon, or dots).
   expect(screen.getByTestId('continue-stacked-deck')).toBeTruthy();
-  expect(screen.getByText('1 / 2 · 左右滑动')).toBeTruthy();
+  expect(screen.queryByText(/左右滑动/)).toBeNull();
+  expect(screen.queryByLabelText('切换下一本继续阅读')).toBeNull();
   const progressBars = screen.getAllByRole('progressbar');
   // Only the active top stacked card has a progress bar — zero on shelf grid items.
   expect(progressBars).toHaveLength(1);
@@ -125,14 +127,24 @@ it('keeps the main bookshelf free of progress bars and renders a stacked continu
   expect(screen.getAllByTestId('shelf-ledge-wood').length).toBeGreaterThanOrEqual(2);
   expect(screen.getAllByTestId('collection-stack-layer').length).toBeGreaterThanOrEqual(2);
 
-  // Flip deck to the 2nd card (银魂) and tap to continue reading.
-  fireEvent.press(screen.getByLabelText('切换下一本继续阅读'));
-  await waitFor(() => expect(screen.getByText('2 / 2 · 左右滑动')).toBeTruthy());
+  // Swipe left 3 consecutive times — must keep cycling without jamming after the 2nd card.
+  const swipeLeft = () => {
+    const pan = screen.UNSAFE_getAllByType(GestureDetector)[0]!.props.gesture.handlers;
+    act(() => {
+      pan.onEnd({ translationX: -60, velocityX: -400 });
+    });
+  };
+  swipeLeft();
+  await waitFor(() => expect(screen.getByLabelText(/继续阅读 银魂/)).toBeTruthy());
+  swipeLeft();
+  await waitFor(() => expect(screen.getByLabelText(/继续阅读 伊藤润二爱藏版/)).toBeTruthy());
+  swipeLeft();
+  await waitFor(() => expect(screen.getByLabelText(/继续阅读 银魂/)).toBeTruthy());
   fireEvent.press(screen.getByLabelText(/继续阅读 银魂/));
   expect(continueSeries).toHaveBeenCalledWith(sampleSeries[1]);
 });
 
-it('renders the obi wrap even for single-volume series and supports bookshelf source switching', async () => {
+it('renders the obi wrap even for single-volume series and shows source group pills without status pills', async () => {
   mockState.collectionStyle = 'obi';
   const singleVolume: LibrarySeries = {
     id: 3,
@@ -169,9 +181,13 @@ it('renders the obi wrap even for single-volume series and supports bookshelf so
   expect(screen.getAllByTestId('collection-obi-band')).toHaveLength(3);
   expect(screen.getByText('藤本树')).toBeTruthy();
 
-  // Filter bookshelf by source via switcher pill.
-  fireEvent.press(screen.getByLabelText('切换漫画源'));
-  fireEvent.press(screen.getByText('本机'));
+  // No status filter pills on the shelf bar — only source group pills.
+  expect(screen.queryByLabelText('筛选：未读')).toBeNull();
+  expect(screen.queryByLabelText('筛选：在读')).toBeNull();
+  expect(screen.queryByLabelText('筛选：已读完')).toBeNull();
+
+  // Filter bookshelf directly via source group pill.
+  fireEvent.press(screen.getByLabelText('来源：本机'));
   await waitFor(() => expect(screen.getAllByTestId('collection-obi-band')).toHaveLength(1));
   expect(screen.getByText('1 部')).toBeTruthy();
   expect(screen.queryByText('银魂')).toBeNull();

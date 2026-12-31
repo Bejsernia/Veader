@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -72,18 +71,10 @@ function DeckBackingCard({
 
 function FrontCardContent({
   series,
-  hasMultiple,
   onPress,
-  onNext,
-  activeIndex,
-  total,
 }: {
   series: LibrarySeries;
-  hasMultiple: boolean;
   onPress: () => void;
-  onNext: () => void;
-  activeIndex: number;
-  total: number;
 }) {
   const { tokens, isDark } = useTheme();
   const tone = useCoverTone(series.coverUri);
@@ -138,8 +129,7 @@ function FrontCardContent({
           flexDirection: 'row',
           alignItems: 'center',
           gap: 12,
-          paddingLeft: 12,
-          paddingRight: hasMultiple ? 8 : 12,
+          paddingHorizontal: 14,
         }}
       >
         <View
@@ -186,58 +176,7 @@ function FrontCardContent({
             <ProgressBar value={series.progress} color={tokens.colors.accent} height={2.5} />
           </View>
         </View>
-        <View
-          style={{
-            width: 32,
-            height: 32,
-            borderRadius: 16,
-            backgroundColor: tokens.colors.primary,
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0,
-          }}
-        >
-          <Ionicons name="play" color={tokens.colors.onPrimary} size={13} style={{ marginLeft: 1.5 }} />
-        </View>
       </PressableScale>
-
-      {hasMultiple && (
-        <PressableScale
-          scale={0.9}
-          accessibilityRole="button"
-          accessibilityLabel="切换下一本继续阅读"
-          onPress={onNext}
-          style={{
-            width: 24,
-            height: '100%',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
-            paddingRight: 5,
-          }}
-        >
-          {Array.from({ length: Math.min(total, 5) }, (_, idx) => {
-            const visibleCount = Math.min(total, 5);
-            const activeDot = total <= 5 ? activeIndex : activeIndex % visibleCount;
-            const active = idx === activeDot;
-            return (
-              <View
-                key={idx}
-                style={{
-                  width: 3.5,
-                  height: active ? 10 : 3.5,
-                  borderRadius: 2,
-                  backgroundColor: active
-                    ? tokens.colors.accent
-                    : isDark
-                      ? 'rgba(255,255,255,0.22)'
-                      : 'rgba(29,28,34,0.18)',
-                }}
-              />
-            );
-          })}
-        </PressableScale>
-      )}
     </View>
   );
 }
@@ -271,17 +210,36 @@ export function ContinueReading({
   const frontScale = useSharedValue(1);
   // liftProgress goes 0 (rest) -> 1 (incoming card lifted into front slot)
   const liftProgress = useSharedValue(0);
+  const transitionLock = useSharedValue(0);
   const transitioningRef = useRef(false);
+
+  const finishTransition = useCallback(() => {
+    transitioningRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    transitionLock.value = 0;
+    transitioningRef.current = false;
+    return () => {
+      transitionLock.value = 0;
+      transitioningRef.current = false;
+    };
+  }, [count, transitionLock]);
 
   const commitSwitch = useCallback(
     (delta: 1 | -1) => {
-      if (count <= 1) return;
+      if (count <= 1) {
+        transitionLock.value = 0;
+        transitioningRef.current = false;
+        return;
+      }
       setActiveIndex((prev) => (prev + delta + count) % count);
       if (reducedMotion) {
         frontX.value = 0;
         frontOpacity.value = 1;
         frontScale.value = 1;
         liftProgress.value = 0;
+        transitionLock.value = 0;
         transitioningRef.current = false;
         return;
       }
@@ -296,21 +254,23 @@ export function ContinueReading({
         1,
         { duration: 220, easing: Easing.out(Easing.quad) },
         () => {
-          transitioningRef.current = false;
+          transitionLock.value = 0;
+          runOnJS(finishTransition)();
         },
       );
     },
-    [count, frontOpacity, frontScale, frontX, liftProgress, reducedMotion],
+    [count, finishTransition, frontOpacity, frontScale, frontX, liftProgress, reducedMotion, transitionLock],
   );
 
   const cycleCard = useCallback(
     (delta: 1 | -1) => {
-      if (count <= 1 || transitioningRef.current) return;
+      if (count <= 1 || transitioningRef.current || transitionLock.value === 1) return;
       if (reducedMotion) {
         setActiveIndex((prev) => (prev + delta + count) % count);
         return;
       }
       transitioningRef.current = true;
+      transitionLock.value = 1;
       cancelAnimation(frontX);
       cancelAnimation(frontOpacity);
       cancelAnimation(frontScale);
@@ -324,11 +284,14 @@ export function ContinueReading({
         { duration: 135, easing: Easing.in(Easing.quad) },
         (finished) => {
           if (finished) runOnJS(commitSwitch)(delta);
-          else transitioningRef.current = false;
+          else {
+            transitionLock.value = 0;
+            runOnJS(finishTransition)();
+          }
         },
       );
     },
-    [commitSwitch, count, frontOpacity, frontScale, frontX, liftProgress, reducedMotion],
+    [commitSwitch, count, finishTransition, frontOpacity, frontScale, frontX, liftProgress, reducedMotion, transitionLock],
   );
 
   const pan = Gesture.Pan()
@@ -336,7 +299,7 @@ export function ContinueReading({
     .activeOffsetX([-10, 10])
     .failOffsetY([-12, 12])
     .onUpdate((event) => {
-      if (transitioningRef.current) return;
+      if (transitionLock.value === 1) return;
       const clamped = Math.max(-72, Math.min(72, event.translationX));
       frontX.value = clamped * 0.72;
       frontOpacity.value = interpolate(Math.abs(clamped), [0, 72], [1, 0.35]);
@@ -344,7 +307,7 @@ export function ContinueReading({
       liftProgress.value = Math.min(1, Math.abs(clamped) / 56);
     })
     .onEnd((event) => {
-      if (transitioningRef.current) return;
+      if (transitionLock.value === 1) return;
       if (event.translationX < -32 || event.velocityX < -280) {
         runOnJS(cycleCard)(1);
       } else if (event.translationX > 32 || event.velocityX > 280) {
@@ -408,18 +371,6 @@ export function ContinueReading({
         >
           继续阅读
         </Text>
-        {multiple && (
-          <Text
-            style={{
-              fontSize: 11.5,
-              lineHeight: 15,
-              color: tokens.colors.mutedText,
-              fontVariant: ['tabular-nums'],
-            }}
-          >
-            {`${safeIndex + 1} / ${count} · 左右滑动`}
-          </Text>
-        )}
       </View>
 
       <GestureDetector gesture={pan}>
@@ -448,11 +399,7 @@ export function ContinueReading({
           >
             <FrontCardContent
               series={active}
-              hasMultiple={multiple}
-              activeIndex={safeIndex}
-              total={count}
               onPress={() => handleSelect(active)}
-              onNext={() => cycleCard(1)}
             />
           </Animated.View>
         </View>

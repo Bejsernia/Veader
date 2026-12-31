@@ -388,7 +388,7 @@ export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: 
           {!!automaticTags.length && (
             <>
               <SectionHeader title="标签" />
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {automaticTags.map((category) => (
                   <PressableScale
                     key={category.id}
@@ -398,22 +398,27 @@ export function CategoriesScreen({ series, openSeries, initialTag, onExitTag }: 
                     style={{
                       flexDirection: 'row',
                       alignItems: 'center',
-                      gap: 9,
+                      gap: 6,
                       borderRadius: tokens.radius.pill,
                       backgroundColor: tokens.colors.surface,
-                      minHeight: 48,
-                      paddingHorizontal: 15,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: tokens.colors.divider,
+                      minHeight: 34,
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
                       maxWidth: '100%',
                     }}
                   >
-                    <Text style={[tokens.typography.label, { color: tokens.colors.primary }]}>#</Text>
+                    <Text style={{ fontSize: 12.5, lineHeight: 16, fontWeight: '600', color: tokens.colors.primary }}>#</Text>
                     <Text
-                      numberOfLines={2}
-                      style={[tokens.typography.row, { color: tokens.colors.text, flexShrink: 1 }]}
+                      numberOfLines={1}
+                      style={{ fontSize: 13, lineHeight: 17, fontWeight: '500', color: tokens.colors.text, flexShrink: 1 }}
                     >
                       {category.name}
                     </Text>
-                    <Text style={styles.meta}>{category.bookCount}</Text>
+                    <Text style={{ fontSize: 11.5, lineHeight: 15, color: tokens.colors.mutedText, fontVariant: ['tabular-nums'] }}>
+                      {category.bookCount}
+                    </Text>
                   </PressableScale>
                 ))}
               </View>
