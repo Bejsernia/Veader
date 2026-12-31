@@ -1,5 +1,7 @@
 import { shelfItems, sorts, filters, ShelfSort, ShelfFilter } from './shelf';
 import {
+  getCachedDetailViewMode,
+  getCachedShelfColumns,
   loadDetailViewMode,
   loadShelfColumns,
   saveDetailViewMode,
@@ -9,6 +11,7 @@ import {
 import { ShelfAppearanceSheet, ShelfBookItem, ShelfRowLedge } from './ShelfComponents';
 import { DetailSpineShowcase, ShelfSpineSeriesGroup } from './SpineShelfComponents';
 import { BookCoversScreen } from './BookCoversScreen';
+import { Book3DModal } from './Book3DViewer';
 import { libraryRepository } from '../../data/library-repository';
 import { lightImpact } from '../../ui/haptics';
 import { useCoverTone } from '../../ui/cover-tone';
@@ -74,6 +77,21 @@ function matchesSource(item: LibrarySeries, source: StoredSource) {
   return item.sourceId === source.id || (!!source.endpoint && item.sourceUri.startsWith(source.endpoint));
 }
 
+function sourceTypeLabel(type: StoredSource['type']) {
+  if (type === 'smb') return 'SMB';
+  if (type === 'webdav') return 'WebDAV';
+  if (type === 'ftp') return 'FTP';
+  return '本地';
+}
+
+const sortIcons: Record<ShelfSort, keyof typeof Ionicons.glyphMap> = {
+  默认顺序: 'sparkles-outline',
+  最近阅读: 'time-outline',
+  书名: 'text-outline',
+  卷数最多: 'layers-outline',
+  最近添加: 'calendar-outline',
+};
+
 function SeriesLibrary({
   series,
   sources,
@@ -104,7 +122,7 @@ function SeriesLibrary({
     shelfShowTitles = true,
   } = useTheme();
   const { width, height, fontScale, rail } = useTabLayout();
-  const [shelfColumns, setShelfColumns] = useState<2 | 3>(3);
+  const [shelfColumns, setShelfColumns] = useState<2 | 3>(() => getCachedShelfColumns?.() ?? 3);
   const editedColumns = React.useRef(false);
   useEffect(() => {
     let active = true;
@@ -118,6 +136,7 @@ function SeriesLibrary({
   const [sort, setSort] = useState<ShelfSort>('默认顺序');
   const [filter, setFilter] = useState<ShelfFilter>('全部作品');
   const [selectedSourceId, setSelectedSourceId] = useState<number | 'all'>('all');
+  const [sourceSheetOpen, setSourceSheetOpen] = useState(false);
   const [options, setOptions] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [selected, select] = useState<LibrarySeries>();
@@ -144,7 +163,7 @@ function SeriesLibrary({
       series
         .filter((item) => item.currentChapterId !== null)
         .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, 6),
+        .slice(0, 3),
     [series],
   );
   const isSpineShelf = shelfViewMode === 'spine';
@@ -276,90 +295,59 @@ function SeriesLibrary({
                   alignItems: 'center',
                   marginTop: 12,
                   marginBottom: 12,
-                  gap: 6,
+                  gap: 8,
                 }}
               >
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={{ flex: 1 }}
-                  contentContainerStyle={{ gap: 7, alignItems: 'center', paddingRight: 6 }}
-                >
-                  {enabledSources.length > 0 && (
-                    <>
-                      <PressableScale
-                        scale={0.96}
-                        accessibilityRole="button"
-                        accessibilityLabel="来源：全部"
-                        accessibilityState={{ selected: selectedSourceId === 'all' }}
-                        onPress={() => setSelectedSourceId('all')}
-                        style={{
-                          height: 30,
-                          paddingHorizontal: 12,
-                          borderRadius: tokens.radius.pill,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          backgroundColor: selectedSourceId === 'all' ? tokens.colors.primary : tokens.colors.surface,
-                          borderWidth: selectedSourceId === 'all' ? 0 : StyleSheet.hairlineWidth,
-                          borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(29,28,34,0.08)',
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 12.5,
-                            lineHeight: 16,
-                            fontWeight: selectedSourceId === 'all' ? '600' : '500',
-                            color: selectedSourceId === 'all' ? tokens.colors.onPrimary : tokens.colors.mutedText,
-                          }}
-                        >
-                          全部
-                        </Text>
-                      </PressableScale>
-                      {enabledSources.map((source) => {
-                        const active = selectedSourceId === source.id;
-                        return (
-                          <PressableScale
-                            key={source.id}
-                            scale={0.96}
-                            accessibilityRole="button"
-                            accessibilityLabel={'来源：' + source.name}
-                            accessibilityState={{ selected: active }}
-                            onPress={() => setSelectedSourceId(source.id)}
-                            style={{
-                              height: 30,
-                              paddingHorizontal: 10,
-                              borderRadius: tokens.radius.pill,
-                              flexDirection: 'row',
-                              alignItems: 'center',
-                              gap: 4.5,
-                              backgroundColor: active ? tokens.colors.primary : tokens.colors.surface,
-                              borderWidth: active ? 0 : StyleSheet.hairlineWidth,
-                              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(29,28,34,0.08)',
-                            }}
-                          >
-                            <Ionicons
-                              name={source.type === 'local' ? 'folder-outline' : 'server-outline'}
-                              size={12.5}
-                              color={active ? tokens.colors.onPrimary : tokens.colors.mutedText}
-                            />
-                            <Text
-                              numberOfLines={1}
-                              style={{
-                                maxWidth: 120,
-                                fontSize: 12.5,
-                                lineHeight: 16,
-                                fontWeight: active ? '600' : '500',
-                                color: active ? tokens.colors.onPrimary : tokens.colors.mutedText,
-                              }}
-                            >
-                              {source.name}
-                            </Text>
-                          </PressableScale>
-                        );
-                      })}
-                    </>
-                  )}
-                </ScrollView>
+                {enabledSources.length > 0 && (
+                  <PressableScale
+                    scale={0.96}
+                    accessibilityRole="button"
+                    accessibilityLabel="切换漫画源"
+                    accessibilityState={{ selected: !!activeSource }}
+                    onPress={() => setSourceSheetOpen(true)}
+                    style={{
+                      height: 32,
+                      paddingHorizontal: 11,
+                      borderRadius: tokens.radius.pill,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                      backgroundColor: activeSource ? tokens.colors.primary : tokens.colors.surface,
+                      borderWidth: activeSource ? 0 : StyleSheet.hairlineWidth,
+                      borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(29,28,34,0.12)',
+                    }}
+                  >
+                    <Ionicons
+                      name={
+                        activeSource
+                          ? activeSource.type === 'local'
+                            ? 'folder-outline'
+                            : 'server-outline'
+                          : 'layers-outline'
+                      }
+                      size={13.5}
+                      color={activeSource ? tokens.colors.onPrimary : tokens.colors.text}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        maxWidth: 120,
+                        fontSize: 12.5,
+                        lineHeight: 16,
+                        fontWeight: '600',
+                        color: activeSource ? tokens.colors.onPrimary : tokens.colors.text,
+                      }}
+                    >
+                      {activeSource ? activeSource.name : '全部来源'}
+                    </Text>
+                    <Ionicons
+                      name="chevron-down"
+                      size={13.5}
+                      color={activeSource ? tokens.colors.onPrimary : tokens.colors.mutedText}
+                    />
+                  </PressableScale>
+                )}
+                <View style={{ flex: 1 }} />
                 <Text
                   style={[
                     tokens.typography.caption,
@@ -435,40 +423,166 @@ function SeriesLibrary({
         columns={width < 600 && width >= 360 ? shelfColumns : undefined}
         onChangeColumns={width < 600 && width >= 360 ? handleChangeColumns : undefined}
       />
-      <FloatingPanel visible={options} onClose={() => setOptions(false)} maxHeight="85%">
-        <PanelHeader title="排序和筛选" trailing={<IconButton name="checkmark" label="完成" onPress={() => setOptions(false)} />} />
+      <FloatingPanel visible={sourceSheetOpen} onClose={() => setSourceSheetOpen(false)} maxHeight="75%">
+        <PanelHeader
+          title="切换漫画源"
+          trailing={<IconButton name="close" label="关闭漫画源切换" onPress={() => setSourceSheetOpen(false)} />}
+        />
         <ScrollView style={{ flexShrink: 1 }}>
-          <SectionHeader compact title="排序方式" />
-          {sorts.map((value) => (
+          <SettingsGroup>
             <SettingsRow
-              key={value}
-              title={value}
-              onPress={() => setSort(value)}
-              control={sort === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.accent} /> : false}
+              title="全部来源"
+              value={series.length + ' 部'}
+              onPress={() => {
+                setSelectedSourceId('all');
+                setSourceSheetOpen(false);
+              }}
+              control={selectedSourceId === 'all' ? <Ionicons name="checkmark-circle" size={20} color={tokens.colors.accent} /> : false}
             />
-          ))}
-          <SectionHeader compact title="阅读状态" />
-          {filters.map((value) => (
-            <SettingsRow
-              key={value}
-              title={value}
-              onPress={() => setFilter(value)}
-              control={filter === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.accent} /> : false}
-            />
-          ))}
-          {width < 600 && width >= 360 && (
-            <>
-              <SectionHeader compact title="封面列数" />
-              {([3, 2] as const).map((value) => (
+            {enabledSources.map((source) => {
+              const count = series.filter((item) => matchesSource(item, source)).length;
+              const selectedItem = selectedSourceId === source.id;
+              return (
                 <SettingsRow
-                  key={value}
-                  title={value + ' 列'}
-                  onPress={() => handleChangeColumns(value)}
-                  control={shelfColumns === value ? <Ionicons name="checkmark" size={22} color={tokens.colors.accent} /> : false}
+                  key={source.id}
+                  title={source.name}
+                  value={`${sourceTypeLabel(source.type)} · ${count} 部`}
+                  onPress={() => {
+                    setSelectedSourceId(source.id);
+                    setSourceSheetOpen(false);
+                  }}
+                  control={selectedItem ? <Ionicons name="checkmark-circle" size={20} color={tokens.colors.accent} /> : false}
                 />
-              ))}
-            </>
-          )}
+              );
+            })}
+            <SettingsRow
+              title="管理漫画源"
+              icon={<Ionicons name="folder-open-outline" size={19} color={tokens.colors.mutedText} />}
+              onPress={() => {
+                setSourceSheetOpen(false);
+                openSources();
+              }}
+            />
+          </SettingsGroup>
+        </ScrollView>
+      </FloatingPanel>
+      <FloatingPanel visible={options} onClose={() => setOptions(false)} maxHeight="85%">
+        <PanelHeader
+          title="排序和筛选"
+          trailing={
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {(sort !== '默认顺序' || filter !== '全部作品') && (
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel="重置排序和筛选"
+                  onPress={() => {
+                    setSort('默认顺序');
+                    setFilter('全部作品');
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: tokens.colors.accentText }}>重置</Text>
+                </PressableScale>
+              )}
+              <IconButton name="checkmark" label="完成" onPress={() => setOptions(false)} />
+            </View>
+          }
+        />
+        <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <SectionHeader compact title="阅读状态" />
+          <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 4, marginBottom: 8 }}>
+            {filters.map((value) => {
+              const active = filter === value;
+              const shortLabel = value === '全部作品' ? '全部' : value;
+              return (
+                <PressableScale
+                  key={value}
+                  scale={0.96}
+                  accessibilityRole="radio"
+                  accessibilityLabel={'状态筛选：' + value}
+                  accessibilityState={{ checked: active }}
+                  onPress={() => setFilter(value)}
+                  style={{
+                    flex: 1,
+                    height: 36,
+                    borderRadius: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: active ? tokens.colors.primary : tokens.colors.elevated,
+                    borderWidth: active ? 0 : StyleSheet.hairlineWidth,
+                    borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(29,28,34,0.08)',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: active ? '600' : '500',
+                      color: active ? tokens.colors.onPrimary : tokens.colors.text,
+                    }}
+                  >
+                    {shortLabel}
+                  </Text>
+                </PressableScale>
+              );
+            })}
+          </View>
+
+          <SectionHeader compact title="排序方式" />
+          <View
+            style={{
+              borderRadius: 16,
+              overflow: 'hidden',
+              backgroundColor: tokens.colors.surface,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(29,28,34,0.08)',
+              marginBottom: 8,
+            }}
+          >
+            {sorts.map((value, idx) => {
+              const active = sort === value;
+              return (
+                <PressableScale
+                  key={value}
+                  scale={0.985}
+                  accessibilityRole="radio"
+                  accessibilityLabel={value}
+                  accessibilityState={{ checked: active }}
+                  onPress={() => setSort(value)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                    paddingHorizontal: 14,
+                    minHeight: 50,
+                    backgroundColor: active
+                      ? withAlpha(tokens.colors.accent, isDark ? 0.14 : 0.09)
+                      : 'transparent',
+                    borderTopWidth: idx > 0 ? StyleSheet.hairlineWidth : 0,
+                    borderTopColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(29,28,34,0.06)',
+                  }}
+                >
+                  <Ionicons
+                    name={sortIcons[value]}
+                    size={18}
+                    color={active ? tokens.colors.accentText : tokens.colors.mutedText}
+                  />
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontSize: 14.5,
+                      fontWeight: active ? '600' : '500',
+                      color: active ? tokens.colors.text : withAlpha(tokens.colors.text, 0.86),
+                    }}
+                  >
+                    {value}
+                  </Text>
+                  {active && (
+                    <Ionicons name="checkmark-circle" size={20} color={tokens.colors.accent} />
+                  )}
+                </PressableScale>
+              );
+            })}
+          </View>
         </ScrollView>
       </FloatingPanel>
       <FloatingPanel visible={!!selected} onClose={() => select(undefined)}>
@@ -558,9 +672,10 @@ function SeriesDetail({
   const [editingInfo, setEditingInfo] = useState(false);
   const [tagSheet, setTagSheet] = useState<'author' | 'general'>();
   const [tagName, setTagName] = useState('');
-  const [viewMode, setViewMode] = useState<DetailViewMode>('grid');
+  const [viewMode, setViewMode] = useState<DetailViewMode>(() => getCachedDetailViewMode?.() ?? 'grid');
   const [coverStudioOpen, setCoverStudioOpen] = useState(false);
   const [coverStudioChapterId, setCoverStudioChapterId] = useState<number>();
+  const [preview3DChapter, setPreview3DChapter] = useState<StoredChapter>();
   const editedViewMode = useRef(false);
   const hydratedSeries = useRef<Set<number>>(new Set());
   const scrollY = useSharedValue(0);
@@ -739,7 +854,18 @@ function SeriesDetail({
             gap: 17,
           }}
         >
-          <FeaturedCover uri={heroCoverUri} title={series.title} width={coverWidth} />
+          <PressableScale
+            cover
+            scale={0.97}
+            accessibilityRole="button"
+            accessibilityLabel="3D 查看实体书"
+            onPress={() => {
+              const target = chapter ?? seriesChapters[0];
+              if (target) setPreview3DChapter(target);
+            }}
+          >
+            <FeaturedCover uri={heroCoverUri} title={series.title} width={coverWidth} />
+          </PressableScale>
           <View style={{ flex: 1, minWidth: 0, gap: 5, paddingBottom: 2 }}>
             <Text style={{ fontSize: 22, lineHeight: 28, fontWeight: '700', letterSpacing: -0.3, color: tokens.colors.text }}>
               {series.title}
@@ -1169,6 +1295,14 @@ function SeriesDetail({
                 }}
               />
               <SettingsRow
+                title="3D 实体书预览"
+                onPress={() => {
+                  const target = chapterMenu;
+                  setChapterMenu(undefined);
+                  setPreview3DChapter(target);
+                }}
+              />
+              <SettingsRow
                 title="自定义本卷书衣 / 书脊"
                 onPress={() => {
                   const targetId = chapterMenu.id;
@@ -1210,6 +1344,14 @@ function SeriesDetail({
                   onPress={openMatch}
                 />
                 <SettingsRow title="修改作品信息" onPress={() => setEditingInfo(true)} />
+                <SettingsRow
+                  title="3D 实体书预览"
+                  onPress={() => {
+                    closeActions();
+                    const target = chapter ?? seriesChapters[0];
+                    if (target) setPreview3DChapter(target);
+                  }}
+                />
                 <SettingsRow
                   title="封面与书衣工坊"
                   description="管理每卷封面、书脊、封底与展开书衣裁切"
@@ -1261,6 +1403,19 @@ function SeriesDetail({
         }}
         onChanged={() => onSeriesChanged?.()}
       />
+      {preview3DChapter && (
+        <Book3DModal
+          visible
+          title={preview3DChapter.chapterTitle || series.title}
+          author={series.author}
+          chapterNumber={preview3DChapter.chapterNumber}
+          frontUri={preview3DChapter.coverUri ?? series.coverUri}
+          spineUri={preview3DChapter.spineUri}
+          backUri={preview3DChapter.backUri}
+          pageCount={preview3DChapter.pageCount}
+          onClose={() => setPreview3DChapter(undefined)}
+        />
+      )}
     </Screen>
   );
 }

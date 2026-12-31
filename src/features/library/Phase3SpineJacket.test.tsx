@@ -4,6 +4,7 @@ import type { LibrarySeries, StoredChapter } from '../../domain/models';
 import { BookSpine, DetailSpineShowcase, ShelfSpineSeriesGroup, spineWidthFor } from './SpineShelfComponents';
 import { BookCoversScreen } from './BookCoversScreen';
 import { JacketCropEditor } from './JacketCropEditor';
+import { Book3DModal } from './Book3DViewer';
 
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
   __esModule: true,
@@ -100,15 +101,18 @@ const sampleChapters: StoredChapter[] = [
   },
 ];
 
-it('scales spine thickness from page count and renders custom vs fallback per-volume spines', () => {
-  expect(spineWidthFor(60)).toBeLessThan(spineWidthFor(420));
+it('uses realistic slim tankobon spine widths, cover bleed-edge background, and outlined text', () => {
+  expect(spineWidthFor(60, true)).toBeLessThan(spineWidthFor(420, true));
+  expect(spineWidthFor(200, true)).toBeLessThanOrEqual(19);
+  expect(spineWidthFor(200, false)).toBeLessThanOrEqual(27);
 
   const custom = render(<BookSpine title="富江 上" chapterNumber={1} spineUri="file:///s1.jpg" height={180} />);
   expect(custom.getByTestId('book-spine-custom')).toBeTruthy();
 
   const auto = render(<BookSpine title="富江 下" chapterNumber={2} coverUri="file:///j2.jpg" height={180} active />);
   expect(auto.getByTestId('book-spine-auto')).toBeTruthy();
-  expect(auto.getByText('02')).toBeTruthy();
+  expect(auto.getByTestId('book-spine-bleed')).toBeTruthy();
+  expect(auto.getAllByText('02').length).toBeGreaterThanOrEqual(1);
 
   const shelfGroup = render(
     <ShelfSpineSeriesGroup
@@ -162,10 +166,34 @@ it('filters BookCoversScreen across todo/complete/all and switches between list 
   expect(screen.getByLabelText('编辑第 2 卷封面与书衣')).toBeTruthy();
 
   fireEvent.press(screen.getByLabelText('编辑第 2 卷封面与书衣'));
-  await waitFor(() => expect(screen.getByText('展开书衣一键裁切（Set Jacket）')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('展开书衣一键裁切')).toBeTruthy());
+  expect(screen.getByText('3D 预览')).toBeTruthy();
   expect(screen.getByLabelText('选择封底')).toBeTruthy();
   expect(screen.getByLabelText('选择书脊')).toBeTruthy();
   expect(screen.getByLabelText('选择封面')).toBeTruthy();
+});
+
+it('renders the interactive 3D cuboid book viewer with quick angle controls', () => {
+  const onClose = jest.fn();
+  const screen = render(
+    <Book3DModal
+      visible
+      title="富江 下"
+      author="伊藤润二"
+      chapterNumber={2}
+      frontUri="file:///covers/j2.jpg"
+      pageCount={380}
+      onClose={onClose}
+    />,
+  );
+  expect(screen.getByTestId('book-3d-stage')).toBeTruthy();
+  expect(screen.getByLabelText('切换视角：封面')).toBeTruthy();
+  expect(screen.getByLabelText('切换视角：书脊')).toBeTruthy();
+  expect(screen.getByLabelText('切换视角：封底')).toBeTruthy();
+  expect(screen.getByLabelText('切换视角：书口')).toBeTruthy();
+  fireEvent.press(screen.getByLabelText('切换视角：书脊'));
+  fireEvent.press(screen.getByLabelText('关闭 3D 预览'));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 it('switches RTL/LTR binding labels, rotates 90 deg, and submits crop settings in JacketCropEditor', async () => {

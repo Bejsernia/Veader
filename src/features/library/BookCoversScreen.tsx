@@ -18,6 +18,7 @@ import { IconButton } from '../../ui/components/icon-button';
 import { PressableScale } from '../../ui/components/pressable-scale';
 import { useTheme } from '../../ui/theme';
 import { JacketCropEditor, type JacketEditorResult } from './JacketCropEditor';
+import { Book3DModal } from './Book3DViewer';
 
 type CoverFilter = 'todo' | 'complete' | 'all';
 type StudioMode = 'single' | 'list';
@@ -116,6 +117,7 @@ export function BookCoversScreen({
   const [mode, setMode] = useState<StudioMode>(initialChapterId ? 'single' : 'list');
   const [activeChapterId, setActiveChapterId] = useState<number | undefined>(initialChapterId ?? chapters[0]?.id);
   const [cropSourceUri, setCropSourceUri] = useState<string>();
+  const [preview3DOpen, setPreview3DOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -349,12 +351,23 @@ export function BookCoversScreen({
               />
             </View>
 
-            <Button
-              label="展开书衣一键裁切（Set Jacket）"
-              icon="cut-outline"
-              disabled={busy}
-              onPress={() => void handleStartJacketCrop()}
-            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Button
+                  label="展开书衣一键裁切"
+                  icon="cut-outline"
+                  disabled={busy}
+                  onPress={() => void handleStartJacketCrop()}
+                />
+              </View>
+              <Button
+                variant="secondary"
+                label="3D 预览"
+                icon="cube-outline"
+                disabled={busy}
+                onPress={() => setPreview3DOpen(true)}
+              />
+            </View>
 
             <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, textAlign: 'center', lineHeight: 19 }]}>
               自定义封面、书脊与封底独立保存于应用文档目录，清理页面缓存不会丢失；源文件始终保持只读。
@@ -461,6 +474,19 @@ export function BookCoversScreen({
           onCancel={() => setCropSourceUri(undefined)}
           onApply={handleApplyCrop}
         />
+        {activeChapter && (
+          <Book3DModal
+            visible={preview3DOpen}
+            title={activeChapter.chapterTitle}
+            author={series.author}
+            chapterNumber={activeChapter.chapterNumber}
+            frontUri={activeChapter.coverUri ?? series.coverUri}
+            spineUri={activeChapter.spineUri}
+            backUri={activeChapter.backUri}
+            pageCount={activeChapter.pageCount}
+            onClose={() => setPreview3DOpen(false)}
+          />
+        )}
       </View>
     </Modal>
   );

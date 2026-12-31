@@ -86,7 +86,7 @@ export async function listSeries(options: { refreshMetadata?: boolean; fast?: bo
         }
       }
       const spines = volumeSpineMap.get(seriesId) ?? [];
-      if (spines.length < 6) {
+      if (spines.length < 10) {
         spines.push({
           id: Number(coverRow.id),
           chapterNumber: Number(coverRow.chapter_number || spines.length + 1),

@@ -152,10 +152,26 @@ export const saveShelfShowTitles = (shelfShowTitles: boolean) => updatePreferenc
 export async function loadDetailViewMode(): Promise<DetailViewMode> {
   await pending;
   const value = (await readPreferences()).detailViewMode;
-  return value === 'list' || value === 'spine' ? value : 'grid';
+  const resolved: DetailViewMode = value === 'list' || value === 'spine' ? value : 'grid';
+  cachedDetailViewMode = resolved;
+  return resolved;
 }
 
-export const saveDetailViewMode = (detailViewMode: DetailViewMode) => updatePreferences({ detailViewMode });
+export const saveDetailViewMode = (detailViewMode: DetailViewMode) => {
+  cachedDetailViewMode = detailViewMode;
+  return updatePreferences({ detailViewMode });
+};
+
+let cachedShelfColumns: 2 | 3 = 3;
+let cachedDetailViewMode: DetailViewMode = 'grid';
+
+export function getCachedShelfColumns(): 2 | 3 {
+  return cachedShelfColumns;
+}
+
+export function getCachedDetailViewMode(): DetailViewMode {
+  return cachedDetailViewMode;
+}
 
 export async function loadAutoBangumi() {
   await pending;
@@ -174,10 +190,15 @@ export const saveBangumiLanguage = (bangumiLanguage: BangumiLanguage) => updateP
 
 export async function loadShelfColumns(): Promise<2 | 3> {
   await pending;
-  return (await readPreferences()).shelfColumns === 2 ? 2 : 3;
+  const resolved: 2 | 3 = (await readPreferences()).shelfColumns === 2 ? 2 : 3;
+  cachedShelfColumns = resolved;
+  return resolved;
 }
 
-export const saveShelfColumns = (shelfColumns: 2 | 3) => updatePreferences({ shelfColumns });
+export const saveShelfColumns = (shelfColumns: 2 | 3) => {
+  cachedShelfColumns = shelfColumns;
+  return updatePreferences({ shelfColumns });
+};
 
 export async function loadReaderPreferences(): Promise<ReaderPreferences> {
   await pending;

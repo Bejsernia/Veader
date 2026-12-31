@@ -4,6 +4,7 @@ import { useTabLayout } from '../ui/tab-layout';
 import { OverlayScreen, PageTransition } from '../ui/components/motion-views';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, StatusBar, StyleSheet, Text, View } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AppScreen as Screen, AppTab as Tab } from './navigation';
 import { appTabs } from './navigation';
@@ -78,10 +79,62 @@ export type FeatureComponents = {
   ReaderSettings: React.ComponentType<{ back: () => void }>;
 };
 
+function TabPane({
+  active,
+  children,
+}: {
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  const { tokens, reducedMotion } = useTheme();
+  const opacity = useSharedValue(active ? 1 : 0);
+
+  useEffect(() => {
+    opacity.value = reducedMotion
+      ? active ? 1 : 0
+      : withTiming(active ? 1 : 0, {
+          duration: active ? 130 : 80,
+          easing: Easing.out(Easing.quad),
+        });
+  }, [active, opacity, reducedMotion]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+  }));
+
+  return (
+    <Animated.View
+      pointerEvents={active ? 'auto' : 'none'}
+      accessibilityElementsHidden={!active}
+      importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          backgroundColor: tokens.colors.background,
+          zIndex: active ? 2 : 0,
+        },
+        animStyle,
+      ]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 export function AppShell({ features }: { features: FeatureComponents }) {
   const { isDark, tokens } = useTheme();
   const { railWidth, bottomSpace } = useTabLayout();
   const [tab, setTab] = useState<Tab>('library');
+  const [visitedTabs, setVisitedTabs] = useState<Set<Tab>>(() => new Set<Tab>(['library']));
+  const selectTab = (next: Tab) => {
+    setVisitedTabs((prev) => {
+      if (prev.has(next)) return prev;
+      const copy = new Set(prev);
+      copy.add(next);
+      return copy;
+    });
+    setTab(next);
+  };
   const [categoryTag, setCategoryTag] = useState<LibraryTag>();
   const [screen, setScreen] = useState<Screen>('main');
   const [selectedStored, setSelectedStored] = useState<StoredBook>();
@@ -396,7 +449,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
           onSeriesChanged={refreshSelectedSeries}
           openCategory={tag => {
             setCategoryTag(tag);
-            setTab('categories');
+            selectTab('categories');
             setScreen('main');
           }}
           uploadCover={() =>
@@ -445,43 +498,61 @@ export function AppShell({ features }: { features: FeatureComponents }) {
     );
   }
 
-  const content = !libraryReady ? (
+  const mainTabs = !libraryReady ? (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
       <ActivityIndicator size="large" color={tokens.colors.primary} />
       <Text style={{ color: tokens.colors.mutedText }}>正在加载漫画库…</Text>
     </View>
-  ) : tab === 'library' ? (
-    <features.Library
-      series={series}
-      sources={sources}
-      importing={importing}
-      refreshError={refreshError}
-      refreshLibraries={refreshLibraries}
-      openSeries={openSeries}
-      continueSeries={continueSeries}
-      openSources={() => {
-        setRefreshError('');
-        setScreen('sources');
-      }}
-    />
-  ) : tab === 'categories' ? (
-    <features.Categories series={series} openSeries={openSeries} initialTag={categoryTag} onExitTag={() => setCategoryTag(undefined)} />
-  ) : tab === 'recent' ? (
-    <features.Recent
-      series={series}
-      openSeries={openSeries}
-      clearHistory={(id) =>
-        progressRepository
-          .clearHistory(id)
-          .then(() => refreshBooks())
-          .catch(console.warn)
-      }
-      statsSummary={statsSummary}
-      statsFailed={statsFailed}
-      openStats={() => setScreen('readingStats')}
-    />
   ) : (
-    <features.Me navigate={setScreen} />
+    <View style={{ flex: 1, position: 'relative' }}>
+      <TabPane active={tab === 'library'}>
+        <features.Library
+          series={series}
+          sources={sources}
+          importing={importing}
+          refreshError={refreshError}
+          refreshLibraries={refreshLibraries}
+          openSeries={openSeries}
+          continueSeries={continueSeries}
+          openSources={() => {
+            setRefreshError('');
+            setScreen('sources');
+          }}
+        />
+      </TabPane>
+      {visitedTabs.has('categories') && (
+        <TabPane active={tab === 'categories'}>
+          <features.Categories
+            series={series}
+            openSeries={openSeries}
+            initialTag={categoryTag}
+            onExitTag={() => setCategoryTag(undefined)}
+          />
+        </TabPane>
+      )}
+      {visitedTabs.has('recent') && (
+        <TabPane active={tab === 'recent'}>
+          <features.Recent
+            series={series}
+            openSeries={openSeries}
+            clearHistory={(id) =>
+              progressRepository
+                .clearHistory(id)
+                .then(() => refreshBooks())
+                .catch(console.warn)
+            }
+            statsSummary={statsSummary}
+            statsFailed={statsFailed}
+            openStats={() => setScreen('readingStats')}
+          />
+        </TabPane>
+      )}
+      {visitedTabs.has('me') && (
+        <TabPane active={tab === 'me'}>
+          <features.Me navigate={setScreen} />
+        </TabPane>
+      )}
+    </View>
   );
 
   return (
@@ -503,9 +574,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
             />
           )}
           <View style={{ flex: 1, paddingBottom: bottomSpace, paddingLeft: railWidth }}>
-            <PageTransition key={tab} kind="tab">
-              {content}
-            </PageTransition>
+            {mainTabs}
           </View>
           <BottomTabBar
             tabs={appTabs.map((item) => ({
@@ -515,7 +584,7 @@ export function AppShell({ features }: { features: FeatureComponents }) {
               activeIcon: item.icon.replace(/-outline$/, '') as typeof item.icon,
             }))}
             value={tab}
-            onChange={(key) => { setCategoryTag(undefined); setTab(key as Tab); }}
+            onChange={(key) => { setCategoryTag(undefined); selectTab(key as Tab); }}
           />
         </SafeAreaView>
       </View>

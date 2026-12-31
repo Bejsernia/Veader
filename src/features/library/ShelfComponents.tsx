@@ -905,7 +905,6 @@ export function ShelfAppearanceSheet({
       />
       <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
         <ShelfAppearanceControls
-          showThemeModes
           columns={columns}
           onChangeColumns={onChangeColumns}
         />

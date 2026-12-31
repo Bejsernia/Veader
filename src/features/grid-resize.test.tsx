@@ -61,7 +61,7 @@ it('remounts the library grid across column breakpoints without a FlatList invar
   }
 });
 
-it('switches phone shelf density between 3 and 2 columns from the options panel', async () => {
+it('switches phone shelf density between 3 and 2 columns from the shelf appearance panel', async () => {
   mockWindow.width = 390;
   mockWindow.fontScale = 1;
   const shelf = render(
@@ -75,7 +75,7 @@ it('switches phone shelf density between 3 and 2 columns from the options panel'
     />,
   );
   expect(shelf.UNSAFE_getByType(FlashList).props.numColumns).toBe(3);
-  fireEvent.press(shelf.getByLabelText('排序和筛选'));
+  fireEvent.press(shelf.getByLabelText('书架外观'));
   fireEvent.press(shelf.getByText('2 列'));
   await waitFor(() => expect(shelf.UNSAFE_getByType(FlashList).props.numColumns).toBe(2));
   fireEvent.press(shelf.getByText('3 列'));

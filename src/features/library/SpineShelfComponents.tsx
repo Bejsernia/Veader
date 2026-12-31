@@ -9,10 +9,11 @@ import { useCoverTone } from '../../ui/cover-tone';
 import { useTheme } from '../../ui/theme';
 import { ShelfRowLedge } from './ShelfComponents';
 
+/** True Japanese tankōbon spine thickness ratio (~1:10 of cover height). */
 export function spineWidthFor(pageCount?: number, compact = false): number {
-  const minW = compact ? 22 : 28;
-  const maxW = compact ? 34 : 42;
-  const fallback = compact ? 26 : 32;
+  const minW = compact ? 13 : 19;
+  const maxW = compact ? 19 : 27;
+  const fallback = compact ? 15 : 22;
   if (!pageCount || !Number.isFinite(pageCount) || pageCount <= 0) return fallback;
   const clamped = Math.max(60, Math.min(420, pageCount));
   const t = (clamped - 60) / (420 - 60);
@@ -24,10 +25,77 @@ function spinePaletteColor(seed: string, isDark: boolean) {
   for (let i = 0; i < seed.length; i += 1) {
     hash = (hash * 31 + seed.charCodeAt(i)) | 0;
   }
-  const darkSet = ['#23262F', '#2B232B', '#1F2A2A', '#2D2620', '#242330', '#1E2730'];
-  const lightSet = ['#ECE6DB', '#E8E0DD', '#DDE6E2', '#EAE1D4', '#E2E0EC', '#DAE3EA'];
+  const darkSet = ['#353B4F', '#4A2F3D', '#294240', '#4A3A2B', '#37324F', '#294052'];
+  const lightSet = ['#D9C8B2', '#D4BFC4', '#BCD1CB', '#DCD0B9', '#C8C3DC', '#BBD0DF'];
   const list = isDark ? darkSet : lightSet;
   return list[Math.abs(hash) % list.length]!;
+}
+
+/** White lettering with a crisp dark ink outline so text stays legible over any cover bleed. */
+export function OutlinedSpineText({
+  text,
+  fontSize,
+  lineHeight,
+  weight = '700',
+  strokeWidth = 0.85,
+  color = '#FFFFFF',
+  strokeColor = 'rgba(10,10,14,0.92)',
+}: {
+  text: string;
+  fontSize: number;
+  lineHeight: number;
+  weight?: '600' | '700' | '800';
+  strokeWidth?: number;
+  color?: string;
+  strokeColor?: string;
+}) {
+  const baseStyle = {
+    fontSize,
+    lineHeight,
+    fontWeight: weight,
+    textAlign: 'center' as const,
+  };
+  const offsets: ReadonlyArray<[number, number]> = [
+    [-strokeWidth, 0],
+    [strokeWidth, 0],
+    [0, -strokeWidth],
+    [0, strokeWidth],
+  ];
+  return (
+    <View style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
+      {offsets.map(([dx, dy], idx) => (
+        <Text
+          key={idx}
+          numberOfLines={1}
+          accessible={false}
+          style={[
+            baseStyle,
+            {
+              position: 'absolute',
+              color: strokeColor,
+              transform: [{ translateX: dx }, { translateY: dy }],
+            },
+          ]}
+        >
+          {text}
+        </Text>
+      ))}
+      <Text
+        numberOfLines={1}
+        style={[
+          baseStyle,
+          {
+            color,
+            textShadowColor: strokeColor,
+            textShadowOffset: { width: 0, height: 0.5 },
+            textShadowRadius: 1.8,
+          },
+        ]}
+      >
+        {text}
+      </Text>
+    </View>
+  );
 }
 
 export function BookSpine({
@@ -60,11 +128,11 @@ export function BookSpine({
   const w = explicitWidth ?? spineWidthFor(pageCount, compact);
   const baseBg = tone?.color ?? spinePaletteColor(`${title}-${chapterNumber}`, isDark);
   const hasCustomSpine = !!spineUri;
-  const inkColor = isDark ? '#F5F4F8' : '#1E1D23';
-  const mutedInk = isDark ? 'rgba(245,244,248,0.68)' : 'rgba(30,29,35,0.66)';
   const numLabel = String(chapterNumber).padStart(2, '0');
   const maxChars = compact ? 7 : 10;
   const verticalChars = title.replace(/\s+/g, '').slice(0, maxChars).split('');
+  // Full cover proportions pinned to the binding edge so the spine slices the real colorful bleed strip.
+  const fullCoverWidth = Math.round(height * 0.7);
 
   const content = (
     <View
@@ -72,16 +140,16 @@ export function BookSpine({
       style={{
         width: w,
         height,
-        borderRadius: 1.5,
+        borderRadius: 1,
         overflow: 'hidden',
         position: 'relative',
         backgroundColor: hasCustomSpine ? tokens.colors.elevated : baseBg,
-        borderWidth: active ? 1.5 : StyleSheet.hairlineWidth,
+        borderWidth: active ? 1.2 : StyleSheet.hairlineWidth,
         borderColor: active
           ? tokens.colors.accent
           : isDark
-            ? 'rgba(255,255,255,0.12)'
-            : 'rgba(29,24,18,0.14)',
+            ? 'rgba(255,255,255,0.14)'
+            : 'rgba(29,24,18,0.16)',
       }}
     >
       {hasCustomSpine ? (
@@ -93,116 +161,88 @@ export function BookSpine({
           style={StyleSheet.absoluteFill}
         />
       ) : (
-        <View style={{ flex: 1, justifyContent: 'space-between', alignItems: 'center' }}>
-          {/* Top cover art slice for per-volume color differentiation */}
+        <View style={{ flex: 1, position: 'relative' }}>
           {coverUri ? (
-            <View
-              style={{
-                width: '100%',
-                height: Math.max(18, Math.round(height * 0.2)),
-                overflow: 'hidden',
-                borderBottomWidth: StyleSheet.hairlineWidth,
-                borderBottomColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(29,24,18,0.12)',
-              }}
-            >
+            <View testID="book-spine-bleed" pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
               <Image
                 source={coverUri}
                 recyclingKey={coverUri}
                 contentFit="cover"
                 cachePolicy="memory-disk"
-                style={StyleSheet.absoluteFill}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  right: 0,
+                  width: fullCoverWidth,
+                  height,
+                }}
               />
+              {/* Light translucent veil preserves vivid cover bleed while helping outlined lettering pop */}
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.14)' }]} />
             </View>
-          ) : (
-            <View style={{ height: 10 }} />
-          )}
+          ) : null}
 
-          {/* Stacked CJK vertical spine title */}
           <View
             style={{
               flex: 1,
-              width: '100%',
-              paddingVertical: 5,
-              paddingHorizontal: 2,
               alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: isDark ? 'rgba(12,12,16,0.52)' : 'rgba(250,247,242,0.70)',
+              justifyContent: 'space-between',
+              paddingTop: compact ? 8 : 11,
+              paddingBottom: compact ? 5 : 7,
+              paddingHorizontal: 1,
             }}
           >
-            {verticalChars.map((ch, idx) => (
-              <Text
-                key={idx}
-                numberOfLines={1}
-                style={{
-                  fontSize: compact ? 8.5 : 10,
-                  lineHeight: compact ? 10 : 12.5,
-                  fontWeight: '600',
-                  color: inkColor,
-                  textAlign: 'center',
-                }}
-              >
-                {ch}
-              </Text>
-            ))}
-          </View>
+            {/* Outlined vertical manga title */}
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+              {verticalChars.map((ch, idx) => (
+                <OutlinedSpineText
+                  key={idx}
+                  text={ch}
+                  fontSize={compact ? 8 : 10}
+                  lineHeight={compact ? 9.8 : 12.2}
+                  strokeWidth={compact ? 0.7 : 0.85}
+                />
+              ))}
+            </View>
 
-          {/* Bottom volume badge + tiny cover strip */}
-          <View
-            style={{
-              width: '100%',
-              alignItems: 'center',
-              paddingVertical: compact ? 3 : 4,
-              backgroundColor: active
-                ? tokens.colors.accent
-                : isDark
-                  ? 'rgba(12,12,16,0.78)'
-                  : 'rgba(244,239,230,0.88)',
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(29,24,18,0.12)',
-            }}
-          >
-            <Text
-              numberOfLines={1}
-              style={{
-                fontSize: compact ? 8 : 9,
-                lineHeight: compact ? 10 : 11,
-                fontWeight: '700',
-                fontVariant: ['tabular-nums'],
-                color: active ? '#121216' : mutedInk,
-              }}
-            >
-              {numLabel}
-            </Text>
+            {/* Outlined volume number at spine foot */}
+            <OutlinedSpineText
+              text={numLabel}
+              fontSize={compact ? 7.5 : 8.5}
+              lineHeight={compact ? 9 : 10.5}
+              weight="800"
+              strokeWidth={0.75}
+              color={active ? tokens.colors.accent : '#FFFFFF'}
+            />
           </View>
         </View>
       )}
 
-      {/* Subtle cylindrical 3D spine sheen */}
+      {/* Cylindrical 3D spine lighting gradient */}
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <SmoothGradient
           orientation="horizontal"
           colors={[
-            'rgba(0,0,0,0.30)',
-            'rgba(255,255,255,0.12)',
+            'rgba(0,0,0,0.34)',
+            'rgba(255,255,255,0.16)',
             'rgba(255,255,255,0.03)',
-            'rgba(0,0,0,0.28)',
+            'rgba(0,0,0,0.30)',
           ]}
           style={StyleSheet.absoluteFill}
         />
       </View>
 
-      {/* Warm amber reading marker at top of active spine */}
       {active && (
         <View
           pointerEvents="none"
           style={{
             position: 'absolute',
             top: 0,
-            left: '28%',
-            right: '28%',
-            height: 6,
-            borderBottomLeftRadius: 2,
-            borderBottomRightRadius: 2,
+            left: '20%',
+            right: '20%',
+            height: 5,
+            borderBottomLeftRadius: 1.5,
+            borderBottomRightRadius: 1.5,
             backgroundColor: tokens.colors.accent,
           }}
         />
@@ -257,7 +297,7 @@ export function ShelfSpineSeriesGroup({
   const { tokens, isDark } = useTheme();
   const tone = useCoverTone(series.coverUri);
   const spines: VolumeSpineSummary[] = React.useMemo(() => {
-    if (series.volumeSpines?.length) return series.volumeSpines.slice(0, 5);
+    if (series.volumeSpines?.length) return series.volumeSpines.slice(0, 8);
     return [
       {
         id: series.id,
@@ -272,7 +312,7 @@ export function ShelfSpineSeriesGroup({
 
   const padLeft = (gutter * columnIndex) / columnCount;
   const padRight = (gutter * (columnCount - 1 - columnIndex)) / columnCount;
-  const spineHeight = 148;
+  const spineHeight = 152;
   const showObi = collectionStyle === 'obi';
   const showTitleBelow = showTitle && !showObi;
   const obiBg = isDark ? 'rgba(20,20,26,0.95)' : 'rgba(246,242,235,0.95)';
@@ -325,7 +365,7 @@ export function ShelfSpineSeriesGroup({
                 coverUri={vol.coverUri ?? series.coverUri}
                 spineUri={vol.spineUri}
                 pageCount={vol.pageCount}
-                height={spineHeight - (idx % 3 === 1 ? 0 : 2)}
+                height={spineHeight - (idx % 3 === 1 ? 0 : 1.5)}
                 compact
                 active={vol.id === series.currentChapterId}
               />
@@ -424,8 +464,8 @@ export function DetailSpineShowcase({
   onPressChapter: (chapter: StoredChapter) => void;
   onLongPressChapter?: (chapter: StoredChapter) => void;
 }) {
-  const { tokens, isDark } = useTheme();
-  const spineHeight = 196;
+  const { tokens } = useTheme();
+  const spineHeight = 210;
 
   return (
     <View testID="detail-spine-showcase" style={{ marginTop: 8, marginBottom: 16 }}>
@@ -442,7 +482,7 @@ export function DetailSpineShowcase({
             style={{
               flexDirection: 'row',
               alignItems: 'flex-end',
-              gap: 3,
+              gap: 2,
               paddingHorizontal: 6,
             }}
           >
@@ -490,7 +530,7 @@ export function DetailSpineShowcase({
           },
         ]}
       >
-        点击书脊开始阅读 · 长按可自定义单卷封面、书脊或封底
+        点击书脊开始阅读 · 长按可自定义封面、书脊或 3D 预览
       </Text>
     </View>
   );

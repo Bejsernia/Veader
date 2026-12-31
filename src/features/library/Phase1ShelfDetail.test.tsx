@@ -121,17 +121,18 @@ it('keeps the main bookshelf free of progress bars and renders a stacked continu
   expect(screen.queryByText(/左右滑动/)).toBeNull();
   expect(screen.queryByLabelText('切换下一本继续阅读')).toBeNull();
   const progressBars = screen.getAllByRole('progressbar');
-  // Only the active top stacked card has a progress bar — zero on shelf grid items.
-  expect(progressBars).toHaveLength(1);
+  // Only the stacked continue-reading cards (active + live incoming preview) have progress bars — zero on shelf grid items.
+  expect(progressBars).toHaveLength(2);
   expect(screen.queryByText(/第 \d+\/\d+ 卷/)).toBeNull();
   expect(screen.getAllByTestId('shelf-ledge-wood').length).toBeGreaterThanOrEqual(2);
   expect(screen.getAllByTestId('collection-stack-layer').length).toBeGreaterThanOrEqual(2);
 
-  // Swipe left 3 consecutive times — must keep cycling without jamming after the 2nd card.
+  // Swipe left 3 consecutive times across the 2 cards — real incoming card is visible underneath.
+  expect(screen.getByTestId('continue-incoming-card')).toBeTruthy();
   const swipeLeft = () => {
     const pan = screen.UNSAFE_getAllByType(GestureDetector)[0]!.props.gesture.handlers;
     act(() => {
-      pan.onEnd({ translationX: -60, velocityX: -400 });
+      pan.onEnd({ translationX: -90, velocityX: -450 });
     });
   };
   swipeLeft();
@@ -144,31 +145,31 @@ it('keeps the main bookshelf free of progress bars and renders a stacked continu
   expect(continueSeries).toHaveBeenCalledWith(sampleSeries[1]);
 });
 
-it('renders the obi wrap even for single-volume series and shows source group pills without status pills', async () => {
+it('caps continue reading to 3 looping items, omits theme mode from shelf appearance, omits columns from sort panel, and uses dropdown source switcher', async () => {
   mockState.collectionStyle = 'obi';
-  const singleVolume: LibrarySeries = {
-    id: 3,
-    title: '短篇集',
-    author: '藤本树',
+  const extraSeries: LibrarySeries[] = [3, 4].map((num) => ({
+    id: num,
+    title: `作品${num}`,
+    author: num === 3 ? '藤本树' : '尾田荣一郎',
     sourceUri: 'content://local/oneshots',
     sourceId: 20,
-    coverUri: 'file:///covers/oneshot.jpg',
-    progress: 0,
-    currentChapterId: null,
-    currentChapterTitle: null,
-    currentChapterNumber: null,
-    chapterSearchText: '短篇集',
+    coverUri: `file:///covers/oneshot-${num}.jpg`,
+    progress: 0.1 * num,
+    currentChapterId: 300 + num,
+    currentChapterTitle: '第1卷',
+    currentChapterNumber: 1,
+    chapterSearchText: `作品${num}`,
     chapterCount: 1,
-    updatedAt: 50,
+    updatedAt: 90 - num,
     tags: [],
-  };
+  }));
   const sources = [
     { id: 10, type: 'smb' as const, name: 'NAS', endpoint: 'smb://nas/', enabled: true, bookCount: 2, createdAt: 1 },
-    { id: 20, type: 'local' as const, name: '本机', endpoint: 'content://local/', enabled: true, bookCount: 1, createdAt: 2 },
+    { id: 20, type: 'local' as const, name: '本机', endpoint: 'content://local/', enabled: true, bookCount: 2, createdAt: 2 },
   ];
   const screen = render(
     <SeriesLibrary
-      series={[...sampleSeries, singleVolume]}
+      series={[...sampleSeries, ...extraSeries]}
       sources={sources}
       importing={false}
       refreshLibraries={jest.fn()}
@@ -177,20 +178,35 @@ it('renders the obi wrap even for single-volume series and shows source group pi
       openSources={jest.fn()}
     />,
   );
-  // All 3 books (including single-volume 短篇集) get the obi strip.
-  expect(screen.getAllByTestId('collection-obi-band')).toHaveLength(3);
+  // Real incoming & third cards are mounted (capped at 3 looping items).
+  expect(screen.getByTestId('continue-incoming-card')).toBeTruthy();
+  expect(screen.getByTestId('continue-third-card')).toBeTruthy();
+  // All 4 books (including single-volume works) get the obi strip.
+  expect(screen.getAllByTestId('collection-obi-band')).toHaveLength(4);
   expect(screen.getByText('藤本树')).toBeTruthy();
 
-  // No status filter pills on the shelf bar — only source group pills.
+  // No status filter pills on the shelf bar.
   expect(screen.queryByLabelText('筛选：未读')).toBeNull();
   expect(screen.queryByLabelText('筛选：在读')).toBeNull();
-  expect(screen.queryByLabelText('筛选：已读完')).toBeNull();
 
-  // Filter bookshelf directly via source group pill.
-  fireEvent.press(screen.getByLabelText('来源：本机'));
-  await waitFor(() => expect(screen.getAllByTestId('collection-obi-band')).toHaveLength(1));
-  expect(screen.getByText('1 部')).toBeTruthy();
-  expect(screen.queryByText('银魂')).toBeNull();
+  // Shelf appearance excludes theme mode.
+  fireEvent.press(screen.getByLabelText('书架外观'));
+  expect(screen.queryByText('主题模式')).toBeNull();
+  expect(screen.getByText('封面列数')).toBeTruthy();
+  fireEvent.press(screen.getByLabelText('完成外观设置'));
+
+  // Sort & filter panel excludes column count.
+  fireEvent.press(screen.getByLabelText('排序和筛选'));
+  expect(screen.queryByText('封面列数')).toBeNull();
+  expect(screen.getByText('排序方式')).toBeTruthy();
+  fireEvent.press(screen.getByLabelText('完成'));
+
+  // Pop-up source switcher filters shelf grid to the 2 local works.
+  fireEvent.press(screen.getByLabelText('切换漫画源'));
+  fireEvent.press(screen.getByText('本机'));
+  await waitFor(() => expect(screen.getAllByTestId('collection-obi-band')).toHaveLength(2));
+  expect(screen.getByText('2 部')).toBeTruthy();
+  expect(screen.queryByLabelText('银魂')).toBeNull();
 });
 
 it('supports switching shelf material, collection style, and pure cover gallery mode', async () => {
