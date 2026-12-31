@@ -4,8 +4,11 @@ import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SwipeableSourceRow } from './SourcesScreen';
 import type { StoredSource } from '../../domain/models';
 const mockSaveSource = jest.fn((..._args: unknown[]) => Promise.resolve(1));
-const mockListSources = jest.fn((..._args: unknown[]) => Promise.resolve([]));
+const mockUpdateSource = jest.fn((..._args: unknown[]) => Promise.resolve(undefined));
+const mockListSources = jest.fn((..._args: unknown[]) => Promise.resolve([] as StoredSource[]));
 const mockSaveCredentials = jest.fn((..._args: unknown[]) => Promise.resolve(undefined));
+const mockMigrateCredentials = jest.fn((..._args: unknown[]) => Promise.resolve(undefined));
+const mockDeleteCredentials = jest.fn((..._args: unknown[]) => Promise.resolve(undefined));
 jest.mock('../../ui/theme', () => ({
   ...jest.requireActual('../../ui/theme'),
   useTheme: () => ({
@@ -19,6 +22,7 @@ jest.mock('../../data/source-repository', () => ({
   sourceRepository: {
     list: (...args: unknown[]) => mockListSources(...args),
     save: (...args: unknown[]) => mockSaveSource(...args),
+    update: (...args: unknown[]) => mockUpdateSource(...args),
     setEnabled: jest.fn(),
     remove: jest.fn(),
     rename: jest.fn(),
@@ -26,7 +30,8 @@ jest.mock('../../data/source-repository', () => ({
 }));
 jest.mock('../../protocols', () => ({
   saveRemoteCredentials: (...args: unknown[]) => mockSaveCredentials(...args),
-  deleteRemoteCredentials: jest.fn(async () => undefined),
+  migrateRemoteCredentials: (...args: unknown[]) => mockMigrateCredentials(...args),
+  deleteRemoteCredentials: (...args: unknown[]) => mockDeleteCredentials(...args),
 }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
 jest.mock('../../ui/components/floating-panel', () => ({
@@ -106,4 +111,39 @@ it('displays WebDAV label and saves credentials with webdav source type', async 
   fireEvent.press(screen.getByLabelText('保存漫画源'));
   await waitFor(() => expect(mockSaveCredentials).toHaveBeenCalledWith('https://dav.example.com/manga', 'alice', 'secret'));
   expect(mockSaveSource).toHaveBeenCalledWith('webdav', '我的 WebDAV', 'https://dav.example.com/manga');
+});
+
+it('supports full editing of remote source type, address, name, and credential migration', async () => {
+  mockUpdateSource.mockClear();
+  mockMigrateCredentials.mockClear();
+  mockSaveCredentials.mockClear();
+  mockDeleteCredentials.mockClear();
+  const existing: StoredSource = {
+    id: 7,
+    name: 'NAS 漫画',
+    type: 'smb',
+    endpoint: 'smb://nas.local/manga',
+    enabled: true,
+    bookCount: 21,
+    createdAt: 1,
+  };
+  mockListSources.mockResolvedValue([existing]);
+  const onBooksChanged = jest.fn();
+  const screen = render(<Sources back={jest.fn()} onBooksChanged={onBooksChanged} />);
+  fireEvent.press(await screen.findByLabelText('编辑漫画源 NAS 漫画'));
+  expect(screen.getByText('编辑漫画源')).toBeTruthy();
+  expect(screen.getByLabelText('移除漫画源')).toBeTruthy();
+
+  fireEvent.changeText(screen.getByLabelText('漫画源名称'), '家中 NAS');
+  fireEvent.changeText(screen.getByLabelText('服务器目录'), 'smb://nas.local/comics');
+  fireEvent.press(screen.getByLabelText('保存修改'));
+  await waitFor(() =>
+    expect(mockMigrateCredentials).toHaveBeenCalledWith('smb://nas.local/manga', 'smb://nas.local/comics'),
+  );
+  expect(mockUpdateSource).toHaveBeenCalledWith(7, {
+    name: '家中 NAS',
+    type: 'smb',
+    endpoint: 'smb://nas.local/comics',
+  });
+  expect(onBooksChanged).toHaveBeenCalledTimes(1);
 });

@@ -53,6 +53,19 @@ class RemoteSourceModule(private val context: ReactApplicationContext) : ReactCo
   }
 
   @ReactMethod
+  fun migrateCredentials(oldKey: String, newKey: String, promise: Promise) = ioWorker.submit(promise) {
+    if (oldKey != newKey) {
+      val prefs = context.getSharedPreferences("remote_credentials", 0)
+      val oldDigest = digest(oldKey)
+      val saved = prefs.getString(oldDigest, null)
+      if (saved != null) {
+        prefs.edit().putString(digest(newKey), saved).remove(oldDigest).apply()
+      }
+    }
+    promise.resolve(true)
+  }
+
+  @ReactMethod
   fun scan(type: String, endpoint: String, username: String?, password: String?, promise: Promise) = ioWorker.submit(promise) {
     try {
       val credentials = resolveCredentials(endpoint, username.orEmpty(), password.orEmpty())

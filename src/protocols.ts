@@ -38,6 +38,11 @@ export async function deleteRemoteCredentials(endpoint: string) {
   await getRemoteSource()?.deleteCredentials?.(endpoint);
 }
 
+export async function migrateRemoteCredentials(oldEndpoint: string, newEndpoint: string) {
+  if (!oldEndpoint || !newEndpoint || oldEndpoint === newEndpoint) return;
+  await getRemoteSource()?.migrateCredentials?.(oldEndpoint, newEndpoint);
+}
+
 export class FtpAdapter implements RemoteSourceAdapter {
   readonly id = 'ftp';
   readonly scheme = 'ftp' as const;

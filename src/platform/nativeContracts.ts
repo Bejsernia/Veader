@@ -70,6 +70,7 @@ export type RemoteSourceModule = {
   download?: (type: 'ftp' | 'smb' | 'webdav', endpoint: string, remotePath: string, username: string | undefined, password: string | undefined, localUri: string) => Promise<void>;
   saveCredentials?: (endpoint: string, username: string, password: string) => Promise<void>;
   deleteCredentials?: (endpoint: string) => Promise<void>;
+  migrateCredentials?: (oldEndpoint: string, newEndpoint: string) => Promise<boolean>;
 };
 
 export type NativeModuleErrorCode =

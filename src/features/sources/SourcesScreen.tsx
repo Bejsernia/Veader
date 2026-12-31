@@ -8,16 +8,18 @@ import {
   FlatList,
   useWindowDimensions,
   ScrollView,
+  StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { libraryRepository } from '../../data/library-repository';
 import { sourceRepository } from '../../data/source-repository';
 import type { StoredSource } from '../../domain/models';
-import { deleteRemoteCredentials, saveRemoteCredentials } from '../../protocols';
+import { deleteRemoteCredentials, migrateRemoteCredentials, saveRemoteCredentials } from '../../protocols';
 import { PressableScale } from '../../ui/components/pressable-scale';
+import { withAlpha } from '../../ui/components/smooth-gradient';
 import { useScreenStyles } from '../../ui/screen-styles';
 import { useTheme } from '../../ui/theme';
 import { IconButton } from '../../ui/components/icon-button';
@@ -29,10 +31,27 @@ import { Screen } from '../../ui/components/screen';
 import { ScreenHeader } from '../../ui/components/screen-header';
 import { ChoiceField } from '../../ui/components/choice-field';
 import { SectionHeader } from '../../ui/components/section-header';
+import { SettingsRow } from '../../ui/components/settings-row';
 import { TextField } from '../../ui/components/text-field';
-type SourceKind = '本地文件夹' | 'SMB' | 'WebDAV' | 'FTP';
 import { motionSpring } from '../../ui/motion';
-const SOURCE_DELETE_WIDTH = 60;
+
+type SourceKind = '本地文件夹' | 'SMB' | 'WebDAV' | 'FTP';
+type RemoteKind = 'SMB' | 'WebDAV' | 'FTP';
+const SOURCE_DELETE_WIDTH = 84;
+
+function kindFromType(type: StoredSource['type']): RemoteKind {
+  if (type === 'webdav') return 'WebDAV';
+  if (type === 'ftp') return 'FTP';
+  return 'SMB';
+}
+
+function placeholderFor(kind: RemoteKind) {
+  return kind === 'SMB'
+    ? 'smb://服务器/共享名/目录'
+    : kind === 'WebDAV'
+      ? 'https://服务器/dav/目录'
+      : 'ftp://服务器/目录';
+}
 
 export function sourceLocation({ type, endpoint }: Pick<StoredSource, 'type' | 'endpoint'>) {
   if (type !== 'local') return endpoint.replace(/^(?:ftp|smb|webdavs?|https?):\/\//i, '').replace(/^[^/]*@/, '');
@@ -60,7 +79,7 @@ export function SwipeableSourceRow({
   onRename: () => void;
 }) {
   const { styles, layoutStyles } = useScreenStyles();
-  const { tokens, reducedMotion } = useTheme();
+  const { tokens, isDark, reducedMotion } = useTheme();
   const translateX = useSharedValue(0);
   const origin = useSharedValue(0);
   const pan = Gesture.Pan()
@@ -73,27 +92,73 @@ export function SwipeableSourceRow({
       translateX.value = Math.max(-SOURCE_DELETE_WIDTH, Math.min(0, origin.value + event.translationX));
     })
     .onEnd(() => {
-      const target = translateX.value < -SOURCE_DELETE_WIDTH * 0.5 ? -SOURCE_DELETE_WIDTH : 0;
+      const target = translateX.value < -SOURCE_DELETE_WIDTH * 0.45 ? -SOURCE_DELETE_WIDTH : 0;
       translateX.value = reducedMotion ? target : withSpring(target, motionSpring);
     });
   const animatedStyle = useAnimatedStyle(() => ({ transform: [{ translateX: translateX.value }] }));
+  const deletePillStyle = useAnimatedStyle(() => {
+    const progress = Math.min(1, Math.max(0, -translateX.value / SOURCE_DELETE_WIDTH));
+    return {
+      opacity: interpolate(progress, [0, 0.25, 1], [0.2, 0.75, 1]),
+      transform: [{ scale: interpolate(progress, [0, 1], [0.86, 1]) }],
+    };
+  });
+
   return (
-    <View style={styles.sourceSwipe}>
-      <PressableScale
-        scale={0.99}
-        accessibilityRole="button"
-        accessibilityLabel={`删除漫画源 ${source.name}`}
-        style={[styles.sourceDelete, layoutStyles.sourceDeleteInset]}
-        onPress={onRemove}
+    <View style={[styles.sourceSwipe, { borderRadius: tokens.radius.group }]}>
+      <Animated.View
+        style={[
+          {
+            position: 'absolute',
+            right: 6,
+            top: 6,
+            bottom: 6,
+            width: 72,
+            borderRadius: 14,
+            overflow: 'hidden',
+          },
+          deletePillStyle,
+        ]}
       >
-        <Ionicons name="trash-outline" size={21} color={tokens.colors.onPrimary} />
-        <Text style={styles.sourceDeleteText}>删除</Text>
-      </PressableScale>
+        <PressableScale
+          scale={0.94}
+          accessibilityRole="button"
+          accessibilityLabel={`删除漫画源 ${source.name}`}
+          onPress={() => {
+            translateX.value = reducedMotion ? 0 : withSpring(0, motionSpring);
+            onRemove();
+          }}
+          style={{
+            flex: 1,
+            borderRadius: 14,
+            backgroundColor: tokens.colors.dangerContainer,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: withAlpha(tokens.colors.danger, isDark ? 0.42 : 0.30),
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 3,
+          }}
+        >
+          <Ionicons name="trash-outline" size={19} color={tokens.colors.danger} />
+          <Text
+            style={{
+              fontSize: 11.5,
+              lineHeight: 15,
+              fontWeight: '600',
+              color: tokens.colors.danger,
+            }}
+          >
+            删除
+          </Text>
+        </PressableScale>
+      </Animated.View>
+
       <GestureDetector gesture={pan}>
         <Animated.View style={[styles.sourceCard, layoutStyles.sourceCardInset, animatedStyle]}>
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel={`${source.name}，长按重命名，向左滑显示删除`}
+            onPress={onRename}
             onLongPress={onRename}
             style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 14 }}
           >
@@ -128,11 +193,20 @@ export function SwipeableSourceRow({
               </Text>
             </View>
           </PressableScale>
-          <Toggle
-            accessibilityLabel={`启用 ${source.name}`}
-            value={source.enabled}
-            onValueChange={onToggle}
-          />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            <IconButton
+              name="create-outline"
+              label={`编辑漫画源 ${source.name}`}
+              size={19}
+              color={tokens.colors.mutedText}
+              onPress={onRename}
+            />
+            <Toggle
+              accessibilityLabel={`启用 ${source.name}`}
+              value={source.enabled}
+              onValueChange={onToggle}
+            />
+          </View>
         </Animated.View>
       </GestureDetector>
     </View>
@@ -150,9 +224,16 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
   const [address, setAddress] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+
   const [editing, setEditing] = useState<StoredSource | null>(null);
+  const [editKind, setEditKind] = useState<RemoteKind>('SMB');
   const [editName, setEditName] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const [editUsername, setEditUsername] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+  const [clearCredentials, setClearCredentials] = useState(false);
   const { tokens } = useTheme();
+
   const refresh = () =>
     sourceRepository
       .list()
@@ -216,31 +297,76 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   };
-  const startRename = (source: StoredSource) => {
+  const confirmRemove = (source: StoredSource, closeEditor = false) =>
+    Alert.alert('移除漫画源', `从书架移除“${source.name}”及其索引？原始文件会保留。`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '移除',
+        style: 'destructive',
+        onPress: () => {
+          if (closeEditor) setEditing(null);
+          void remove(source);
+        },
+      },
+    ]);
+  const startEdit = (source: StoredSource) => {
+    setError('');
     setEditName(source.name);
+    setEditAddress(source.endpoint);
+    setEditKind(kindFromType(source.type));
+    setEditUsername('');
+    setEditPassword('');
+    setClearCredentials(false);
     setEditing(source);
   };
-  const commitRename = async () => {
+  const commitEdit = async () => {
     if (!editing || !editName.trim()) return;
+    if (editing.type !== 'local' && !editAddress.trim()) return;
+    setLoading(true);
+    setError('');
     try {
-      await sourceRepository.rename(editing.id, editName);
+      const nextName = editName.trim();
+      const nextType = editing.type === 'local' ? 'local' : (editKind.toLowerCase() as 'smb' | 'ftp' | 'webdav');
+      const nextEndpoint = editing.type === 'local' ? editing.endpoint : editAddress.trim();
+      const endpointChanged = editing.type !== 'local' && nextEndpoint !== editing.endpoint;
+      const typeChanged = nextType !== editing.type;
+
+      if (editing.type !== 'local') {
+        if (clearCredentials) {
+          await saveRemoteCredentials(nextEndpoint, '', '');
+          if (endpointChanged) await deleteRemoteCredentials(editing.endpoint);
+        } else if (editUsername.trim() || editPassword) {
+          await saveRemoteCredentials(nextEndpoint, editUsername.trim(), editPassword);
+          if (endpointChanged) await deleteRemoteCredentials(editing.endpoint);
+        } else if (endpointChanged) {
+          await migrateRemoteCredentials(editing.endpoint, nextEndpoint);
+        }
+      }
+
+      if (sourceRepository.update) {
+        await sourceRepository.update(editing.id, {
+          name: nextName,
+          type: nextType,
+          endpoint: nextEndpoint,
+        });
+      } else {
+        await sourceRepository.rename(editing.id, nextName);
+      }
       setEditing(null);
       await refresh();
+      if (endpointChanged || typeChanged) onBooksChanged();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setLoading(false);
     }
   };
   const renderSource = ({ item: source }: { item: StoredSource }) => (
     <SwipeableSourceRow
       source={source}
-      onRemove={() =>
-        Alert.alert('移除漫画源', `从书架移除“${source.name}”及其索引？原始文件会保留。`, [
-          { text: '取消', style: 'cancel' },
-          { text: '移除', style: 'destructive', onPress: () => void remove(source) },
-        ])
-      }
+      onRemove={() => confirmRemove(source)}
       onToggle={(enabled) => toggle(source, enabled)}
-      onRename={() => startRename(source)}
+      onRename={() => startEdit(source)}
     />
   );
   const header = (
@@ -341,13 +467,7 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
                 onChangeText={setAddress}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder={
-                  kind === 'SMB'
-                    ? 'smb://服务器/共享名/目录'
-                    : kind === 'WebDAV'
-                      ? 'https://服务器/dav/目录'
-                      : 'ftp://服务器/目录'
-                }
+                placeholder={placeholderFor(kind)}
               />
               <Button
                 label="保存漫画源"
@@ -360,16 +480,90 @@ function Sources({ back, onBooksChanged }: { back: () => void; onBooksChanged: (
           {!!error && <Notice message={error} error />}
         </ScrollView>
       </FloatingPanel>
-      <FloatingPanel visible={editing !== null} onClose={() => setEditing(null)}>
-        <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
-          <PanelHeader
-            title="重命名漫画源"
-            trailing={<IconButton name="close" label="关闭重命名" onPress={() => setEditing(null)} />}
-          />
-          <TextField label="漫画源名称" value={editName} onChangeText={setEditName} autoFocus />
-          <Button label="保存名称" onPress={commitRename} disabled={!editName.trim()} />
-          {!!error && <Notice message={error} error />}
-        </ScrollView>
+      <FloatingPanel visible={editing !== null} onClose={() => setEditing(null)} maxHeight="90%">
+        {editing && (
+          <View style={{ flexShrink: 1 }}>
+            <PanelHeader
+              title="编辑漫画源"
+              trailing={<IconButton name="close" label="关闭编辑漫画源" onPress={() => setEditing(null)} />}
+            />
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
+              {editing.type === 'local' ? (
+                <>
+                  <TextField label="漫画源名称" value={editName} onChangeText={setEditName} autoFocus />
+                  <Text style={[tokens.typography.caption, { color: tokens.colors.mutedText, marginBottom: 8 }]}>
+                    目录：{sourceLocation(editing)}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <ChoiceField
+                    label="来源类型"
+                    value={editKind}
+                    onChange={setEditKind}
+                    options={(['SMB', 'WebDAV', 'FTP'] as RemoteKind[]).map((value) => ({ value, label: value }))}
+                  />
+                  <SectionHeader compact title="连接信息" />
+                  <TextField label="漫画源名称" value={editName} onChangeText={setEditName} />
+                  <TextField
+                    label="服务器目录"
+                    value={editAddress}
+                    onChangeText={setEditAddress}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder={placeholderFor(editKind)}
+                  />
+                  <SectionHeader compact title="登录凭据" />
+                  <SettingsRow
+                    title="清除凭据（改为匿名）"
+                    control={
+                      <Toggle
+                        accessibilityLabel="清除登录凭据"
+                        value={clearCredentials}
+                        onValueChange={setClearCredentials}
+                      />
+                    }
+                  />
+                  {!clearCredentials && (
+                    <>
+                      <TextField
+                        label="用户名（留空保留原凭据）"
+                        value={editUsername}
+                        onChangeText={setEditUsername}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                      />
+                      <TextField
+                        label="密码（留空保留原凭据）"
+                        value={editPassword}
+                        onChangeText={setEditPassword}
+                        secureTextEntry
+                        autoCapitalize="none"
+                      />
+                    </>
+                  )}
+                </>
+              )}
+              {!!error && <Notice message={error} error />}
+            </ScrollView>
+            <View style={{ flexDirection: 'row', gap: 10, paddingTop: 12 }}>
+              <Button
+                label="移除漫画源"
+                variant="danger"
+                icon="trash-outline"
+                onPress={() => confirmRemove(editing, true)}
+                style={{ flex: 0.9, paddingHorizontal: 12 }}
+              />
+              <Button
+                label="保存修改"
+                onPress={commitEdit}
+                disabled={!editName.trim() || (editing.type !== 'local' && !editAddress.trim())}
+                loading={loading}
+                style={{ flex: 1.1, paddingHorizontal: 12 }}
+              />
+            </View>
+          </View>
+        )}
       </FloatingPanel>
     </Screen>
   );

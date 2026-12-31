@@ -12,7 +12,7 @@ export interface LibraryRepository {
   recordContentInfo(chapterId: number, pageCount: number, status?: 'ready' | 'error'): Promise<void>;
   setSeriesCover(seriesId: number, coverUri: string): Promise<string>;
   chooseSeriesCover(seriesId: number): Promise<string | null>;
-  hydrateLocalCovers?: (seriesId: number) => Promise<boolean>;
+  hydrateLocalCovers?: (seriesId: number, onProgress?: () => void) => Promise<boolean>;
 }
 
 export interface ProgressRepository {
@@ -25,6 +25,7 @@ export interface SourceRepository {
   list(): Promise<StoredSource[]>;
   save(type: StoredSource['type'], name: string, endpoint: string, bookCount?: number): Promise<number>;
   rename(sourceId: number, name: string): Promise<void>;
+  update?: (sourceId: number, patch: { name: string; endpoint?: string; type?: StoredSource['type'] }) => Promise<void>;
   remove(sourceId: number): Promise<void>;
   setEnabled(sourceId: number, enabled: boolean): Promise<void>;
 }

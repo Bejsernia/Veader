@@ -486,12 +486,14 @@ function SeriesDetail({
   }, []);
 
   useEffect(() => {
-    const needsLocalCovers = seriesChapters.some((item) => !item.remotePath && !item.coverUri);
-    if (!needsLocalCovers || hydratedSeries.current.has(series.id)) return;
+    const needsChapterCovers = seriesChapters.some((item) => !item.coverUri);
+    if (!needsChapterCovers || hydratedSeries.current.has(series.id)) return;
     hydratedSeries.current.add(series.id);
     let active = true;
     void libraryRepository
-      .hydrateLocalCovers?.(series.id)
+      .hydrateLocalCovers?.(series.id, () => {
+        if (active) void onSeriesChanged?.();
+      })
       .then((updated) => {
         if (active && updated) void onSeriesChanged?.();
       })
@@ -792,15 +794,13 @@ function SeriesDetail({
 
         {!wide && (
           <Animated.View
-            pointerEvents={scrolled ? 'auto' : 'none'}
+            pointerEvents="none"
             style={[
               {
                 flex: 1,
                 minWidth: 0,
-                flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 8,
               },
               stickyBarStyle,
             ]}
@@ -808,8 +808,7 @@ function SeriesDetail({
             <Text
               numberOfLines={1}
               style={{
-                flexShrink: 1,
-                fontSize: 15,
+                fontSize: 15.5,
                 lineHeight: 20,
                 fontWeight: '600',
                 color: tokens.colors.text,
@@ -817,32 +816,6 @@ function SeriesDetail({
             >
               {series.title}
             </Text>
-            {seriesChapters.length > 0 && (
-              <PressableScale
-                scale={0.94}
-                accessibilityRole="button"
-                accessibilityLabel={hasHistory ? '继续阅读当前作品' : '开始阅读当前作品'}
-                onPress={continueReading}
-                style={{
-                  height: 28,
-                  paddingHorizontal: 11,
-                  borderRadius: 999,
-                  backgroundColor: tokens.colors.primary,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '600',
-                    color: tokens.colors.onPrimary,
-                  }}
-                >
-                  {hasHistory ? '继续' : '阅读'}
-                </Text>
-              </PressableScale>
-            )}
           </Animated.View>
         )}
 

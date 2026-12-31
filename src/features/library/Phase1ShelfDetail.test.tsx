@@ -103,7 +103,7 @@ const sampleSeries: LibrarySeries[] = [
   },
 ];
 
-it('keeps the main bookshelf free of progress bars and renders swipeable top continue cards', async () => {
+it('keeps the main bookshelf free of progress bars and renders a stacked continue reading deck', async () => {
   const continueSeries = jest.fn();
   const screen = render(
     <SeriesLibrary
@@ -115,15 +115,19 @@ it('keeps the main bookshelf free of progress bars and renders swipeable top con
       openSources={jest.fn()}
     />,
   );
-  // Two reading series appear in the top Continue Reading strip.
-  expect(screen.getByText('2 本在读')).toBeTruthy();
+  // Two reading series appear in the stacked Continue Reading deck.
+  expect(screen.getByTestId('continue-stacked-deck')).toBeTruthy();
+  expect(screen.getByText('1 / 2 · 上滑切换')).toBeTruthy();
   const progressBars = screen.getAllByRole('progressbar');
-  // Only the 2 top Continue Reading cards have progress bars — zero on shelf grid items.
-  expect(progressBars).toHaveLength(2);
+  // Only the active top stacked card has a progress bar — zero on shelf grid items.
+  expect(progressBars).toHaveLength(1);
   expect(screen.queryByText(/第 \d+\/\d+ 卷/)).toBeNull();
   expect(screen.getAllByTestId('shelf-ledge-wood').length).toBeGreaterThanOrEqual(2);
   expect(screen.getAllByTestId('collection-stack-layer').length).toBeGreaterThanOrEqual(2);
 
+  // Flip deck to the 2nd card (银魂) and tap to continue reading.
+  fireEvent.press(screen.getByLabelText('切换下一本继续阅读'));
+  await waitFor(() => expect(screen.getByText('2 / 2 · 上滑切换')).toBeTruthy());
   fireEvent.press(screen.getByLabelText(/继续阅读 银魂/));
   expect(continueSeries).toHaveBeenCalledWith(sampleSeries[1]);
 });
@@ -213,8 +217,10 @@ it('renders full-bleed detail with volume cover wall, bookmark ribbon, and grid/
   await waitFor(() => expect(screen.UNSAFE_getByType(FlatList).props.numColumns).toBe(3));
   // Active volume shows the woven swallowtail bookmark ribbon (exactly 1).
   expect(screen.getAllByTestId('book-bookmark-ribbon')).toHaveLength(1);
-  // No noisy "New" stickers.
+  // No noisy "New" stickers and no compact resume button in scrolled header.
   expect(screen.queryByText('New')).toBeNull();
+  expect(screen.queryByLabelText('继续阅读当前作品')).toBeNull();
+  expect(screen.queryByLabelText('开始阅读当前作品')).toBeNull();
 
   // Switch from 3-column physical cover shelf wall to clean text list.
   fireEvent.press(screen.getByLabelText('切换目录视图'));

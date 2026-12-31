@@ -2,7 +2,7 @@ import {
   chooseSeriesCover,
   configureLibraryRoot,
   acquireChapterLocal,
-  hydrateLocalChapterCovers,
+  hydrateSeriesChapterCovers,
   initializeLibrary,
   getChapter,
   listChapters,
@@ -45,7 +45,7 @@ export const libraryRepository: LibraryRepository = {
   recordContentInfo: recordChapterContentInfo,
   setSeriesCover,
   chooseSeriesCover,
-  hydrateLocalCovers: hydrateLocalChapterCovers,
+  hydrateLocalCovers: (seriesId, onProgress) => hydrateSeriesChapterCovers(seriesId, onProgress),
   async refreshSource(sourceId): Promise<RefreshResult> {
     const before = await listSources();
     const source = before.find(item => item.id === sourceId);

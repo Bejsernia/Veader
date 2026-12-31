@@ -212,37 +212,141 @@ async function persistChapterCoverUri(chapterId: number, coverUri: string) {
   } finally { release(); }
 }
 
-export async function hydrateLocalChapterCovers(seriesId: number, limit = 12): Promise<boolean> {
-  if (!FileSystem.documentDirectory) return false;
+export async function hydrateSeriesChapterCovers(
+  seriesId: number,
+  onProgress?: () => void,
+  limit = 16,
+): Promise<boolean> {
   try {
     const db = await getDatabase();
-    const rows = await db.getAllAsync<{ id: number; local_uri: string; format: BookFormat }>(
-      "SELECT id, local_uri, format FROM chapters WHERE series_id = ? AND remote_path IS NULL AND (cover_uri IS NULL OR cover_uri = '') ORDER BY chapter_number, original_name LIMIT ?",
+    const rows = await db.getAllAsync<{
+      id: number;
+      series_id: number;
+      local_uri: string;
+      format: BookFormat;
+      remote_path: string | null;
+      source_id: number | null;
+      content_fingerprint: string | null;
+      page_count: number | null;
+      cover_uri: string | null;
+    }>(
+      `SELECT id, series_id, local_uri, format, remote_path, source_id, content_fingerprint, page_count, cover_uri
+       FROM chapters
+       WHERE series_id = ? AND (cover_uri IS NULL OR cover_uri = '')
+       ORDER BY chapter_number, original_name LIMIT ?`,
       seriesId,
       limit,
     );
     if (!rows?.length) return false;
+    const localRows = rows.filter((row) => !row.remote_path);
+    const remoteRows = rows.filter((row) => !!row.remote_path && !!row.source_id);
+
     let updated = false;
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(2, rows.length) }, async () => {
-      while (true) {
-        const index = cursor++;
-        if (index >= rows.length) return;
-        const row = rows[index]!;
-        try {
-          const firstPage = await firstPageUri(row.local_uri, row.format, seriesId);
-          if (!firstPage) continue;
-          const persisted = await persistChapterCoverUri(row.id, firstPage);
-          await db.runAsync('UPDATE chapters SET cover_uri = ? WHERE id = ?', persisted, row.id);
-          updated = true;
-        } catch { /* Keep detail page usable when a local file is unavailable. */ }
+    let lastNotifyAt = 0;
+    let notifyTimer: ReturnType<typeof setTimeout> | undefined;
+    const emitProgress = (force = false) => {
+      if (!onProgress) return;
+      const now = Date.now();
+      if (force || now - lastNotifyAt >= 260) {
+        if (notifyTimer) { clearTimeout(notifyTimer); notifyTimer = undefined; }
+        lastNotifyAt = now;
+        onProgress();
+      } else if (!notifyTimer) {
+        notifyTimer = setTimeout(() => {
+          notifyTimer = undefined;
+          lastNotifyAt = Date.now();
+          onProgress();
+        }, 260);
       }
-    });
-    await Promise.all(workers);
-    return updated;
+    };
+
+    try {
+      if (localRows.length && FileSystem.documentDirectory) {
+        let cursor = 0;
+        const workers = Array.from({ length: Math.min(2, localRows.length) }, async () => {
+          while (true) {
+            const index = cursor++;
+            if (index >= localRows.length) return;
+            const row = localRows[index]!;
+            try {
+              const firstPage = await firstPageUri(row.local_uri, row.format, seriesId);
+              if (!firstPage) continue;
+              const persisted = await persistChapterCoverUri(row.id, firstPage);
+              await db.runAsync('UPDATE chapters SET cover_uri = ? WHERE id = ?', persisted, row.id);
+              updated = true;
+              emitProgress(false);
+            } catch { /* Keep detail page usable when a local file is unavailable. */ }
+          }
+        });
+        await Promise.all(workers);
+      }
+
+      if (remoteRows.length) {
+        const native = getRemoteSource();
+        if (native?.indexSmbEpub && supportsSmbReading()) {
+          const sourceIds = [...new Set(remoteRows.map((row) => Number(row.source_id)))];
+          const sourceMap = new Map<number, { type: string; endpoint: string }>();
+          for (const sid of sourceIds) {
+            const source = await db.getFirstAsync<{ type: string; endpoint: string }>(
+              'SELECT type, endpoint FROM sources WHERE id = ?',
+              sid,
+            );
+            if (source) sourceMap.set(sid, source);
+          }
+          const smbRows = remoteRows.filter((row) => {
+            const source = sourceMap.get(Number(row.source_id));
+            return source?.type === 'smb' && supportsSmbReading(row.format);
+          });
+          if (smbRows.length) {
+            let cursor = 0;
+            const workers = Array.from({ length: Math.min(3, smbRows.length) }, async () => {
+              while (true) {
+                const index = cursor++;
+                if (index >= smbRows.length) return;
+                const row = smbRows[index]!;
+                const source = sourceMap.get(Number(row.source_id));
+                if (!source || !row.remote_path) continue;
+                try {
+                  await waitForSmbIdle();
+                  const uri = smbChapterUri(source.endpoint, row.remote_path, row.content_fingerprint ?? '0:0', row.format);
+                  const data = row.format === 'epub'
+                    ? await native.indexSmbEpub!(uri, true)
+                    : await native.indexSmbDocument!(uri, row.format, true);
+                  if (data.pageCount && data.pageCount !== row.page_count) {
+                    await db.runAsync(
+                      'UPDATE chapters SET page_count = ? WHERE id = ? AND content_fingerprint IS ?',
+                      data.pageCount, row.id, row.content_fingerprint,
+                    );
+                  }
+                  if (data.coverUri) {
+                    await db.runAsync(
+                      'UPDATE chapters SET cover_uri = ? WHERE id = ? AND content_fingerprint IS ?',
+                      data.coverUri, row.id, row.content_fingerprint,
+                    );
+                    updated = true;
+                    emitProgress(false);
+                  }
+                } catch (error) {
+                  console.warn('SMB 单卷封面读取失败', String(error));
+                }
+              }
+            });
+            await Promise.all(workers);
+          }
+        }
+      }
+      if (notifyTimer || updated) emitProgress(true);
+      return updated;
+    } finally {
+      if (notifyTimer) clearTimeout(notifyTimer);
+    }
   } catch {
     return false;
   }
+}
+
+export async function hydrateLocalChapterCovers(seriesId: number, limit = 12): Promise<boolean> {
+  return hydrateSeriesChapterCovers(seriesId, undefined, limit);
 }
 
 async function restoreSeriesCover(row: any, db: SQLite.SQLiteDatabase) {
@@ -583,7 +687,9 @@ async function hydrateSmbMetadata(source: StoredSource, onMetadata?: () => void)
       if (needSeriesCover && data.coverUri && data.coverUri !== row.cover_uri) {
         await db.runAsync("UPDATE series SET cover_uri = ? WHERE id = ? AND cover_uri IS ? AND cover_source = 'local'", data.coverUri, row.series_id, row.cover_uri);
       }
-      if (first && (data.coverUri !== row.cover_uri || data.author !== row.author)) notifyShelf(false);
+      if ((first && (data.coverUri !== row.cover_uri || data.author !== row.author)) || (data.coverUri && data.coverUri !== row.chapter_cover_uri)) {
+        notifyShelf(false);
+      }
     } catch (error) {
       console.warn('SMB 元数据读取失败', String(error));
     }
@@ -605,6 +711,7 @@ async function hydrateSmbMetadata(source: StoredSource, onMetadata?: () => void)
     await runPool(firstPass, 4);
     if (generation === indexGeneration && notifyPending) notifyShelf(true);
     await runPool(laterPass, 4);
+    if (generation === indexGeneration && notifyPending) notifyShelf(true);
   } finally {
     if (generation === indexGeneration) native.finishSmbIndex?.();
   }
@@ -773,6 +880,45 @@ export async function setSourceEnabled(id: number, enabled: boolean) {
 export async function renameSource(id: number, name: string) {
   const db = await getDatabase();
   await db.runAsync('UPDATE sources SET name = ?, updated_at = ? WHERE id = ?', name.trim(), Date.now(), id);
+}
+
+export async function updateSource(
+  id: number,
+  patch: { name: string; endpoint?: string; type?: StoredSource['type'] },
+) {
+  const db = await getDatabase();
+  const existing = await db.getFirstAsync<any>('SELECT type, endpoint FROM sources WHERE id = ?', id);
+  if (!existing) throw new Error('漫画源不存在');
+  const nextName = patch.name.trim();
+  const nextType = existing.type === 'local' ? 'local' : (patch.type ?? existing.type);
+  const nextEndpoint = existing.type === 'local' ? String(existing.endpoint) : String(patch.endpoint ?? existing.endpoint).trim();
+  const now = Date.now();
+  await runTransaction(db, async () => {
+    await db.runAsync(
+      'UPDATE sources SET name = ?, type = ?, endpoint = ?, updated_at = ? WHERE id = ?',
+      nextName, nextType, nextEndpoint, now, id,
+    );
+    if (existing.type !== 'local' && nextEndpoint !== existing.endpoint) {
+      const oldPrefix = `${existing.endpoint}#series=`;
+      const newPrefix = `${nextEndpoint}#series=`;
+      const rows = await db.getAllAsync<{ id: number; source_uri: string }>(
+        'SELECT id, source_uri FROM series WHERE source_id = ? OR substr(source_uri, 1, ?) = ?',
+        id, oldPrefix.length, oldPrefix,
+      );
+      for (const row of rows) {
+        if (row.source_uri.startsWith(oldPrefix)) {
+          await db.runAsync(
+            'UPDATE series SET source_uri = ?, source_id = ?, updated_at = ? WHERE id = ?',
+            newPrefix + row.source_uri.slice(oldPrefix.length), id, now, row.id,
+          );
+        }
+      }
+      await db.runAsync(
+        'UPDATE chapters SET source_id = ? WHERE source_id = ?',
+        id, id,
+      );
+    }
+  });
 }
 
 export async function deleteSource(id: number) {
