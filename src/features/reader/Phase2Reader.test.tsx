@@ -6,7 +6,7 @@ import { ReaderMenu } from './ReaderMenu';
 import { PageOverviewSheet } from './PageOverviewSheet';
 import { ReaderSettingsFields } from './ReaderSettingsFields';
 import { resolveCanvasAppearance } from '../../preferences';
-import type { StoredBook } from '../../domain/models';
+import type { StoredBook, StoredChapter } from '../../domain/models';
 import type { PageLoader } from '../../reader/page-loader';
 
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
@@ -66,7 +66,7 @@ const sampleBook = {
   updatedAt: 1,
 } as StoredBook;
 
-it('switches between double-spread grid, page directory, and bookmarks inside PageOverviewSheet', () => {
+it('matches single-page overview to single mode and hides the text page list for single chapters', () => {
   const onSelectPage = jest.fn();
   const onRemoveBookmark = jest.fn();
   const onClose = jest.fn();
@@ -76,6 +76,7 @@ it('switches between double-spread grid, page directory, and bookmarks inside Pa
     <PageOverviewSheet
       visible
       initialTab="grid"
+      pageMode="single"
       comic={{
         title: '富江',
         author: '伊藤润二',
@@ -95,17 +96,16 @@ it('switches between double-spread grid, page directory, and bookmarks inside Pa
     />,
   );
 
-  // Double-spread grid opens cleanly with RTL pairs.
-  expect(screen.getByTestId('overview-spread-grid')).toBeTruthy();
+  // Single mode -> 3-column single-page grid, no middle text list tab.
+  expect(screen.getByTestId('overview-single-grid')).toBeTruthy();
+  expect(screen.UNSAFE_getByType(FlatList).props.numColumns).toBe(3);
+  expect(screen.queryByLabelText('章节目录')).toBeNull();
+  expect(screen.queryByTestId('overview-page-list')).toBeNull();
+
   fireEvent.press(screen.getByLabelText('跳转到第 3 页'));
   expect(onSelectPage).toHaveBeenCalledWith(2);
   expect(onClose).toHaveBeenCalledTimes(1);
 
-  // Switch to page directory tab.
-  fireEvent.press(screen.getByLabelText('章节与页码目录'));
-  expect(screen.getByTestId('overview-page-list')).toBeTruthy();
-
-  // Switch to bookmarks tab and delete a bookmark.
   fireEvent.press(screen.getByLabelText('书签列表'));
   expect(screen.getByTestId('overview-bookmark-list')).toBeTruthy();
   expect(screen.getByText('第 3 页')).toBeTruthy();
@@ -114,10 +114,46 @@ it('switches between double-spread grid, page directory, and bookmarks inside Pa
   expect(onRemoveBookmark).toHaveBeenCalledWith(5);
 });
 
-it('renders top-right quick overview button, right-hand 3-button capsule, and ruler thumbnail peek card', () => {
-  const openOverview = jest.fn();
+it('matches double-page overview to double mode and shows chapters tab only for multi-volume books', () => {
+  const chapters = [
+    { ...sampleBook, id: 1, seriesId: 1, chapterNumber: 1, chapterTitle: '富江 上' },
+    { ...sampleBook, id: 2, seriesId: 1, chapterNumber: 2, chapterTitle: '富江 下' },
+  ] as StoredChapter[];
+
+  const screen = render(
+    <PageOverviewSheet
+      visible
+      initialTab="grid"
+      pageMode="double"
+      comic={{
+        title: '富江',
+        author: '伊藤润二',
+        direction: 'rtl',
+        pages: Array.from({ length: 7 }, (_, index) => ({ index, imageUri: `p-${index}` })),
+      }}
+      book={sampleBook}
+      chapters={chapters}
+      currentPage={2}
+      readingDirection="rtl"
+      doubleCoverSolo
+      pageLoader={fakePageLoader()}
+      bookmarks={[]}
+      onClose={jest.fn()}
+      onSelectPage={jest.fn()}
+    />,
+  );
+
+  expect(screen.getByTestId('overview-spread-grid')).toBeTruthy();
+  expect(screen.UNSAFE_getByType(FlatList).props.numColumns).toBe(2);
+  fireEvent.press(screen.getByLabelText('章节目录'));
+  expect(screen.getByTestId('overview-chapter-list')).toBeTruthy();
+});
+
+it('removes top-right preview button and floating right capsule while consolidating actions in bottom bar', () => {
+  const openDirectory = jest.fn();
   const onToggleBookmark = jest.fn();
   const onTogglePageMode = jest.fn();
+  const openSettings = jest.fn();
   const loader = fakePageLoader({ 5: 'file:///5.jpg' });
 
   const screen = render(
@@ -135,28 +171,33 @@ it('renders top-right quick overview button, right-hand 3-button capsule, and ru
       pageMode="single"
       sliderDraggingRef={{ current: false }}
       back={jest.fn()}
-      openDirectory={jest.fn()}
-      openSettings={jest.fn()}
+      openDirectory={openDirectory}
+      openSettings={openSettings}
       onSeek={jest.fn()}
       coverUri="file:///cover.jpg"
       pageLoader={loader}
       isBookmarked
       onToggleBookmark={onToggleBookmark}
       onTogglePageMode={onTogglePageMode}
-      openOverview={openOverview}
+      openOverview={jest.fn()}
     />,
   );
 
-  fireEvent.press(screen.getByLabelText('全书页面预览'));
-  expect(openOverview).toHaveBeenCalledWith('grid');
+  // Removed floating clutter
+  expect(screen.queryByLabelText('全书页面预览')).toBeNull();
+  expect(screen.queryByTestId('reader-thumb-capsule')).toBeNull();
 
-  expect(screen.getByTestId('reader-thumb-capsule')).toBeTruthy();
+  // All actions live cleanly in the bottom bar
+  fireEvent.press(screen.getByLabelText('章节目录'));
+  expect(openDirectory).toHaveBeenCalledTimes(1);
   fireEvent.press(screen.getByLabelText('取消当前页书签'));
   expect(onToggleBookmark).toHaveBeenCalledTimes(1);
   fireEvent.press(screen.getByLabelText('切换为双页模式'));
   expect(onTogglePageMode).toHaveBeenCalledTimes(1);
+  fireEvent.press(screen.getByLabelText('详细设置'));
+  expect(openSettings).toHaveBeenCalledTimes(1);
 
-  // Trigger ruler drag preview -> peek card renders cleanly without breaking ruler pan
+  // Ruler drag preview peek card still works cleanly
   expect(screen.queryByTestId('ruler-peek-card')).toBeNull();
   const pan = screen.UNSAFE_getAllByType(GestureDetector)[0]!.props.gesture.handlers;
   act(() => {
@@ -170,7 +211,7 @@ it('renders top-right quick overview button, right-hand 3-button capsule, and ru
   expect(screen.queryByTestId('ruler-peek-card')).toBeNull();
 });
 
-it('applies reading presets, warm paper canvas, paper texture, and gutter shadow options', async () => {
+it('applies reading presets, warm paper canvas, paper texture, and simulated book crease toggle', async () => {
   const onChange = jest.fn();
   const screen = render(
     <ReaderSettingsFields value={{ pageMode: 'double', readingDirection: 'ltr' }} onChange={onChange} />,
@@ -189,7 +230,7 @@ it('applies reading presets, warm paper canvas, paper texture, and gutter shadow
   fireEvent.press(screen.getByLabelText('纸张纹理：复古漫画纸'));
   expect(onChange).toHaveBeenLastCalledWith({ paperTexture: 'vintage' });
 
-  fireEvent(screen.getByLabelText('双页中缝阴影'), 'valueChange', false);
+  fireEvent(screen.getByLabelText('模拟书籍中缝'), 'valueChange', false);
   expect(onChange).toHaveBeenLastCalledWith({ gutterShadow: false });
 
   await waitFor(() =>

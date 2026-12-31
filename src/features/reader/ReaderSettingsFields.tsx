@@ -163,11 +163,11 @@ export function ReaderSettingsFields({
             )}
             {value.pageMode === 'double' && (
               <SettingsRow
-                title="双页中缝阴影"
-                description="还原实体单行本展开的书脊折痕"
+                title="模拟书籍中缝"
+                description="开启模拟实体书装订折痕与中缝，关闭则两页无缝拼接"
                 control={
                   <Toggle
-                    accessibilityLabel="双页中缝阴影"
+                    accessibilityLabel="模拟书籍中缝"
                     value={value.gutterShadow ?? true}
                     onValueChange={(gutterShadow) => onChange({ gutterShadow })}
                   />

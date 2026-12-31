@@ -743,19 +743,34 @@ export function DocumentReader({
           ))}
           {item.length === 2 && gutterShadow !== false && !isVertical && (
             <View
+              testID="double-page-gutter"
               pointerEvents="none"
               style={{
                 position: 'absolute',
-                left: sizes[0]!.width - 11,
+                left: sizes[0]!.width - 14,
                 top: 0,
                 bottom: 0,
-                width: 22,
+                width: 28,
+                alignItems: 'center',
               }}
             >
               <SmoothGradient
                 orientation="horizontal"
-                colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.22)', 'rgba(0,0,0,0)']}
+                colors={[
+                  'rgba(0,0,0,0)',
+                  'rgba(0,0,0,0.22)',
+                  'rgba(0,0,0,0.40)',
+                  'rgba(0,0,0,0.22)',
+                  'rgba(0,0,0,0)',
+                ]}
                 style={StyleSheet.absoluteFill}
+              />
+              <View
+                style={{
+                  width: 1,
+                  height: '100%',
+                  backgroundColor: 'rgba(0,0,0,0.34)',
+                }}
               />
             </View>
           )}
@@ -969,7 +984,7 @@ export function DocumentReader({
         onToggleDoubleCoverSolo={() => updatePreferences({ doubleCoverSolo: !doubleCoverSolo })}
         sliderDraggingRef={sliderDraggingRef}
         back={back}
-        openDirectory={() => setOverview('chapters')}
+        openDirectory={() => setOverview('grid')}
         openSettings={() => setSettings(true)}
         onSeek={seekToPage}
         coverUri={book.coverUri}
@@ -982,6 +997,7 @@ export function DocumentReader({
       <PageOverviewSheet
         visible={overview !== null}
         initialTab={overview ?? 'grid'}
+        pageMode={pageMode}
         comic={comic}
         book={book}
         chapters={chapters}

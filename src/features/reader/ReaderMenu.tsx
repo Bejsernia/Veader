@@ -214,10 +214,8 @@ export function ReaderMenu({
     opacity: opacity.value,
     transform: [{ translateY: (1 - opacity.value) * 8 }],
   }));
-  const sideCapsuleStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ translateX: (1 - opacity.value) * 12 }],
-  }));
+  const sideCapsuleStyle = undefined;
+  void sideCapsuleStyle;
   const insets = useSafeAreaInsets();
   const wide = width > height && width >= 600;
   const marginHorizontal = wide ? Math.max(16, insets.left, insets.right, (width - 480) / 2) : 12;
@@ -247,8 +245,9 @@ export function ReaderMenu({
       : String(page + 1);
   const showPairing = pageMode === 'double' && !!onToggleDoubleCoverSolo;
   const nativePortraitCounter = !wide && hasNativePageRuler();
-  const showSideCapsule = !!(onToggleBookmark || onTogglePageMode);
   const peekBottom = Math.max(12, insets.bottom + 4) + (wide ? 80 : nativePortraitCounter ? 156 : 148);
+  void coverUri;
+  void openOverview;
 
   const counterText = (centered: boolean) => (
     <Text
@@ -341,107 +340,7 @@ export function ReaderMenu({
               .join(' · ')}
           </Text>
         </View>
-        {openOverview && (
-          <PressableScale
-            scale={0.92}
-            accessibilityRole="button"
-            accessibilityLabel="全书页面预览"
-            onPress={() => openOverview('grid')}
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 19,
-              overflow: 'hidden',
-              backgroundColor: menuDark ? 'rgba(255,255,255,0.09)' : 'rgba(29,28,34,0.07)',
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: capsuleBorder,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            {coverUri ? (
-              <Image
-                source={coverUri}
-                recyclingKey={coverUri}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                style={StyleSheet.absoluteFill}
-              />
-            ) : (
-              <Ionicons name="grid-outline" size={18} color={menuPrimary} />
-            )}
-          </PressableScale>
-        )}
       </Animated.View>
-
-      {showSideCapsule && (
-        <Animated.View
-          testID="reader-thumb-capsule"
-          pointerEvents={visible ? 'auto' : 'none'}
-          accessibilityElementsHidden={!visible}
-          importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
-          style={[
-            sideCapsuleStyle,
-            {
-              position: 'absolute',
-              right: wide ? marginHorizontal : 14,
-              bottom: (wide ? 96 : nativePortraitCounter ? 186 : 176) + insets.bottom,
-              width: 46,
-              borderRadius: 23,
-              paddingVertical: 4,
-              backgroundColor: menuBackground,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: capsuleBorder,
-              alignItems: 'center',
-              gap: 2,
-              zIndex: 22,
-              elevation: 18,
-            },
-          ]}
-        >
-          {onToggleBookmark && (
-            <PressableScale
-              scale={0.9}
-              accessibilityRole="button"
-              accessibilityLabel={isBookmarked ? '取消当前页书签' : '添加当前页书签'}
-              accessibilityState={{ selected: isBookmarked }}
-              onPress={onToggleBookmark}
-              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Ionicons
-                name={isBookmarked ? 'bookmark' : 'bookmark-outline'}
-                size={20}
-                color={isBookmarked ? tokens.colors.accent : menuPrimary}
-              />
-            </PressableScale>
-          )}
-          {onTogglePageMode && (
-            <PressableScale
-              scale={0.9}
-              accessibilityRole="button"
-              accessibilityLabel={pageMode === 'double' ? '切换为单页模式' : '切换为双页模式'}
-              accessibilityState={{ selected: pageMode === 'double' }}
-              onPress={onTogglePageMode}
-              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Ionicons
-                name={pageMode === 'double' ? 'book' : 'book-outline'}
-                size={20}
-                color={pageMode === 'double' ? tokens.colors.accent : menuPrimary}
-              />
-            </PressableScale>
-          )}
-          <PressableScale
-            scale={0.9}
-            accessibilityRole="button"
-            accessibilityLabel="快捷阅读设置"
-            onPress={openSettings}
-            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Ionicons name="options-outline" size={20} color={menuPrimary} />
-          </PressableScale>
-        </Animated.View>
-      )}
 
       {visible && sliderPage !== undefined && pageLoader && (
         <RulerPeekCard
@@ -498,7 +397,9 @@ export function ReaderMenu({
           style={[
             styles.quickActions,
             wide && {
-              width: showPairing ? Math.min(296, 248 * Math.max(1, fontScale)) : Math.min(248, 192 * Math.max(1, fontScale)),
+              width: showPairing
+                ? Math.min(340, 296 * Math.max(1, fontScale))
+                : Math.min(284, 240 * Math.max(1, fontScale)),
               marginLeft: 8,
             },
           ]}
@@ -509,8 +410,24 @@ export function ReaderMenu({
             color={menuPrimary}
             onPress={() => openDirectory()}
           />
-          {wide ? counterText(false) : pairingButton || <View style={{ flex: 1 }} />}
-          {wide && pairingButton}
+          {wide && counterText(false)}
+          {onToggleBookmark && (
+            <IconButton
+              name={isBookmarked ? 'bookmark' : 'bookmark-outline'}
+              label={isBookmarked ? '取消当前页书签' : '添加当前页书签'}
+              color={isBookmarked ? tokens.colors.accent : menuPrimary}
+              onPress={onToggleBookmark}
+            />
+          )}
+          {onTogglePageMode && (
+            <IconButton
+              name={pageMode === 'double' ? 'book' : 'book-outline'}
+              label={pageMode === 'double' ? '切换为单页模式' : '切换为双页模式'}
+              color={pageMode === 'double' ? tokens.colors.accent : menuPrimary}
+              onPress={onTogglePageMode}
+            />
+          )}
+          {pairingButton}
           <IconButton name="options-outline" label="详细设置" color={menuPrimary} onPress={openSettings} />
         </View>
       </Animated.View>

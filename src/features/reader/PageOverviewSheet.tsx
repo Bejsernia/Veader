@@ -21,7 +21,6 @@ import { ChapterRow } from '../../ui/components/chapter-row';
 import { EmptyState } from '../../ui/components/empty-state';
 import { IconButton } from '../../ui/components/icon-button';
 import { PressableScale } from '../../ui/components/pressable-scale';
-import { withAlpha } from '../../ui/components/smooth-gradient';
 import { useTheme } from '../../ui/theme';
 
 export type OverviewTab = 'grid' | 'chapters' | 'bookmarks';
@@ -105,6 +104,7 @@ function LazyPageThumb({
 export function PageOverviewSheet({
   visible,
   initialTab = 'grid',
+  pageMode = 'single',
   comic,
   book,
   chapters,
@@ -120,6 +120,7 @@ export function PageOverviewSheet({
 }: {
   visible: boolean;
   initialTab?: OverviewTab;
+  pageMode?: 'single' | 'double';
   comic: EpubComic;
   book: StoredBook;
   chapters: StoredChapter[];
@@ -136,11 +137,16 @@ export function PageOverviewSheet({
   const { tokens, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const [tab, setTab] = useState<OverviewTab>(initialTab);
+  const hasMultipleChapters = chapters.length > 1;
+  const resolvedInitial: OverviewTab =
+    initialTab === 'chapters' && !hasMultipleChapters ? 'grid' : initialTab;
+  const [tab, setTab] = useState<OverviewTab>(resolvedInitial);
 
   useEffect(() => {
-    if (visible) setTab(initialTab);
-  }, [initialTab, visible]);
+    if (visible) {
+      setTab(initialTab === 'chapters' && !hasMultipleChapters ? 'grid' : initialTab);
+    }
+  }, [hasMultipleChapters, initialTab, visible]);
 
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks]);
   const sortedBookmarks = useMemo(() => [...bookmarkSet].sort((a, b) => a - b), [bookmarkSet]);
@@ -153,7 +159,7 @@ export function PageOverviewSheet({
     () => Array.from({ length: layout.groupCount }, (_, group) => layout.pages(group)),
     [layout],
   );
-  const pageIndices = useMemo(
+  const singlePageIndices = useMemo(
     () => Array.from({ length: comic.pages.length }, (_, index) => index),
     [comic.pages.length],
   );
@@ -161,10 +167,17 @@ export function PageOverviewSheet({
   if (!visible) return null;
 
   const sidePad = 14;
-  const colGap = 12;
-  const cardWidth = Math.max(120, (width - sidePad * 2 - colGap) / 2);
-  const cardHeight = Math.round(cardWidth * 0.72);
-  const rowStride = cardHeight + 12;
+  const isSingle = pageMode === 'single';
+  const gridGap = isSingle ? 10 : 12;
+  const singleCols = 3;
+  const singleCardWidth = Math.max(88, (width - sidePad * 2 - gridGap * (singleCols - 1)) / singleCols);
+  const singleCardHeight = Math.round(singleCardWidth / 0.70);
+  const singleRowStride = singleCardHeight + 10;
+
+  const doubleCardWidth = Math.max(120, (width - sidePad * 2 - gridGap) / 2);
+  const doubleCardHeight = Math.round(doubleCardWidth * 0.72);
+  const doubleRowStride = doubleCardHeight + 12;
+
   const safeTop = Math.max(insets.top, Platform.OS === 'android' ? (StatusBar.currentHeight ?? 32) : 20);
   const topBarHeight = safeTop + 60;
   const glassBg = isDark ? 'rgba(28,28,35,0.94)' : 'rgba(255,255,255,0.95)';
@@ -173,13 +186,18 @@ export function PageOverviewSheet({
 
   const tabs: ReadonlyArray<{ key: OverviewTab; icon: keyof typeof Ionicons.glyphMap; label: string }> = [
     { key: 'grid', icon: 'grid-outline', label: '全书缩略图网格' },
-    { key: 'chapters', icon: 'list-outline', label: '章节与页码目录' },
+    ...(hasMultipleChapters
+      ? [{ key: 'chapters' as const, icon: 'list-outline' as const, label: '章节目录' }]
+      : []),
     { key: 'bookmarks', icon: 'bookmark-outline', label: '书签列表' },
   ];
 
   const currentChapterIndex = Math.max(0, chapters.findIndex((item) => item.id === book.id));
   const chapterRowHeight = Math.max(66, Math.ceil(58 * fontScale + 18));
+  const currentSingleRow = Math.max(0, Math.floor(currentPage / singleCols) - 1);
+  const maxSingleRow = Math.max(0, Math.ceil(singlePageIndices.length / singleCols) - 1);
   const currentSpreadRow = Math.max(0, Math.floor(layout.toGroup(currentPage) / 2) - 1);
+  const maxSpreadRow = Math.max(0, Math.ceil(spreadGroups.length / 2) - 1);
 
   return (
     <Modal
@@ -190,16 +208,119 @@ export function PageOverviewSheet({
       onRequestClose={onClose}
     >
       <View style={[StyleSheet.absoluteFill, { backgroundColor: backdropBg }]}>
-        {tab === 'grid' && (
+        {tab === 'grid' && isSingle && (
           <FlatList
+            key="single-3"
+            testID="overview-single-grid"
+            data={singlePageIndices}
+            numColumns={singleCols}
+            keyExtractor={(idx) => String(idx)}
+            initialScrollIndex={Math.min(currentSingleRow, maxSingleRow)}
+            getItemLayout={(_, index) => ({
+              length: singleRowStride,
+              offset: singleRowStride * index,
+              index,
+            })}
+            windowSize={5}
+            initialNumToRender={15}
+            maxToRenderPerBatch={12}
+            removeClippedSubviews
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              paddingTop: topBarHeight + 10,
+              paddingBottom: insets.bottom + 28,
+              paddingHorizontal: sidePad,
+            }}
+            columnWrapperStyle={{ gap: gridGap, marginBottom: 10 }}
+            renderItem={({ item: pageIndex }) => {
+              const isCurrent = pageIndex === currentPage;
+              const isBookmarked = bookmarkSet.has(pageIndex);
+              return (
+                <PressableScale
+                  scale={0.96}
+                  accessibilityRole="button"
+                  accessibilityLabel={`跳转到第 ${pageIndex + 1} 页`}
+                  onPress={() => {
+                    onSelectPage(pageIndex);
+                    onClose();
+                  }}
+                  style={{
+                    width: singleCardWidth,
+                    height: singleCardHeight,
+                    borderRadius: 2.5,
+                    overflow: 'hidden',
+                    position: 'relative',
+                    backgroundColor: isDark ? '#141418' : '#FFFFFF',
+                    borderWidth: isCurrent ? 2 : StyleSheet.hairlineWidth,
+                    borderColor: isCurrent
+                      ? tokens.colors.accent
+                      : isDark
+                        ? 'rgba(255,255,255,0.12)'
+                        : 'rgba(29,28,34,0.10)',
+                  }}
+                >
+                  <LazyPageThumb pageIndex={pageIndex} pageLoader={pageLoader} />
+                  {isBookmarked && (
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: 'absolute',
+                        top: 4,
+                        right: 4,
+                        width: 18,
+                        height: 18,
+                        borderRadius: 9,
+                        backgroundColor: 'rgba(18,18,22,0.74)',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Ionicons name="bookmark" size={11} color={tokens.colors.accent} />
+                    </View>
+                  )}
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      bottom: 4,
+                      right: 4,
+                      paddingHorizontal: 5,
+                      paddingVertical: 1.5,
+                      borderRadius: 3,
+                      backgroundColor: isCurrent
+                        ? tokens.colors.accent
+                        : 'rgba(12,12,15,0.74)',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 10.5,
+                        lineHeight: 13,
+                        fontWeight: '700',
+                        fontVariant: ['tabular-nums'],
+                        color: isCurrent ? '#121216' : '#F4F3F7',
+                      }}
+                    >
+                      {pageIndex + 1}
+                    </Text>
+                  </View>
+                </PressableScale>
+              );
+            }}
+          />
+        )}
+
+        {tab === 'grid' && !isSingle && (
+          <FlatList
+            key="double-2"
             testID="overview-spread-grid"
             data={spreadGroups}
             numColumns={2}
             keyExtractor={(pages) => pages.join('-')}
-            initialScrollIndex={Math.min(currentSpreadRow, Math.max(0, Math.ceil(spreadGroups.length / 2) - 1))}
+            initialScrollIndex={Math.min(currentSpreadRow, maxSpreadRow)}
             getItemLayout={(_, index) => ({
-              length: rowStride,
-              offset: rowStride * index,
+              length: doubleRowStride,
+              offset: doubleRowStride * index,
               index,
             })}
             windowSize={5}
@@ -212,14 +333,14 @@ export function PageOverviewSheet({
               paddingBottom: insets.bottom + 28,
               paddingHorizontal: sidePad,
             }}
-            columnWrapperStyle={{ gap: colGap, marginBottom: 12 }}
+            columnWrapperStyle={{ gap: gridGap, marginBottom: 12 }}
             renderItem={({ item: pages }) => {
               const hasCurrent = pages.includes(currentPage);
               return (
                 <View
                   style={{
-                    width: cardWidth,
-                    height: cardHeight,
+                    width: doubleCardWidth,
+                    height: doubleCardHeight,
                     borderRadius: 3,
                     overflow: 'hidden',
                     flexDirection: 'row',
@@ -307,104 +428,37 @@ export function PageOverviewSheet({
           />
         )}
 
-        {tab === 'chapters' && (
-          chapters.length > 1 ? (
-            <FlatList
-              testID="overview-chapter-list"
-              data={chapters}
-              keyExtractor={(item) => String(item.id)}
-              initialScrollIndex={Math.max(0, currentChapterIndex - 2)}
-              getItemLayout={(_, index) => ({
-                length: chapterRowHeight,
-                offset: chapterRowHeight * index,
-                index,
-              })}
-              contentContainerStyle={{
-                paddingTop: topBarHeight + 8,
-                paddingBottom: insets.bottom + 28,
-              }}
-              renderItem={({ item, index }) => (
-                <ChapterRow
-                  rowHeight={chapterRowHeight}
-                  number={item.chapterNumber}
-                  title={item.chapterTitle}
-                  meta={item.format.toUpperCase()}
-                  progress={item.progress}
-                  current={item.id === book.id}
-                  divider={index < chapters.length - 1}
-                  onPress={() => {
-                    onClose();
-                    onSelectChapter?.(item);
-                  }}
-                />
-              )}
-            />
-          ) : (
-            <FlatList
-              testID="overview-page-list"
-              data={pageIndices}
-              keyExtractor={(idx) => String(idx)}
-              initialScrollIndex={Math.max(0, currentPage - 4)}
-              getItemLayout={(_, index) => ({ length: 48, offset: 48 * index, index })}
-              contentContainerStyle={{
-                paddingTop: topBarHeight + 8,
-                paddingBottom: insets.bottom + 28,
-                paddingHorizontal: 18,
-              }}
-              renderItem={({ item: pageIndex }) => {
-                const isCurrent = pageIndex === currentPage;
-                const isBookmarked = bookmarkSet.has(pageIndex);
-                return (
-                  <PressableScale
-                    scale={0.985}
-                    accessibilityRole="button"
-                    accessibilityLabel={`跳转到第 ${pageIndex + 1} 页`}
-                    onPress={() => {
-                      onSelectPage(pageIndex);
-                      onClose();
-                    }}
-                    style={{
-                      height: 48,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      borderBottomWidth: StyleSheet.hairlineWidth,
-                      borderBottomColor: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(29,28,34,0.07)',
-                      backgroundColor: isCurrent
-                        ? withAlpha(tokens.colors.accent, isDark ? 0.12 : 0.08)
-                        : 'transparent',
-                      paddingHorizontal: 10,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 15,
-                        fontWeight: isCurrent ? '700' : '500',
-                        fontVariant: ['tabular-nums'],
-                        color: isCurrent ? tokens.colors.accentText : tokens.colors.text,
-                      }}
-                    >
-                      {String(pageIndex + 1).padStart(5, '0')}
-                    </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      {isBookmarked && (
-                        <Ionicons name="bookmark" size={14} color={tokens.colors.accent} />
-                      )}
-                      <Text
-                        style={{
-                          fontSize: 13.5,
-                          fontVariant: ['tabular-nums'],
-                          color: isCurrent ? tokens.colors.accentText : tokens.colors.mutedText,
-                        }}
-                      >
-                        {pageIndex + 1}
-                      </Text>
-                    </View>
-                  </PressableScale>
-                );
-              }}
-            />
-          )
+        {tab === 'chapters' && hasMultipleChapters && (
+          <FlatList
+            testID="overview-chapter-list"
+            data={chapters}
+            keyExtractor={(item) => String(item.id)}
+            initialScrollIndex={Math.max(0, currentChapterIndex - 2)}
+            getItemLayout={(_, index) => ({
+              length: chapterRowHeight,
+              offset: chapterRowHeight * index,
+              index,
+            })}
+            contentContainerStyle={{
+              paddingTop: topBarHeight + 8,
+              paddingBottom: insets.bottom + 28,
+            }}
+            renderItem={({ item, index }) => (
+              <ChapterRow
+                rowHeight={chapterRowHeight}
+                number={item.chapterNumber}
+                title={item.chapterTitle}
+                meta={item.format.toUpperCase()}
+                progress={item.progress}
+                current={item.id === book.id}
+                divider={index < chapters.length - 1}
+                onPress={() => {
+                  onClose();
+                  onSelectChapter?.(item);
+                }}
+              />
+            )}
+          />
         )}
 
         {tab === 'bookmarks' && (
@@ -484,13 +538,13 @@ export function PageOverviewSheet({
               <EmptyState
                 icon="bookmark-outline"
                 title="暂无书签"
-                description="阅读时轻点屏幕唤出菜单，点击右侧书签按钮即可收藏当前页。"
+                description="阅读时轻点屏幕唤出菜单，点击底部书签按钮即可收藏当前页。"
               />
             </View>
           )
         )}
 
-        {/* Floating top 3-segment glass capsule + close button */}
+        {/* Floating top glass segmented capsule + close button */}
         <View
           pointerEvents="box-none"
           style={{
@@ -529,7 +583,7 @@ export function PageOverviewSheet({
                   accessibilityState={{ selected: active }}
                   onPress={() => setTab(item.key)}
                   style={{
-                    width: 48,
+                    width: 50,
                     height: 36,
                     borderRadius: 999,
                     alignItems: 'center',
