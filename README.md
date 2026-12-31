@@ -78,14 +78,26 @@ npm run build:aab
 ## 目录结构
 
 ```text
-App.tsx                         主导航、书架、漫画源、目录和阅读器界面
-src/library.ts                  SQLite 数据库、漫画源扫描和进度持久化
-src/content.ts                  EPUB / PDF / MOBI 内容解析入口
+App.tsx                         薄入口，真正的应用壳在 src/app/AppShell.tsx
+src/app/                        应用壳与导航类型
+src/features/                   按界面划分的功能：library 书架、reader 阅读器界面、
+                                settings 设置、sources 漫画源、categories 分类、stats 统计
+src/reader/                     阅读器纯逻辑：控制器、翻页、预取、seek、章节边界（均有测试）
+src/data/                       SQLite 数据层：database、migrations、各 repository、
+                                缓存策略/管理、远程目录与下载
+src/domain/                     模型、仓储接口与阅读器设置类型
+src/content/ + src/content.ts   EPUB / PDF / MOBI 内容解析
 src/epub-native.ts              EPUB 页表、会话及按需提取
-src/protocols.ts                SMB / FTP 原生适配器接口
+src/library.ts                  历史遗留的库操作聚合层，新代码优先走 src/data/ 的 repository
+src/cache.ts / src/protocols.ts 页面缓存；SMB / FTP 原生适配器接口
+src/preferences.ts / palettes.ts 偏好设置与六组配色
+src/platform/                   原生契约、音量键、系统栏
+src/ui/                         设计系统（DESIGN.md 为规范，VALIDATION.md 为验证记录）
 modules/veader-folder-picker/   iOS 系统文件夹选择桥接
 android/app/src/main/java/...   SAF、PDF/裁切、FTP/SMB 和音量键原生模块
 scripts/                        启动与 Android 构建脚本
+.github/workflows/ci.yml        CI：push develop 或提 PR 时自动跑 npm run test:all
+AGENTS.md / docs/STATE.md       多 AI 协作规则与项目交接本
 ```
 
 ## 漫画目录约定
@@ -107,4 +119,4 @@ scripts/                        启动与 Android 构建脚本
 
 ## Git 工作流
 
-当前仓库使用开发分支 `develop`。功能完成并经过 Android 验证前，不将其视为正式发布版本；本地提交不会自动推送到远程仓库。
+当前仓库使用开发分支 `develop`。功能完成并经过 Android 验证前，不将其视为正式发布版本；本地提交不会自动推送到远程仓库。改动走独立分支提 PR 合并，PR 与 push 到 `develop` 时 CI 会自动运行 `npm run test:all`（typecheck + 全量测试）。参与开发（包括 AI Agent）前请先读 `AGENTS.md` 与 `docs/STATE.md`。
