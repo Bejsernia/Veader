@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image } from 'expo-image';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageRuler, hasNativePageRuler } from './PageRuler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import type { EpubComic } from '../../content';
 import type { ReaderDirection } from '../../reader/chapter-boundary';
+import type { PageLoader } from '../../reader/page-loader';
 import { spreadLayout } from '../../reader/spread-layout';
 import { IconButton } from '../../ui/components/icon-button';
 import { PressableScale } from '../../ui/components/pressable-scale';
@@ -12,6 +15,121 @@ import { withAlpha } from '../../ui/components/smooth-gradient';
 import { motionEasing, motionSpring } from '../../ui/motion';
 import { useScreenStyles } from '../../ui/screen-styles';
 import { useTheme, readerAppearance } from '../../ui/theme';
+import type { OverviewTab } from './PageOverviewSheet';
+
+function RulerPeekCard({
+  pageIndex,
+  label,
+  pageCount,
+  pageLoader,
+  bottomOffset,
+}: {
+  pageIndex: number;
+  label: string;
+  pageCount: number;
+  pageLoader?: PageLoader;
+  bottomOffset: number;
+}) {
+  const { tokens, isDark } = useTheme();
+  const [uri, setUri] = useState<string | undefined>(() => pageLoader?.getState(pageIndex).uri);
+
+  useEffect(() => {
+    if (!pageLoader) return;
+    let active = true;
+    const cached = pageLoader.getState(pageIndex).uri;
+    setUri(cached);
+    const unsubscribe = pageLoader.subscribe((state) => {
+      if (active && state.index === pageIndex && state.status === 'ready' && state.uri) {
+        setUri(state.uri);
+      }
+    });
+    if (!cached) {
+      // Debounce thumbnail loads so native 120Hz ruler flings never stall.
+      const timer = setTimeout(() => {
+        if (!active) return;
+        void pageLoader.load(pageIndex).catch(() => undefined);
+      }, 120);
+      return () => {
+        active = false;
+        clearTimeout(timer);
+        unsubscribe();
+      };
+    }
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [pageIndex, pageLoader]);
+
+  return (
+    <View
+      testID="ruler-peek-card"
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        alignSelf: 'center',
+        bottom: bottomOffset,
+        width: 82,
+        borderRadius: 3,
+        overflow: 'hidden',
+        backgroundColor: isDark ? '#18181F' : '#FFFFFF',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(29,28,34,0.16)',
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.42,
+        shadowRadius: 12,
+        elevation: 16,
+        zIndex: 26,
+      }}
+    >
+      <View
+        style={{
+          width: 82,
+          height: 114,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: isDark ? '#121216' : '#F3EFE6',
+        }}
+      >
+        {uri ? (
+          <Image
+            source={uri}
+            recyclingKey={uri}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            style={StyleSheet.absoluteFill}
+          />
+        ) : (
+          <Text style={{ fontSize: 16, fontWeight: '700', color: tokens.colors.mutedText, fontVariant: ['tabular-nums'] }}>
+            {pageIndex + 1}
+          </Text>
+        )}
+      </View>
+      <View
+        style={{
+          paddingVertical: 3,
+          paddingHorizontal: 6,
+          backgroundColor: isDark ? 'rgba(18,18,22,0.94)' : 'rgba(255,255,255,0.94)',
+          alignItems: 'center',
+        }}
+      >
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: 10.5,
+            lineHeight: 13,
+            fontWeight: '600',
+            fontVariant: ['tabular-nums'],
+            color: tokens.colors.accentText,
+          }}
+        >
+          {label} / {pageCount}
+        </Text>
+      </View>
+    </View>
+  );
+}
 
 type Props = {
   visible: boolean;
@@ -27,6 +145,12 @@ type Props = {
   openDirectory: () => void;
   openSettings: () => void;
   onSeek: (page: number) => void;
+  coverUri?: string | null;
+  pageLoader?: PageLoader;
+  isBookmarked?: boolean;
+  onToggleBookmark?: () => void;
+  onTogglePageMode?: () => void;
+  openOverview?: (tab: OverviewTab) => void;
 };
 export function ReaderMenu({
   visible,
@@ -42,6 +166,12 @@ export function ReaderMenu({
   openDirectory,
   openSettings,
   onSeek,
+  coverUri,
+  pageLoader,
+  isBookmarked = false,
+  onToggleBookmark,
+  onTogglePageMode,
+  openOverview,
 }: Props) {
   const [sliderPage, setSliderPage] = useState<number>();
   const { styles } = useScreenStyles();
@@ -84,6 +214,10 @@ export function ReaderMenu({
     opacity: opacity.value,
     transform: [{ translateY: (1 - opacity.value) * 8 }],
   }));
+  const sideCapsuleStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateX: (1 - opacity.value) * 12 }],
+  }));
   const insets = useSafeAreaInsets();
   const wide = width > height && width >= 600;
   const marginHorizontal = wide ? Math.max(16, insets.left, insets.right, (width - 480) / 2) : 12;
@@ -93,7 +227,7 @@ export function ReaderMenu({
     overlay: menuBackground,
   } = readerAppearance[menuDark ? 'dark' : 'light'];
   const surfaceHex = menuDark ? '#16161B' : '#FFFFFF';
-  const capsuleBorder = menuDark ? 'rgba(255,255,255,0.09)' : 'rgba(29,28,34,0.08)';
+  const capsuleBorder = menuDark ? 'rgba(255,255,255,0.10)' : 'rgba(29,28,34,0.09)';
   const layout = React.useMemo(
     () => spreadLayout(comic.pages.length, readingDirection, pageMode === 'double', doubleCoverSolo),
     [comic.pages.length, readingDirection, pageMode, doubleCoverSolo],
@@ -113,6 +247,8 @@ export function ReaderMenu({
       : String(page + 1);
   const showPairing = pageMode === 'double' && !!onToggleDoubleCoverSolo;
   const nativePortraitCounter = !wide && hasNativePageRuler();
+  const showSideCapsule = !!(onToggleBookmark || onTogglePageMode);
+  const peekBottom = Math.max(12, insets.bottom + 4) + (wide ? 80 : nativePortraitCounter ? 156 : 148);
 
   const counterText = (centered: boolean) => (
     <Text
@@ -183,6 +319,7 @@ export function ReaderMenu({
             backgroundColor: menuBackground,
             borderWidth: StyleSheet.hairlineWidth,
             borderColor: capsuleBorder,
+            justifyContent: 'space-between',
           },
         ]}
       >
@@ -204,7 +341,118 @@ export function ReaderMenu({
               .join(' · ')}
           </Text>
         </View>
+        {openOverview && (
+          <PressableScale
+            scale={0.92}
+            accessibilityRole="button"
+            accessibilityLabel="全书页面预览"
+            onPress={() => openOverview('grid')}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 19,
+              overflow: 'hidden',
+              backgroundColor: menuDark ? 'rgba(255,255,255,0.09)' : 'rgba(29,28,34,0.07)',
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: capsuleBorder,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {coverUri ? (
+              <Image
+                source={coverUri}
+                recyclingKey={coverUri}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                style={StyleSheet.absoluteFill}
+              />
+            ) : (
+              <Ionicons name="grid-outline" size={18} color={menuPrimary} />
+            )}
+          </PressableScale>
+        )}
       </Animated.View>
+
+      {showSideCapsule && (
+        <Animated.View
+          testID="reader-thumb-capsule"
+          pointerEvents={visible ? 'auto' : 'none'}
+          accessibilityElementsHidden={!visible}
+          importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+          style={[
+            sideCapsuleStyle,
+            {
+              position: 'absolute',
+              right: wide ? marginHorizontal : 14,
+              bottom: (wide ? 96 : nativePortraitCounter ? 186 : 176) + insets.bottom,
+              width: 46,
+              borderRadius: 23,
+              paddingVertical: 4,
+              backgroundColor: menuBackground,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: capsuleBorder,
+              alignItems: 'center',
+              gap: 2,
+              zIndex: 22,
+              elevation: 18,
+            },
+          ]}
+        >
+          {onToggleBookmark && (
+            <PressableScale
+              scale={0.9}
+              accessibilityRole="button"
+              accessibilityLabel={isBookmarked ? '取消当前页书签' : '添加当前页书签'}
+              accessibilityState={{ selected: isBookmarked }}
+              onPress={onToggleBookmark}
+              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Ionicons
+                name={isBookmarked ? 'bookmark' : 'bookmark-outline'}
+                size={20}
+                color={isBookmarked ? tokens.colors.accent : menuPrimary}
+              />
+            </PressableScale>
+          )}
+          {onTogglePageMode && (
+            <PressableScale
+              scale={0.9}
+              accessibilityRole="button"
+              accessibilityLabel={pageMode === 'double' ? '切换为单页模式' : '切换为双页模式'}
+              accessibilityState={{ selected: pageMode === 'double' }}
+              onPress={onTogglePageMode}
+              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Ionicons
+                name={pageMode === 'double' ? 'book' : 'book-outline'}
+                size={20}
+                color={pageMode === 'double' ? tokens.colors.accent : menuPrimary}
+              />
+            </PressableScale>
+          )}
+          <PressableScale
+            scale={0.9}
+            accessibilityRole="button"
+            accessibilityLabel="快捷阅读设置"
+            onPress={openSettings}
+            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Ionicons name="options-outline" size={20} color={menuPrimary} />
+          </PressableScale>
+        </Animated.View>
+      )}
+
+      {visible && sliderPage !== undefined && pageLoader && (
+        <RulerPeekCard
+          pageIndex={sliderPage}
+          label={spreadLabel}
+          pageCount={comic.pages.length}
+          pageLoader={pageLoader}
+          bottomOffset={peekBottom}
+        />
+      )}
+
       <Animated.View
         pointerEvents={visible ? 'auto' : 'none'}
         accessibilityElementsHidden={!visible}

@@ -1,4 +1,5 @@
 import { ReaderMenu } from './ReaderMenu';
+import { PageOverviewSheet, type OverviewTab } from './PageOverviewSheet';
 import { spreadLayout } from '../../reader/spread-layout';
 import { pageAtOffset } from '../../reader/seek-position';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -14,17 +15,19 @@ import {
   PixelRatio,
   ScrollView,
   StatusBar,
+  StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
 import { ZoomablePage } from './ZoomablePage';
-import type { ReaderPreferences } from '../../preferences';
+import { resolveCanvasAppearance, type ReaderPreferences } from '../../preferences';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ComicPage } from './ComicPage';
 import { type EpubComic, type EpubComicPage } from '../../content';
 import { contentLoader, contentLocatorFromBook } from '../../content/content-loader';
 
+import { bookmarkRepository } from '../../data/bookmark-repository';
 import { libraryRepository } from '../../data/library-repository';
 import { readerSettingsRepository } from '../../data/reader-settings-repository';
 import { statsRepository } from '../../data/stats-repository';
@@ -38,7 +41,7 @@ import { PageLoader } from '../../reader/page-loader';
 import { ReaderController } from '../../reader/reader-controller';
 import { FloatingPanel, PanelHeader } from '../../ui/components/floating-panel';
 import { Button } from '../../ui/components/button';
-import { ChapterRow } from '../../ui/components/chapter-row';
+import { SmoothGradient } from '../../ui/components/smooth-gradient';
 
 import { useScreenStyles } from '../../ui/screen-styles';
 import { readerAppearance, useTheme, typography } from '../../ui/theme';
@@ -119,8 +122,9 @@ export function DocumentReader({
   const [error, setError] = useState('');
   const [openAttempt, setOpenAttempt] = useState(0);
   const [menu, setMenu] = useState(false);
-  const [chapterDirectory, setChapterDirectory] = useState(false);
+  const [overview, setOverview] = useState<OverviewTab | null>(null);
   const [settings, setSettings] = useState(false);
+  const [bookmarks, setBookmarks] = useState<number[]>([]);
   const [globalSettings, setGlobalSettings] = useState<ReaderPreferences>();
   const [bookOverrides, setBookOverrides] = useState<ReaderPreferences>({});
   const preferencesReady = globalSettings !== undefined;
@@ -136,7 +140,12 @@ export function DocumentReader({
     pageMode = 'single',
     doubleOrder = 'natural',
     doubleCoverSolo = true,
+    canvasBackground,
+    paperTexture = 'none',
+    gutterShadow = true,
+    readingProfile,
   } = { ...globalSettings, ...bookOverrides };
+  const canvasInfo = resolveCanvasAppearance({ canvasBackground, dark }, appIsDark);
   const [currentPage, setCurrentPage] = useState(0);
   const currentPageRef = useRef(0);
   const committedPageRef = useRef(0);
@@ -231,14 +240,15 @@ export function DocumentReader({
   }, []);
   useEffect(() => {
     if (!comic) return;
-    const sheetOpen = chapterDirectory || settings || menu;
-    const background = sheetOpen ? tokens.colors.surface : readerAppearance[dark ? 'dark' : 'light'].canvas;
-    setNavigationBarAppearance(background, sheetOpen ? !appIsDark : !dark);
+    const sheetOpen = overview !== null || settings || menu;
+    const background = sheetOpen ? tokens.colors.surface : canvasInfo.canvas;
+    setNavigationBarAppearance(background, sheetOpen ? !appIsDark : !canvasInfo.isDarkCanvas);
   }, [
     appIsDark,
-    chapterDirectory,
+    canvasInfo.canvas,
+    canvasInfo.isDarkCanvas,
     comic,
-    dark,
+    overview,
     settings,
     menu,
     tokens.colors.background,
@@ -266,6 +276,31 @@ export function DocumentReader({
       subscription.remove();
     };
   }, []);
+  useEffect(() => {
+    let active = true;
+    void bookmarkRepository
+      .listByBook(book.id)
+      .then((entries) => {
+        if (active) setBookmarks(entries.map((entry) => entry.pageIndex));
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [book.id]);
+
+  const toggleCurrentBookmark = useCallback(() => {
+    const pageIndex = currentPageRef.current;
+    lightImpact();
+    setBookmarks((prev) =>
+      prev.includes(pageIndex) ? prev.filter((item) => item !== pageIndex) : [...prev, pageIndex].sort((a, b) => a - b),
+    );
+    void bookmarkRepository.toggle(book.id, pageIndex).catch(() => undefined);
+  }, [book.id]);
+
+  const removeBookmark = useCallback((pageIndex: number) => {
+    setBookmarks((prev) => prev.filter((item) => item !== pageIndex));
+    void bookmarkRepository.remove(book.id, pageIndex).catch(() => undefined);
+  }, [book.id]);
+
   useEffect(() => {
     let active = true;
     Promise.all([readerSettingsRepository.loadGlobal(), readerSettingsRepository.loadBookOverrides(book.id)])
@@ -567,7 +602,7 @@ export function DocumentReader({
     }
   };
   const turn = (delta: -1 | 1) => {
-    if (!comic || zoomedRef.current || menu || chapterDirectory || settings) return;
+    if (!comic || zoomedRef.current || menu || overview !== null || settings) return;
     goTo(
       turnTarget(
         committedPageRef.current,
@@ -699,12 +734,31 @@ export function DocumentReader({
               width={sizes[i]!.width}
               height={sizes[i]!.height}
               crop={crop}
-              dark={dark}
+              dark={canvasInfo.isDarkCanvas}
+              canvasColor={canvasInfo.canvas}
               pageLoader={pageLoader}
               onAspectRatio={single ? undefined : reportPageAspectRatio}
               onErrorChange={reportPageError}
             />
           ))}
+          {item.length === 2 && gutterShadow !== false && !isVertical && (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: sizes[0]!.width - 11,
+                top: 0,
+                bottom: 0,
+                width: 22,
+              }}
+            >
+              <SmoothGradient
+                orientation="horizontal"
+                colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.22)', 'rgba(0,0,0,0)']}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+          )}
         </View>
       </ZoomablePage>
     );
@@ -738,7 +792,7 @@ export function DocumentReader({
       </SafeAreaView>
     );
   return (
-    <View style={[styles.comicReader, { backgroundColor: readerAppearance[dark ? 'dark' : 'light'].canvas }]}>
+    <View style={[styles.comicReader, { backgroundColor: canvasInfo.canvas }]}>
       <StatusBar hidden barStyle={menuDark ? 'light-content' : 'dark-content'} />
       <Animated.View
         collapsable={false}
@@ -753,7 +807,7 @@ export function DocumentReader({
           key={pagerKey}
           ref={listRef}
           data={displayGroups}
-          extraData={`${dark}:${crop}:${pageMode}:${readingDirection}:${Object.keys(pageRatios).length}:${zoomed}`}
+          extraData={`${canvasInfo.canvas}:${paperTexture}:${gutterShadow}:${crop}:${pageMode}:${readingDirection}:${Object.keys(pageRatios).length}:${zoomed}`}
           scrollEnabled={!zoomed}
           horizontal={readingDirection !== 'vertical'}
           pagingEnabled
@@ -863,6 +917,47 @@ export function DocumentReader({
           }}
         />
       </Animated.View>
+      {paperTexture !== 'none' && (
+        <View
+          testID="reader-paper-texture"
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { zIndex: 4 }]}
+        >
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor:
+                  paperTexture === 'vintage'
+                    ? canvasInfo.isDarkCanvas
+                      ? 'rgba(235,204,148,0.10)'
+                      : 'rgba(216,186,132,0.17)'
+                    : paperTexture === 'rough'
+                      ? canvasInfo.isDarkCanvas
+                        ? 'rgba(255,240,208,0.07)'
+                        : 'rgba(232,216,184,0.11)'
+                      : canvasInfo.isDarkCanvas
+                        ? 'rgba(255,244,220,0.04)'
+                        : 'rgba(244,234,212,0.06)',
+              },
+            ]}
+          />
+          {paperTexture === 'vintage' && (
+            <>
+              <SmoothGradient
+                orientation="horizontal"
+                colors={['rgba(116,86,42,0.14)', 'rgba(116,86,42,0)']}
+                style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 28 }}
+              />
+              <SmoothGradient
+                orientation="horizontal"
+                colors={['rgba(116,86,42,0)', 'rgba(116,86,42,0.14)']}
+                style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 28 }}
+              />
+            </>
+          )}
+        </View>
+      )}
       <ReaderMenu
         visible={menu}
         comic={comic}
@@ -874,15 +969,30 @@ export function DocumentReader({
         onToggleDoubleCoverSolo={() => updatePreferences({ doubleCoverSolo: !doubleCoverSolo })}
         sliderDraggingRef={sliderDraggingRef}
         back={back}
-        openDirectory={() => (chapters.length ? setChapterDirectory(true) : void back())}
+        openDirectory={() => setOverview('chapters')}
         openSettings={() => setSettings(true)}
         onSeek={seekToPage}
+        coverUri={book.coverUri}
+        pageLoader={pageLoader}
+        isBookmarked={bookmarks.includes(currentPage)}
+        onToggleBookmark={toggleCurrentBookmark}
+        onTogglePageMode={() => updatePreferences({ pageMode: pageMode === 'double' ? 'single' : 'double' })}
+        openOverview={(tab) => setOverview(tab)}
       />
-      <ChapterDirectorySheet
-        visible={chapterDirectory}
+      <PageOverviewSheet
+        visible={overview !== null}
+        initialTab={overview ?? 'grid'}
+        comic={comic}
         book={book}
         chapters={chapters}
-        onClose={() => setChapterDirectory(false)}
+        currentPage={currentPage}
+        readingDirection={readingDirection}
+        doubleCoverSolo={doubleCoverSolo}
+        pageLoader={pageLoader}
+        bookmarks={bookmarks}
+        onClose={() => setOverview(null)}
+        onSelectPage={seekToPage}
+        onRemoveBookmark={removeBookmark}
         onSelectChapter={async (chapter) => {
           try {
             await flushProgress();
@@ -943,63 +1053,27 @@ export function DocumentReader({
           </View>
           <ReaderSettingsFields
             value={{
-              readingDirection, smooth, pageMode, doubleCoverSolo, doubleOrder, crop, tapZones, doubleTapZoom, dark, notch, volume,
+              readingDirection,
+              smooth,
+              pageMode,
+              doubleCoverSolo,
+              doubleOrder,
+              crop,
+              tapZones,
+              doubleTapZoom,
+              dark,
+              notch,
+              volume,
+              canvasBackground,
+              paperTexture,
+              gutterShadow,
+              readingProfile,
             }}
             onChange={updatePreferences}
           />
         </ScrollView>
       </FloatingPanel>
     </View>
-  );
-}
-
-function ChapterDirectorySheet({
-  visible,
-  book,
-  chapters,
-  onClose,
-  onSelectChapter,
-}: {
-  visible: boolean;
-  book: StoredBook;
-  chapters: StoredChapter[];
-  onClose: () => void;
-  onSelectChapter?: (chapter: StoredChapter) => void;
-}) {
-  const { fontScale } = useWindowDimensions();
-  const rowHeight = Math.max(68, Math.ceil(62 * fontScale + 18));
-  const currentIndex = Math.max(
-    0,
-    chapters.findIndex((chapter) => chapter.id === book.id),
-  );
-  return (
-    <FloatingPanel visible={visible} onClose={onClose} maxHeight="86%">
-      <PanelHeader
-        title="章节目录"
-        trailing={<IconButton name="close" label="关闭章节目录" onPress={onClose} />}
-      />
-      <FlatList
-        data={chapters}
-        initialScrollIndex={Math.max(0, currentIndex - 2)}
-        getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
-        keyExtractor={(item) => String(item.id)}
-        style={{ flexShrink: 1 }}
-        renderItem={({ item }) => (
-          <ChapterRow
-            rowHeight={rowHeight}
-            number={item.chapterNumber}
-            title={item.chapterTitle}
-            meta={item.format.toUpperCase()}
-            progress={item.progress}
-            current={item.id === book.id}
-            onPress={() => {
-              onClose();
-              onSelectChapter?.(item);
-            }}
-          />
-        )}
-      />
-    </FloatingPanel>
   );
 }
 

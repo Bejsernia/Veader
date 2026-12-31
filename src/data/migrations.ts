@@ -1,7 +1,7 @@
 import type * as SQLite from 'expo-sqlite';
 
 export const LIBRARY_SCHEMA_NAME = 'library';
-export const CURRENT_LIBRARY_SCHEMA_VERSION = 9;
+export const CURRENT_LIBRARY_SCHEMA_VERSION = 10;
 
 export type Migration = {
   version: number;
@@ -247,6 +247,23 @@ export const libraryMigrations: Migration[] = [
     description: 'add per-chapter independent thumbnail cover column for volume shelves and spines',
     migrate: async db => {
       await addColumn(db, 'chapters', 'cover_uri TEXT');
+    },
+  },
+  {
+    version: 10,
+    description: 'add per-chapter page bookmarks table',
+    migrate: async db => {
+      await db.execAsync(`
+        CREATE TABLE IF NOT EXISTS bookmarks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          book_id INTEGER NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+          page_index INTEGER NOT NULL,
+          note TEXT,
+          created_at INTEGER NOT NULL,
+          UNIQUE(book_id, page_index)
+        );
+        CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, page_index);
+      `);
     },
   },
 ];

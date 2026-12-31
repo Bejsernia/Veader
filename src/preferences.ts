@@ -6,6 +6,9 @@ export type BangumiLanguage = 'system' | 'zh' | 'ja';
 export type ShelfStyle = 'standard' | 'clear' | 'wood';
 export type CollectionStyle = 'stack' | 'obi' | 'basket';
 export type DetailViewMode = 'grid' | 'list';
+export type ReaderCanvasBackground = 'auto' | 'dark' | 'paper' | 'white';
+export type ReaderPaperTexture = 'none' | 'fine' | 'rough' | 'vintage';
+export type ReaderProfile = 'custom' | 'manga' | 'comic' | 'webtoon';
 
 export type ReaderPreferences = {
   readingDirection?: 'ltr' | 'rtl' | 'vertical';
@@ -19,7 +22,54 @@ export type ReaderPreferences = {
   pageMode?: 'single' | 'double';
   doubleCoverSolo?: boolean;
   doubleOrder?: 'natural' | 'reverse';
+  canvasBackground?: ReaderCanvasBackground;
+  paperTexture?: ReaderPaperTexture;
+  gutterShadow?: boolean;
+  readingProfile?: ReaderProfile;
 };
+
+export const readingProfilePresets: Record<'manga' | 'comic' | 'webtoon', ReaderPreferences> = {
+  manga: {
+    readingProfile: 'manga',
+    readingDirection: 'rtl',
+    pageMode: 'single',
+    doubleCoverSolo: true,
+    smooth: true,
+  },
+  comic: {
+    readingProfile: 'comic',
+    readingDirection: 'ltr',
+    pageMode: 'single',
+    doubleCoverSolo: true,
+    smooth: true,
+  },
+  webtoon: {
+    readingProfile: 'webtoon',
+    readingDirection: 'vertical',
+    pageMode: 'single',
+    crop: false,
+    smooth: true,
+  },
+};
+
+export function resolveCanvasAppearance(
+  prefs: Pick<ReaderPreferences, 'canvasBackground' | 'dark'>,
+  appIsDark: boolean,
+): { canvas: string; isDarkCanvas: boolean; muted: string; accent: string } {
+  const mode = prefs.canvasBackground ?? (prefs.dark === false ? 'white' : 'dark');
+  if (mode === 'paper') {
+    return { canvas: '#F2ECE0', isDarkCanvas: false, muted: '#6C6457', accent: '#C65F10' };
+  }
+  if (mode === 'white') {
+    return { canvas: '#FFFFFF', isDarkCanvas: false, muted: '#66636D', accent: '#1D1C22' };
+  }
+  if (mode === 'auto') {
+    return appIsDark
+      ? { canvas: '#09090B', isDarkCanvas: true, muted: '#A9A6AE', accent: '#FFAC62' }
+      : { canvas: '#F5F2EC', isDarkCanvas: false, muted: '#63606B', accent: '#C65F10' };
+  }
+  return { canvas: '#09090B', isDarkCanvas: true, muted: '#A9A6AE', accent: '#FFAC62' };
+}
 type Preferences = {
   autoBangumi?: boolean;
   bangumiLanguage?: BangumiLanguage;

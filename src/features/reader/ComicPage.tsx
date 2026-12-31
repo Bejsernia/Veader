@@ -14,6 +14,7 @@ export const ComicPage = React.memo(function ComicPage({
   height,
   crop = false,
   dark = true,
+  canvasColor,
   pageLoader,
   onAspectRatio,
   onErrorChange,
@@ -23,6 +24,7 @@ export const ComicPage = React.memo(function ComicPage({
   height: number;
   crop?: boolean;
   dark?: boolean;
+  canvasColor?: string;
   pageLoader?: PageLoader;
   onAspectRatio?: (pageKey: string, ratio: number) => void;
   onErrorChange?: (index: number, failed: boolean) => void;
@@ -152,7 +154,7 @@ export const ComicPage = React.memo(function ComicPage({
     <View
       style={[
         styles.epubPage,
-        { width, height, backgroundColor: readerAppearance[dark ? 'dark' : 'light'].canvas },
+        { width, height, backgroundColor: canvasColor ?? readerAppearance[dark ? 'dark' : 'light'].canvas },
       ]}
     >
       {image}

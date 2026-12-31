@@ -98,9 +98,11 @@ export function OverlayScreen({
   const layerStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,
     transform: [{ translateX: translateX.value }],
+    borderRadius: translateX.value > 0.5 ? Math.min(18, translateX.value * 0.16) : 0,
+    overflow: translateX.value > 0.5 ? 'hidden' : 'visible',
   }));
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: Math.max(0, Math.min(1, 1 - translateX.value / safeWidth)) * 0.28,
+    opacity: Math.max(0, Math.min(1, 1 - translateX.value / safeWidth)) * 0.34,
   }));
 
   return (
